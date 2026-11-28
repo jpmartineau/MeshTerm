@@ -20,7 +20,7 @@ version.
   read `Sect up, Sect down` on the left. That suits two thumbs resting on the two edges of
   the keyboard, and it is still what you get. But it means one pair goes up on the left and
   another goes up on the right, and a user told us that reading the whole row left to right
-  makes the two look like a mistake. **Preferences → Display → Up and down** now takes four
+  makes the two look like a mistake. **Preferences → Keyboard → Up and down** now takes four
   answers: up on the **outside** key of each pair (what MeshTerm always did), up on the
   **inside** key, up on the **left** key of every pair, or up on the **right** key. The
   change applies to every screen at once, and to the Shift bank with it, so the jump to the
@@ -31,7 +31,7 @@ version.
   right. Fn+4 to Fn+8 press the five chips along the bottom of the display. Thus one step
   through a list needs two fingers. But most pages write nothing with the plain letters and
   digits, so those keys can do what the legends on them already promise.
-  **Preferences → Display → Navigation keys** takes three answers. **Always, no filters**
+  **Preferences → Keyboard → Navigation keys** takes three answers. **Always, no filters**
   is the new default: it turns the find off wherever a page works without it, and gives the
   plain keys to the navigation there. We used all three on the handheld, and this one is the
   best to hold in one hand. **Where nothing filters** keeps each find, and gives the plain
@@ -41,6 +41,19 @@ version.
   answer. The title bar says which keys are live: its scroll arrows take the orange of
   the F-key chips while the plain keys navigate. With **hold Fn**, they take that orange
   while you hold Fn. Thanks to **unclelit** for the report.
+
+### Changed
+
+- **The Preferences page has sections that say what they hold.** **Display** had become the
+  place for everything that was not clearly somewhere else: the colours and the console sat
+  beside the keyboard of a handheld, the rule for a node with a wrong clock, and the window
+  that the Clock drift page reads. Three sections now take that work. **Nodes** holds what
+  MeshTerm makes of a node it hears: which key owns a shared name, and where the place of a
+  node comes from. **Time** holds the two clock rules and the time format of the command
+  line. **Keyboard** holds the two handheld keyboard answers, up and down on the F-keys and
+  the navigation keys. Display keeps what MeshTerm paints on your terminal. No preference
+  changed its name, its value, or what it does, so your `preferences.toml` and your scripts
+  read the same as before.
 
 ## [1.0.1] - 2026-11-25
 

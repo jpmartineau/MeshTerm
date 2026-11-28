@@ -84,7 +84,7 @@ nothing, so there they do what the list above promises with no **Fn** held: **F*
 page that must take your text keeps its keyboard. A chat, a password, a path, and the
 command line are such pages.
 
-**Preferences → Display → Navigation keys** has three answers:
+**Preferences → Keyboard → Navigation keys** has three answers:
 
 | Answer | What the plain keys do |
 | --- | --- |

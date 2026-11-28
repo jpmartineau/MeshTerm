@@ -65,18 +65,28 @@ else:  # pragma: no cover - exercised only on 3.10
 
 #: The groups that the page and the file show, in their order. This order is the order of
 #: a session: what MeshTerm does to the radio when the link opens, what it transmits and
-#: at which power, what it watches for, how it draws the world, what it keeps, and how it
-#: paints. Nothing is in alphabetical order. A user who looks for "how long before I give
-#: up on a message" must not have to know that it starts with a D.
+#: at which power, what it watches for, what it makes of the nodes it hears, where it draws
+#: them, what it keeps, how it reads a clock, and then how the app itself behaves in front
+#: of the user. Nothing is in alphabetical order. A user who looks for "how long before I
+#: give up on a message" must not have to know that it starts with a D.
+#:
+#: **A group is one subject, and the subject is what the user came to change.** Display is
+#: what MeshTerm paints on this terminal, so the keys that drive it are Keyboard, the rule
+#: for a wrong clock is Time, and which key owns a name is Nodes. All four sat in Display
+#: until 2026-11-28, where a user who wanted the keyboard had to read past the colours to
+#: find it (JP: "Display contains stuff that shouldn't be there").
 GROUPS: tuple[str, ...] = (
     "Device",
     "Sending",
     "TX optimize",
     "Watchtower",
+    "Nodes",
     "Map",
     "History",
+    "Time",
     "Sound",
     "Display",
+    "Keyboard",
     "Diagnostics",
 )
 
@@ -524,6 +534,39 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         minimum=10,
         maximum=5000,
     ),
+    # --- Nodes -------------------------------------------------------------------
+    PrefSpec(
+        key="name_overlap_days",
+        label="Shared names",
+        help="Grey a name two nodes used within this many days",
+        group="Nodes",
+        value_type="int",
+        # A channel message gives only the name of its sender. When two keys used that
+        # name within this window, MeshTerm cannot know which one sent it, and the name
+        # is grey. Outside the window, the key heard most recently gets the name. A larger
+        # value makes more names grey. 0 always gives the name to the newest key.
+        default=NAME_OVERLAP_DAYS,
+        minimum=0,
+        maximum=3650,
+        unit="days",
+    ),
+    PrefSpec(
+        key="place_source",
+        label="Place names",
+        help="Where the place of a node comes from",
+        group="Nodes",
+        value_type="enum",
+        default="tiles_nominatim",
+        choices=_PLACE_SOURCE_CHOICES,
+    ),
+    PrefSpec(
+        key="nominatim_url",
+        label="Nominatim",
+        help="The server that finds places by their boundaries",
+        group="Nodes",
+        value_type="str",
+        default="https://nominatim.openstreetmap.org",
+    ),
     # --- Map ---------------------------------------------------------------------
     PrefSpec(
         key="map_view_fraction",
@@ -544,24 +587,82 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         default="https://tiles.openfreemap.org/planet",
         relaunch=True,
     ),
+    # --- History kept ------------------------------------------------------------
     PrefSpec(
-        key="place_source",
-        label="Place names",
-        help="Where the place of a node comes from",
-        group="Map",
+        key="history_days",
+        label="Keep packets for",
+        help="Older ones are deleted; 0 keeps everything",
+        group="History",
+        value_type="int",
+        default=365,
+        minimum=0,
+        maximum=36500,
+        unit="days",
+    ),
+    PrefSpec(
+        key="chat_history_limit",
+        label="Chat history",
+        help="Old messages to load when you open a chat",
+        group="History",
+        value_type="int",
+        default=200,
+        minimum=20,
+        maximum=5000,
+    ),
+    PrefSpec(
+        key="courier_history_kept",
+        label="Courier history",
+        help="Finished outbox messages to keep",
+        group="History",
+        value_type="int",
+        default=DONE_CAP,
+        minimum=10,
+        maximum=5000,
+    ),
+    # --- Time --------------------------------------------------------------------
+    PrefSpec(
+        key="clock_tolerance_s",
+        label="Clock tolerance",
+        help="How far a node's clock can be off before its times are wrong",
+        group="Time",
+        value_type="int",
+        # A message whose sender time is farther than this from its arrival shows the
+        # arrival time, with a ? mark. An advert time farther than this in the future is
+        # refused. Five minutes: a node with no time source drifts by seconds each day, and
+        # a larger error is a clock that nobody set.
+        default=CLOCK_TOLERANCE_S,
+        minimum=30,
+        maximum=86400,
+        unit="s",
+    ),
+    PrefSpec(
+        key="clock_report_days",
+        label="Clock report",
+        help="How many days of packets the Clock drift page reads",
+        group="Time",
+        value_type="int",
+        # A week: long enough to hear each repeater advert a few times, and short enough
+        # that a clock that its owner set last month no longer counts against the node.
+        default=7,
+        minimum=1,
+        maximum=365,
+        unit="days",
+    ),
+    PrefSpec(
+        key="cli_time_format",
+        label="Command-line times",
+        help="Whether the command line prints ages or timestamps",
+        group="Time",
         value_type="enum",
-        default="tiles_nominatim",
-        choices=_PLACE_SOURCE_CHOICES,
+        # Relative, so that a person at a prompt who asks "heard recently?" does not have
+        # to subtract an ISO instant from `date` to find the answer. `--absolute`
+        # overrides this value for one run. The JSON face is in UTC in all cases, because
+        # a program reads it in a different place and often later, where a relative age
+        # has no reference point.
+        default="relative",
+        choices=_CLI_TIME_CHOICES,
     ),
-    PrefSpec(
-        key="nominatim_url",
-        label="Nominatim",
-        help="The server that finds places by their boundaries",
-        group="Map",
-        value_type="str",
-        default="https://nominatim.openstreetmap.org",
-    ),
-    # --- Sound ---------------------------------------------------------------------
+    # --- Sound -------------------------------------------------------------------
     PrefSpec(
         key="sound_theme",
         label="Sound theme",
@@ -612,9 +713,6 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         default="silent",
         choices=_FLASH_CHOICES,
     ),
-    # One switch for each sound event (JP, 2026-11-21: "These events should have on/off
-    # setting. All default to on, except packet tick"). A muted channel stays silent, and
-    # the conversation on the screen makes no sound.
     PrefSpec(
         key="sound_dm",
         label="Direct message",
@@ -707,53 +805,7 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         default=False,
         platforms=_SOUND_PLATFORMS,
     ),
-    # --- History kept ------------------------------------------------------------
-    PrefSpec(
-        key="history_days",
-        label="Keep packets for",
-        help="Older ones are deleted; 0 keeps everything",
-        group="History",
-        value_type="int",
-        default=365,
-        minimum=0,
-        maximum=36500,
-        unit="days",
-    ),
-    PrefSpec(
-        key="chat_history_limit",
-        label="Chat history",
-        help="Old messages to load when you open a chat",
-        group="History",
-        value_type="int",
-        default=200,
-        minimum=20,
-        maximum=5000,
-    ),
-    PrefSpec(
-        key="courier_history_kept",
-        label="Courier history",
-        help="Finished outbox messages to keep",
-        group="History",
-        value_type="int",
-        default=DONE_CAP,
-        minimum=10,
-        maximum=5000,
-    ),
     # --- Display -----------------------------------------------------------------
-    PrefSpec(
-        key="cli_time_format",
-        label="Command-line times",
-        help="Whether the command line prints ages or timestamps",
-        group="Display",
-        value_type="enum",
-        # Relative, so that a person at a prompt who asks "heard recently?" does not have
-        # to subtract an ISO instant from `date` to find the answer. `--absolute`
-        # overrides this value for one run. The JSON face is in UTC in all cases, because
-        # a program reads it in a different place and often later, where a relative age
-        # has no reference point.
-        default="relative",
-        choices=_CLI_TIME_CHOICES,
-    ),
     PrefSpec(
         key="fast_render",
         label="Fast redraw",
@@ -817,69 +869,6 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         platforms=frozenset({"picocalc-lyra"}),
     ),
     PrefSpec(
-        key="lane_up_side",
-        label="Up and down",
-        help="Which F-key of a page or zoom pair scrolls up",
-        group="Display",
-        value_type="enum",
-        # Outside, because the hand rests on the edge of the lane and rocks inward, on
-        # the side of the pair (JP, 2026-08-08). So the pager reads "Page down, Page up"
-        # from F4 to F5, and the section jumps read "Sect up, Sect down" from F1 to F2.
-        # Each side of the lane is a mirror of the other side. A user reported that the
-        # mirror is not what he expects, because he reads the whole row from left to right
-        # (2026-11-28). The other three values answer that: inside is the opposite mirror,
-        # and left and right put up on the same hand in each pair of the lane.
-        default="outer",
-        choices=_UP_SIDE_CHOICES,
-        platforms=_LANE_PLATFORMS,
-    ),
-    PrefSpec(
-        key="bare_nav",
-        label="Navigation keys",
-        help="Reach the arrows and the F-keys without holding Fn",
-        group="Display",
-        value_type="enum",
-        # Always, because JP used each of the three answers on the handheld and chose this
-        # one (2026-11-28). A user had reported that each navigation key there is a
-        # two-finger press. On a keyboard this small, a list that one finger walks is worth
-        # more than a find that the same keys do, and the find stays on each page that
-        # cannot work without it. Refer to :mod:`meshterm.ui.tui.barenav` for what each
-        # answer does, and where it applies.
-        default="always",
-        choices=_BARE_NAV_CHOICES,
-        platforms=_FN_LAYER_PLATFORMS,
-    ),
-    PrefSpec(
-        key="name_overlap_days",
-        label="Shared names",
-        help="Grey a name two nodes used within this many days",
-        group="Display",
-        value_type="int",
-        # A channel message gives only the name of its sender. When two keys used that
-        # name within this window, MeshTerm cannot know which one sent it, and the name
-        # is grey. Outside the window, the key heard most recently gets the name. A larger
-        # value makes more names grey. 0 always gives the name to the newest key.
-        default=NAME_OVERLAP_DAYS,
-        minimum=0,
-        maximum=3650,
-        unit="days",
-    ),
-    PrefSpec(
-        key="clock_tolerance_s",
-        label="Clock tolerance",
-        help="How far a node's clock can be off before its times are wrong",
-        group="Display",
-        value_type="int",
-        # A message whose sender time is farther than this from its arrival shows the
-        # arrival time, with a ? mark. An advert time farther than this in the future is
-        # refused. Five minutes: a node with no time source drifts by seconds each day, and
-        # a larger error is a clock that nobody set.
-        default=CLOCK_TOLERANCE_S,
-        minimum=30,
-        maximum=86400,
-        unit="s",
-    ),
-    PrefSpec(
         key="show_mcoimg",
         label="Show MCOimg",
         help="Draw the pixel images of messages. Off: ^U shows one",
@@ -889,19 +878,6 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         # chat shows only the line about the image, and ^U on the picked message opens it
         # (JP, 2026-11-19). A 30 x 30 image takes 15 rows of the transcript.
         default=True,
-    ),
-    PrefSpec(
-        key="clock_report_days",
-        label="Clock report",
-        help="How many days of packets the Clock drift page reads",
-        group="Display",
-        value_type="int",
-        # A week: long enough to hear each repeater advert a few times, and short enough
-        # that a clock that its owner set last month no longer counts against the node.
-        default=7,
-        minimum=1,
-        maximum=365,
-        unit="days",
     ),
     PrefSpec(
         key="section_spacing_min_rows",
@@ -918,7 +894,41 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         default=24,
         choices=_SPACING_CHOICES,
     ),
-    # --- Diagnostics ---------------------------------------------------------------
+    # --- Keyboard ----------------------------------------------------------------
+    PrefSpec(
+        key="lane_up_side",
+        label="Up and down",
+        help="Which F-key of a page or zoom pair scrolls up",
+        group="Keyboard",
+        value_type="enum",
+        # Outside, because the hand rests on the edge of the lane and rocks inward, on
+        # the side of the pair (JP, 2026-08-08). So the pager reads "Page down, Page up"
+        # from F4 to F5, and the section jumps read "Sect up, Sect down" from F1 to F2.
+        # Each side of the lane is a mirror of the other side. A user reported that the
+        # mirror is not what he expects, because he reads the whole row from left to right
+        # (2026-11-28). The other three values answer that: inside is the opposite mirror,
+        # and left and right put up on the same hand in each pair of the lane.
+        default="outer",
+        choices=_UP_SIDE_CHOICES,
+        platforms=_LANE_PLATFORMS,
+    ),
+    PrefSpec(
+        key="bare_nav",
+        label="Navigation keys",
+        help="Reach the arrows and the F-keys without holding Fn",
+        group="Keyboard",
+        value_type="enum",
+        # Always, because JP used each of the three answers on the handheld and chose this
+        # one (2026-11-28). A user had reported that each navigation key there is a
+        # two-finger press. On a keyboard this small, a list that one finger walks is worth
+        # more than a find that the same keys do, and the find stays on each page that
+        # cannot work without it. Refer to :mod:`meshterm.ui.tui.barenav` for what each
+        # answer does, and where it applies.
+        default="always",
+        choices=_BARE_NAV_CHOICES,
+        platforms=_FN_LAYER_PLATFORMS,
+    ),
+    # --- Diagnostics -------------------------------------------------------------
     PrefSpec(
         key="log_level",
         label="Log detail",

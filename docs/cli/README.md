@@ -2017,6 +2017,8 @@ If you give no subcommand, it runs `show`.
 $ meshterm preferences show
 PREFERENCE                   VALUE                                 DEFAULT                               DESCRIPTION
 set_clock_on_connect         off                                   off                                   Set the device clock from this computer when it connects
+suggest_site                 on                                    on                                    Offer the site whose outbound paths your radio hears
+public_on_empty_device       on                                    on                                    Add the standard Public channel to a radio that has none
 trace_cooldown_s             5                                     5                                     Wait this long before transmitting again
 flood_advert_cooldown_s      60                                    60                                    Extra wait before another mesh-wide advert
 weekly_flood_advert          off                                   off                                   Flood an advert after a week without one
@@ -2024,26 +2026,45 @@ advert_quiet_s               30                                    30           
 direct_message_soft_retries  0                                     0                                     Times to resend a message that gets no reply
 heard_wait_s                 30                                    30                                    Wait this long for a relay of a channel message
 room_relogin_minutes         30                                    30                                    Opening a room this quiet logs in again
+outbound_silent_hours        24                                    24                                    Skip an outbound path whose first hop is this quiet
+auto_route                   off                                   off                                   Before a DM, set the suggested route if the radio has none
 tx_opt_min                   18                                    18                                    Weakest power it will try
 tx_opt_max                   28                                    28                                    Strongest power it will try
 tx_snr_tolerance_db          1                                     1                                     Signals this close are a tie, so less power wins
 watch_silence_hours          12                                    12                                    Warn when a watched node goes quiet this long
 watch_alerts_kept            200                                   200                                   How many past alerts to keep
+name_overlap_days            7                                     7                                     Grey a name two nodes used within this many days
+place_source                 tiles_nominatim                       tiles_nominatim                       Where the place of a node comes from
+nominatim_url                https://nominatim.openstreetmap.org   https://nominatim.openstreetmap.org   The server that finds places by their boundaries
 map_view_fraction            0.5                                   0.5                                   Share of nodes to fit on screen; 1 shows them all
 basemap_tilejson_url         https://tiles.openfreemap.org/planet  https://tiles.openfreemap.org/planet  Where map images come from (next launch)
 history_days                 365                                   365                                   Older ones are deleted; 0 keeps everything
 chat_history_limit           200                                   200                                   Old messages to load when you open a chat
 courier_history_kept         100                                   100                                   Finished outbox messages to keep
+clock_tolerance_s            300                                   300                                   How far a node's clock can be off before its times are wrong
+clock_report_days            7                                     7                                     How many days of packets the Clock drift page reads
 cli_time_format              relative                              relative                              Whether the command line prints ages or timestamps
+sound_theme                  android                               android                               Which set of sounds to use
+sound_muted                  off                                   off                                   Silence all sounds (^S)
+sound_volume                 7                                     7                                     How loud sounds play
+notify_flash                 silent                                silent                                Flash the title on new messages
+sound_dm                     on                                    on                                    Sound for new direct messages
+sound_mention                always                                always                                Sound when someone names you
+sound_channel                on                                    on                                    Sound for new channel messages
+sound_room                   on                                    on                                    Sound for new room posts
+sound_on_screen              on                                    on                                    Play sounds for the open chat
+sound_battery                on                                    on                                    Sound when the battery is low
+battery_low_pct              25                                    25                                    When the battery counts as low
+packet_tick                  off                                   off                                   Tick for every other packet
 fast_render                  on                                    on                                    Faster screen updates; turn off if it looks wrong (next launch)
 full_width                   auto                                  auto                                  Use the extra column some terminals hide
 color_depth                  auto                                  auto                                  How many colours to send this terminal (next launch)
 console_setup                auto                                  auto                                  Move to a better terminal when this console can't draw MeshTerm
 console_font                 6x12                                  6x12                                  Bigger text, or more rows on the handheld's panel
+show_mcoimg                  on                                    on                                    Draw the pixel images of messages. Off: ^U shows one
+section_spacing_min_rows     24                                    24                                    A blank line between sections and between chat authors
 lane_up_side                 outer                                 outer                                 Which F-key of a page or zoom pair scrolls up
 bare_nav                     always                                always                                Reach the arrows and the F-keys without holding Fn
-name_overlap_days            7                                     7                                     Grey a name two nodes used within this many days
-section_spacing_min_rows     24                                    24                                    A blank line between sections and between chat authors
 log_level                    WARNING                               WARNING                               How much MeshTerm writes to its log file (next launch)
 anonymize                    off                                   off                                   Mask the home folder and addresses in the log and diagnostics
 ```
