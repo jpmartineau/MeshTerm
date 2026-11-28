@@ -11,6 +11,21 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- **You choose which F-key scrolls up on the handhelds.** On the PicoCalc and the Cardputer
+  Zero, two neighbouring chips are often the two ends of one move: paging up and down, or
+  zooming the map out and in. MeshTerm put the up end on the key nearer the edge of the row,
+  so the pager read `Page down, Page up` on the right of the lane while the section jumps
+  read `Sect up, Sect down` on the left. That suits two thumbs resting on the two edges of
+  the keyboard, and it is still what you get. But it means one pair goes up on the left and
+  another goes up on the right, and a user told us that reading the whole row left to right
+  makes the two look like a mistake. **Preferences → Display → Up and down** now takes four
+  answers: up on the **outside** key of each pair (what MeshTerm always did), up on the
+  **inside** key, up on the **left** key of every pair, or up on the **right** key. The
+  change applies to every screen at once, and to the Shift bank with it, so the jump to the
+  top of a page stays on the same key as paging up. Thanks to **unclelit** for saying so.
+
 ## [1.0.1] - 2026-11-25
 
 ### Added

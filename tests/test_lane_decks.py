@@ -6,6 +6,7 @@ from __future__ import annotations
 from prompt_toolkit.keys import Keys
 from rich.cells import cell_len
 
+from meshterm.core.preferences import Preferences, install
 from meshterm.platforms import CARDPUTER_ZERO, PICOCALC_LYRA, REGULAR, resolve, set_platform
 from meshterm.services import modifier_watch
 from meshterm.ui.tui import session
@@ -15,10 +16,23 @@ from meshterm.ui.tui.fkeys import (
     DEFAULT_LANE,
     EMPTY_LANE,
     PICOCALC_LYRA_DECK,
+    UP_SIDES,
     FPair,
     active_deck,
+    arrange,
 )
 from meshterm.ui.tui.screen import ScrollScreen
+
+#: A grouped list on the handheld: the section jumps on the left pair, a verb in the
+#: middle, and the shared pager on the right pair. The Shift halves of the left pair are
+#: the verbs that the Contacts list puts there, and neither of them goes up or down.
+_GROUPED: tuple[FPair, ...] = (
+    FPair("Sect ↑", "ctrl_pageup", "Map", "locate"),
+    FPair("Sect ↓", "ctrl_pagedown", "Lock", "lock"),
+    FPair("Del", "delete"),
+    FPair("Page ↓", "pagedown", "Bottom", "end"),
+    FPair("Page ↑", "pageup", "Top", "home"),
+)
 
 
 class _OwnCardputerLane(ScrollScreen):
@@ -148,3 +162,132 @@ def test_the_shift_watcher_looks_for_the_platforms_keyboard(tmp_path, monkeypatc
     monkeypatch.setattr(modifier_watch, "_SYS_INPUT", tmp_path)
     assert modifier_watch._find_keyboard(CARDPUTER_ZERO.modifier_watch).name == "event1"
     assert modifier_watch._find_keyboard(PICOCALC_LYRA.modifier_watch) is None
+
+
+# -- which key of a pair goes up -------------------------------------------------------
+
+
+def _labels(lane) -> list[str]:
+    """The plain label of each slot, with ``""`` for a slot that nothing claims."""
+    return ["" if pair is None else pair.label for pair in lane]
+
+
+def _opp_labels(lane) -> list[str]:
+    """The Shift-bank label of each slot."""
+    return ["" if pair is None else pair.opp_label for pair in lane]
+
+
+def test_the_default_rocks_each_pair_toward_the_edge_of_the_lane() -> None:
+    """``outer`` is the layout that MeshTerm always drew (JP, 2026-08-08).
+
+    The pager rises toward F5 on the right of the lane, and the section jumps rise toward
+    F1 on the left. Thus each half of the lane is a mirror of the other half.
+    """
+    assert _labels(arrange(DEFAULT_LANE, "outer"))[3:] == ["Page ↓", "Page ↑"]
+    assert _labels(arrange(_GROUPED, "outer"))[:2] == ["Sect ↑", "Sect ↓"]
+
+
+def test_each_side_puts_up_where_its_name_says() -> None:
+    """The four values of ``lane_up_side``, read on a lane that has two pairs.
+
+    ``outer`` and ``inner`` are the two mirrors, so the two pairs of one lane disagree
+    about which key goes up. ``left`` and ``right`` are the two straight answers, so both
+    pairs agree.
+    """
+    assert _labels(arrange(_GROUPED, "outer")) == ["Sect ↑", "Sect ↓", "Del", "Page ↓", "Page ↑"]
+    assert _labels(arrange(_GROUPED, "inner")) == ["Sect ↓", "Sect ↑", "Del", "Page ↑", "Page ↓"]
+    assert _labels(arrange(_GROUPED, "left")) == ["Sect ↑", "Sect ↓", "Del", "Page ↑", "Page ↓"]
+    assert _labels(arrange(_GROUPED, "right")) == ["Sect ↓", "Sect ↑", "Del", "Page ↓", "Page ↑"]
+
+
+def test_a_directional_shift_half_travels_with_its_pager() -> None:
+    """``Top`` is the end that ``Page ↑`` goes to, so the two stay on one keyboard key."""
+    for side in UP_SIDES:
+        lane = arrange(DEFAULT_LANE, side)
+        pager = {pair.label: pair.opp_label for pair in lane[3:]}
+        assert pager == {"Page ↑": "Top", "Page ↓": "Bottom"}
+
+
+def test_a_shift_half_that_goes_nowhere_keeps_its_keyboard_key() -> None:
+    """``Map`` and ``Lock`` are not an axis, so the section jumps turn around under them.
+
+    The user looks for such a verb on the key where the lane last drew it. Turning the
+    section jumps around is no reason to move it (refer to
+    :func:`~meshterm.ui.tui.fkeys._exchanged`).
+    """
+    for side in UP_SIDES:
+        assert _opp_labels(arrange(_GROUPED, side))[:2] == ["Map", "Lock"]
+
+
+def test_a_lone_end_of_an_axis_never_moves() -> None:
+    """The map's ``Region`` is ``home`` with no ``end`` beside it, so it keeps F1.
+
+    Only two adjacent slots that are the two ends of one axis are a pair.
+    """
+    lane = (
+        FPair("Region", "home"),
+        FPair("You", "locate", "You +", "locate_zoom"),
+        FPair("Frame", "frame", "Clear", "clear_find"),
+        FPair("Zoom -", "pagedown"),
+        FPair("Zoom +", "pageup"),
+    )
+    for side in UP_SIDES:
+        assert _labels(arrange(lane, side))[:3] == ["Region", "You", "Frame"]
+    # The zoom rocker is a pair, and it reads as the lane's own pager does.
+    assert _labels(arrange(lane, "outer"))[3:] == ["Zoom -", "Zoom +"]
+    assert _labels(arrange(lane, "left"))[3:] == ["Zoom +", "Zoom -"]
+
+
+def test_arranging_keeps_every_slot_and_every_action() -> None:
+    """No value puts a chip on the lane, takes one off, or loses an action.
+
+    A slot that nothing claims stays unclaimed, and a disabled chip stays disabled. Thus
+    the only change is which keyboard key each half of a pair arrives on.
+    """
+    for side in UP_SIDES:
+        lane = arrange(_GROUPED, side)
+        assert len(lane) == len(_GROUPED)
+        assert [pair is None for pair in lane] == [pair is None for pair in _GROUPED]
+        assert sorted(p.action for p in lane if p) == sorted(p.action for p in _GROUPED if p)
+        assert sorted(p.opp_action for p in lane if p) == sorted(
+            p.opp_action for p in _GROUPED if p
+        )
+
+
+def test_the_preference_decides_the_lane_that_a_screen_resolves() -> None:
+    """``Screen.fkey_lane`` reads ``lane_up_side``, and the screen itself never asks.
+
+    The screen keeps its pairs in one canonical order, so a value of the preference is
+    answered at one place, for each screen at the same time.
+    """
+    set_platform(PICOCALC_LYRA)
+    screen = ScrollScreen("body\n" * 200)
+    prefs = Preferences()
+    install(prefs)
+    try:
+        assert _labels(screen.fkey_lane)[3:] == ["Page ↓", "Page ↑"]
+        prefs.set("lane_up_side", "left")
+        assert _labels(screen.fkey_lane)[3:] == ["Page ↑", "Page ↓"]
+        # The lane definition of the screen is untouched: only the resolved lane turns.
+        assert _labels(screen.picocalc_lyra_lane)[3:] == ["Page ↓", "Page ↑"]
+    finally:
+        install(Preferences())
+
+
+def test_a_key_press_follows_the_chip_that_the_lane_drew() -> None:
+    """F5 sends the action of the chip above it, whichever end of the pair that is.
+
+    The deck resolves a key against the arranged lane, so the chip and the key can never
+    disagree.
+    """
+    set_platform(PICOCALC_LYRA)
+    deck = active_deck()
+    assert deck is not None
+    assert deck.action_for(arrange(DEFAULT_LANE, "outer"), 5) == "pageup"
+    assert deck.action_for(arrange(DEFAULT_LANE, "left"), 5) == "pagedown"
+    assert deck.action_for(arrange(DEFAULT_LANE, "left"), 10) == "end"  # Bottom, behind it
+
+
+def test_a_value_that_the_file_cannot_hold_falls_back_to_the_default() -> None:
+    """A hand-edited file with a word that no version wrote draws the default layout."""
+    assert _labels(arrange(DEFAULT_LANE, "sideways")) == _labels(arrange(DEFAULT_LANE, "outer"))

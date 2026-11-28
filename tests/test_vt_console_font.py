@@ -268,14 +268,16 @@ def test_the_preference_is_offered_on_the_handheld_only() -> None:
     assert spec.offered_on("picocalc-lyra") is True
     assert spec.offered_on("regular") is False
     # The other gated preferences are the sound preferences, which the PicoCalc does not
-    # offer because it has no sound. All other preferences are offered on all platforms.
+    # offer because it has no sound, and the layout of the F-key lane, which only a
+    # platform that draws a lane can answer. All other preferences are offered on all
+    # platforms.
     gated = {
         s.key
         for group, specs in by_group()
         for s in specs
         if s.platforms is not None and group != "Sound"
     }
-    assert gated == {"console_font"}
+    assert gated == {"console_font", "lane_up_side"}
 
 
 @pytest.mark.parametrize("platform", [REGULAR, PICOCALC_LYRA])

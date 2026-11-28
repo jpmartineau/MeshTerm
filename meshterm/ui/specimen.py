@@ -19,7 +19,7 @@ from rich.text import Text
 from ..platforms import get_platform
 from .packet_viewer import KIND_ICONS, PAYLOAD_ICONS
 from .theme import _VT_SLOTS, fold_text, glyph, name_style, snr_style
-from .tui.fkeys import FPair, active_deck
+from .tui.fkeys import FPair, active_deck, arrange
 from .widgets import (
     ORIGIN,
     _recency_style,
@@ -185,15 +185,18 @@ def specimen_lines() -> list[RenderableType]:
     # The F-key lane, on a platform that draws one: both fills, a dim slot, and an
     # unassigned slot. Thus the card shows each state that a chip can have. The platform's
     # own deck builds the lane, because this is the acceptance screen, and it must use the
-    # real renderer.
+    # real renderer. `arrange` puts the pager on the side that the user chose, for the same
+    # reason: the card must show the lane that this machine draws.
     deck = active_deck()
     if deck is not None:
-        lane = (
-            FPair("Region", "home"),
-            FPair("You", "locate", enabled=False),
-            None,
-            FPair("Page ↓", "pagedown", "Bottom", "end"),
-            FPair("Page ↑", "pageup", "Top", "home"),
+        lane = arrange(
+            (
+                FPair("Region", "home"),
+                FPair("You", "locate", enabled=False),
+                None,
+                FPair("Page ↓", "pagedown", "Bottom", "end"),
+                FPair("Page ↑", "pageup", "Top", "home"),
+            )
         )
         lines.append(Text())
         lines.append(deck.lane_text(lane))

@@ -168,11 +168,18 @@ class Screen:
         names (:attr:`picocalc_lyra_lane`, :attr:`cardputer_zero_lane`). A platform with no
         lane (the desktop, whose footer is the hint line) gets an empty lane. Override the
         definitions for each deck, never this property.
+
+        This is also **where a directional pair is turned around**
+        (:func:`~meshterm.ui.tui.fkeys.arrange`): a screen writes its pairs in one
+        canonical order, and the side that the user chose for *up* applies here, once, to
+        whatever the screen and its subclasses ended up with. Thus a screen that fills the
+        slots and a screen that changes a slot afterwards both count their slots the same
+        way, and no screen has to remember to ask.
         """
-        from .fkeys import EMPTY_LANE, active_deck
+        from .fkeys import EMPTY_LANE, active_deck, arrange
 
         deck = active_deck()
-        return EMPTY_LANE if deck is None else deck.read_lane(self)
+        return EMPTY_LANE if deck is None else arrange(deck.read_lane(self))
 
     @property
     def cardputer_zero_lane(self):

@@ -215,6 +215,24 @@ _QUIET_CHOICES: dict[int, str] = {s: f"{s} s" for s in QUIET_CHOICES_S}
 #: column, and for the cost when MeshTerm reclaims a column that is not hidden.
 _WIDTH_CHOICES: dict[str, str] = {"auto": "auto", "yes": "yes", "no": "no"}
 
+#: The platforms whose footer is the F-key lane (:attr:`~meshterm.platforms.Platform.lane_deck`).
+#: The Preferences page offers the layout of the lane only there. The other platforms draw
+#: a hint line, which has no chips to place.
+_LANE_PLATFORMS: frozenset[str] = frozenset(p.name for p in ALL_PLATFORMS if p.lane_deck)
+
+#: Where the *up* half of a directional pair goes on the F-key lane. Each value names the
+#: key that scrolls up, and the other key of the pair scrolls down. ``outer`` is the key
+#: that is nearer the edge of the lane, and ``inner`` is the key that is nearer its middle.
+#: Thus ``outer`` and ``inner`` read each side of the lane as a mirror of the other side,
+#: and ``left`` and ``right`` read both sides the same way. Refer to
+#: :func:`meshterm.ui.tui.fkeys.arrange`.
+_UP_SIDE_CHOICES: dict[str, str] = {
+    "outer": "outside",
+    "inner": "inside",
+    "left": "left",
+    "right": "right",
+}
+
 #: The smallest terminal, in rows, that gets a blank line before each section. The two
 #: ends are numbers too, so that one comparison (``rows >= value``) gives each choice: 0 is
 #: lower than each terminal, and :data:`_SPACING_NEVER` is higher than each terminal. The
@@ -776,6 +794,23 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         default="6x12",
         choices=_CONSOLE_FONT_CHOICES,
         platforms=frozenset({"picocalc-lyra"}),
+    ),
+    PrefSpec(
+        key="lane_up_side",
+        label="Up and down",
+        help="Which F-key of a page or zoom pair scrolls up",
+        group="Display",
+        value_type="enum",
+        # Outside, because the hand rests on the edge of the lane and rocks inward, on
+        # the side of the pair (JP, 2026-08-08). So the pager reads "Page down, Page up"
+        # from F4 to F5, and the section jumps read "Sect up, Sect down" from F1 to F2.
+        # Each side of the lane is a mirror of the other side. A user reported that the
+        # mirror is not what he expects, because he reads the whole row from left to right
+        # (2026-11-28). The other three values answer that: inside is the opposite mirror,
+        # and left and right put up on the same hand in each pair of the lane.
+        default="outer",
+        choices=_UP_SIDE_CHOICES,
+        platforms=_LANE_PLATFORMS,
     ),
     PrefSpec(
         key="name_overlap_days",

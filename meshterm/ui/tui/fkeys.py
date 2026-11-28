@@ -142,6 +142,12 @@ Lane = Sequence[FPair | None]
 #: The Shift companion of a slot follows the same rule along its slot: the jump behind
 #: ``Page ↑`` is the end that Page ↑ goes to, so F10 is Top and F9 is Bottom. A screen
 #: that gives a pair new labels keeps its order (a chat's ``Latest``/``Oldest``).
+#:
+#: This is the **canonical order that a screen writes, and the default that the user
+#: sees**. It is no longer the only order: the preference ``lane_up_side`` can put up on
+#: the inner key of each pair, or on the left or the right key of each pair, and
+#: :func:`arrange` turns the pairs around where the lane is resolved (2026-11-28). Each
+#: lane in the package stays written as it is below.
 DEFAULT_LANE: tuple[FPair | None, ...] = (
     None,
     None,
@@ -179,6 +185,158 @@ def default_lane(*, nav: bool = True) -> tuple[FPair | None, ...]:
         None if pair is None else replace(pair, enabled=False, opp_enabled=False)
         for pair in DEFAULT_LANE
     )
+
+
+#: The two ends of one axis, as the actions that the two slots of a directional pair
+#: dispatch: the action that goes **up**, then the action that goes **down**. This table is
+#: how :func:`arrange` finds a pair. Thus a screen never declares that two of its chips are
+#: an axis. It writes them in the canonical order of :data:`DEFAULT_LANE` (up outside), and
+#: the lane places them. A screen that gives a pair new labels is placed in the same way,
+#: because the label is not read here. Only the action is (the map's ``Zoom +``, a chat's
+#: ``Oldest``).
+#:
+#: A lone action of this table is never placed. The map's ``Region`` is ``home`` with no
+#: ``end`` next to it, so it keeps F1 whatever the user chose.
+_AXES: tuple[tuple[str, str], ...] = (
+    ("pageup", "pagedown"),
+    ("ctrl_pageup", "ctrl_pagedown"),
+    ("home", "end"),
+    ("ctrl_home", "ctrl_end"),
+)
+
+#: The down action of each axis, by its up action.
+_DOWN_OF: dict[str, str] = dict(_AXES)
+
+#: The up action of each axis, by its down action.
+_UP_OF: dict[str, str] = {down: up for up, down in _AXES}
+
+#: The sides on which the *up* end of a directional pair can sit, as the preference
+#: ``lane_up_side`` spells them (refer to :func:`arrange`).
+UP_SIDES: tuple[str, ...] = ("outer", "inner", "left", "right")
+
+
+def _goes_along_an_axis(action: str) -> bool:
+    """Whether ``action`` is one of the two ends of an axis of :data:`_AXES`."""
+    return action in _DOWN_OF or action in _UP_OF
+
+
+def _up_takes_the_left_slot(index: int, slots: int, side: str) -> bool:
+    """Whether the up end of a pair at ``index`` takes the left slot of the two.
+
+    Args:
+        index: The left slot of the pair.
+        slots: How many slots the lane has.
+        side: One of :data:`UP_SIDES`.
+
+    Returns:
+        ``True`` where the up end goes on ``index``, and ``False`` where it goes on
+        ``index + 1``.
+    """
+    if side == "left":
+        return True
+    if side == "right":
+        return False
+    # "outer" and "inner" read the pair against the middle of the lane: a pair in the left
+    # half rocks outward to the left, and a pair in the right half rocks outward to the
+    # right. The middle of the pair is at ``index + 0.5``, and the middle of the lane is at
+    # ``(slots - 1) / 2``. Both are doubled here, so the comparison stays in whole numbers.
+    outer_is_the_left_slot = 2 * index + 1 <= slots - 1
+    return outer_is_the_left_slot if side == "outer" else not outer_is_the_left_slot
+
+
+def _exchanged(left: FPair, right: FPair) -> tuple[FPair, FPair]:
+    """``left`` and ``right``, each on the keyboard key of the other.
+
+    The plain halves always change places, because they are the axis that the user asked
+    to turn around. The Shift halves follow them, unless **neither** Shift half goes along
+    an axis of its own.
+
+    A Shift half that goes up or down belongs to the direction of its slot, not to the
+    keyboard key: ``Top`` is the end that ``Page ↑`` goes to, so the two must stay on one
+    key. A Shift half that goes nowhere belongs to its keyboard key instead (``Map`` on the
+    Contacts list, ``Log in`` in a room, ``Lock`` on an author). The user looks for such a
+    verb on the key where the lane last drew it, and turning the pager around is no reason
+    to move it. Thus it stays.
+    """
+    if _goes_along_an_axis(left.opp_action) or _goes_along_an_axis(right.opp_action):
+        return right, left
+    return (
+        replace(
+            right,
+            opp_label=left.opp_label,
+            opp_action=left.opp_action,
+            opp_enabled=left.opp_enabled,
+        ),
+        replace(
+            left,
+            opp_label=right.opp_label,
+            opp_action=right.opp_action,
+            opp_enabled=right.opp_enabled,
+        ),
+    )
+
+
+def arrange(lane: Lane, side: str | None = None) -> tuple[FPair | None, ...]:
+    """``lane`` with each directional pair on the side that the user chose.
+
+    **Which key of a pair goes up is the choice of the user** (2026-11-28). MeshTerm
+    rocked every pair outward, which reads each half of the lane as a mirror of the other
+    half: ``Sect ↑`` then ``Sect ↓`` on F1/F2, and ``Page ↓`` then ``Page ↑`` on F4/F5.
+    That is right for two thumbs on the two edges of the keyboard, and it is the default.
+    But a user who reads the whole row from left to right sees one pair that goes up on the
+    left and another that goes up on the right, and the symmetry only gets in the way. The
+    preference ``lane_up_side`` gives four answers, and this function is the only place
+    that reads it:
+
+    * ``outer`` puts up on the key that is nearer the edge of the lane (the default, and
+      what MeshTerm always did),
+    * ``inner`` puts up on the key that is nearer the middle,
+    * ``left`` puts up on the left key of each pair, and
+    * ``right`` puts up on the right key of each pair.
+
+    **A screen never asks.** It writes its pairs in the canonical order of
+    :data:`DEFAULT_LANE`, and :attr:`~meshterm.ui.tui.screen.Screen.fkey_lane` arranges
+    them once, where the lane is resolved. Thus the screen that fills the slots and the
+    screen that changes them later (``lane[0] = …``) both work in one order, and there is
+    no place where a screen can forget to ask.
+
+    A pair is two **adjacent** slots whose plain actions are the two ends of one axis of
+    :data:`_AXES`, and nothing else is moved. The scan is from left to right, and it takes
+    each pair that it finds. Thus a lane with two pairs (a grouped list: the section jumps
+    and the pager) arranges both, and each one against its own side of the lane.
+
+    Args:
+        lane: The slots, as the screen wrote them.
+        side: One of :data:`UP_SIDES`, or ``None`` to read the preference.
+
+    Returns:
+        The slots, with each pair placed. The number of slots never changes, and a slot
+        that is not part of a pair is untouched.
+    """
+    if side is None:
+        from ...core.preferences import current as current_preferences
+
+        side = current_preferences().lane_up_side
+    if side not in UP_SIDES:
+        side = UP_SIDES[0]
+    slots = list(lane)
+    index = 0
+    while index + 1 < len(slots):
+        first, second = slots[index], slots[index + 1]
+        if first is None or second is None:
+            index += 1
+            continue
+        if _DOWN_OF.get(first.action) == second.action:
+            up_is_on_the_left = True
+        elif _DOWN_OF.get(second.action) == first.action:
+            up_is_on_the_left = False
+        else:
+            index += 1
+            continue
+        if up_is_on_the_left is not _up_takes_the_left_slot(index, len(slots), side):
+            slots[index], slots[index + 1] = _exchanged(first, second)
+        index += 2
+    return tuple(slots)
 
 
 @dataclass(frozen=True, slots=True)

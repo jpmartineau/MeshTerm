@@ -895,7 +895,16 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   more* end takes the slot nearer the lane's edge — F5 on the right-hand pair (F4/F5's
   paging, the map's zoom: `Zoom -` then `Zoom +`, a rocker), F1 on a left-hand pair (a
   select list's `Sect ↑` then `Sect ↓`) — and a slot's Shift companion follows its own
-  slot's direction. The lane *is* the footer here, so it obeys the hint line's rule
+  slot's direction. That is now the **canonical order a screen writes and the default a
+  reader gets**, not the only one: the `lane_up_side` preference (JP, 2026-11-28, from a
+  Cardputer user who reads the row left to right) also offers up *inner*, up *left* and up
+  *right*, and `fkeys.arrange` turns the pairs round once, in `Screen.fkey_lane`, where the
+  lane resolves. A pair is two adjacent slots whose plain actions are the two ends of one
+  axis (`fkeys._AXES`) — so a lone `home` (the map's `Region`) never moves, and a screen
+  never asks: it writes `DEFAULT_LANE`'s order and the fold places it. A Shift companion
+  that is itself directional travels with its slot (`Top` behind `Page ↑`); one that isn't
+  (`Map`, `Lock`, `Log in`) stays on its key, because the reader looks for a verb where the
+  lane last drew it. The lane *is* the footer here, so it obeys the hint line's rule
   — never advertise a key that would do nothing. Empty and dim are different claims: leave
   the slot **empty** when the action isn't a thing on this screen (Retry in a channel), and
   clear `enabled`/`opp_enabled` to draw it **dim** (label kept, fill dropped) when it's a
