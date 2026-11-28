@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import mmap
 import os
 import threading
@@ -13,7 +14,7 @@ from prompt_toolkit.input.vt100_parser import Vt100Parser
 from prompt_toolkit.keys import Keys
 
 from meshterm.emulator.font import CELL_H, MARKS, MISSING, build_font, load_bdf
-from meshterm.emulator.framebuffer import Framebuffer, KeyState
+from meshterm.emulator.framebuffer import Device, Framebuffer, KeyState
 from meshterm.emulator.keys import Key, encode
 from meshterm.emulator.raster import PANEL_H, PANEL_W, Raster, rgb565
 from meshterm.emulator.run import panel_output, run
@@ -267,6 +268,29 @@ def test_the_panel_is_written_through_its_mapping(tmp_path, monkeypatch) -> None
         os.pwrite = write  # type: ignore[assignment]
         fb.close()
     assert path.read_bytes() == bytes(8) + image[8:24] + bytes(8)
+
+
+# --- the keyboard reader --------------------------------------------------------------
+
+
+def test_the_reader_says_so_when_the_keyboard_ends(tmp_path, caplog):
+    """A keyboard device file that ends stops the reader, which must leave a record.
+
+    On the handheld, the keypad shares a noisy I2C bus with the fuel gauge and the clock.
+    When the driver lets the device go, the read ends and no key can arrive. The app keeps
+    running, and the screen looks exactly as it does in a freeze. Thus the warning is the
+    only sign that the keyboard went away (2026-11-21).
+    """
+    keyboard = tmp_path / "event"
+    keyboard.write_bytes(b"")  # an empty device file: the first read ends at once
+    device = object.__new__(Device)  # only the three fields that the reader touches
+    device._closing = False
+    device._keyboard = str(keyboard)
+    device._type = lambda text: None
+    with caplog.at_level(logging.WARNING, logger="meshterm.emulator.framebuffer"):
+        device._read_keys()
+    assert "cardputer keyboard" in caplog.text
+    assert "no key can arrive now" in caplog.text
 
 
 # --- a whole run ----------------------------------------------------------------------

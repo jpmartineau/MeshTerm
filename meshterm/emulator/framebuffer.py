@@ -36,6 +36,7 @@ MeshTerm that knows them.
 
 from __future__ import annotations
 
+import logging
 import mmap
 import os
 import struct
@@ -49,6 +50,8 @@ from .keys import Key, encode
 from .raster import Raster, rgb565
 from .run import DEFAULT_BG, DEFAULT_FG
 from .vt import Terminal
+
+_log = logging.getLogger(__name__)
 
 FB_ENV = "APPLAUNCH_LINUX_FBDEV_DEVICE"
 KEYBOARD_ENV = "APPLAUNCH_LINUX_KEYBOARD_DEVICE"
@@ -251,6 +254,16 @@ class Device:
             while not self._closing:
                 data = stream.read(_EVENT.size)
                 if len(data) < _EVENT.size:
+                    # The device file ended. The driver let the keypad go, or the keypad
+                    # went away. No key event can arrive after this, and the app keeps
+                    # running without a keyboard, which looks exactly like a freeze. Thus
+                    # leave a record: it is the only sign that the reader stopped.
+                    _log.warning(
+                        "cardputer keyboard: %s ended after %d of %d bytes, no key can arrive now",
+                        self._keyboard,
+                        len(data),
+                        _EVENT.size,
+                    )
                     break
                 _, _, kind, code, value = _EVENT.unpack(data)
                 if kind != _EV_KEY:
