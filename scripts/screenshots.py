@@ -190,6 +190,23 @@ class Capture:
             screen = self.terminal.text()
         raise TimeoutError(f"{text!r} did not appear. The screen:\n{screen}")
 
+    def screen(self) -> str:
+        """Everything on the screen now, for the message of a failure."""
+        with self.lock:
+            return self.terminal.text()
+
+    def cursor_row(self) -> str:
+        """The row that the cursor points at, as the screen draws it, or ``""``.
+
+        The tour walks a list with the arrows and reads this to know where it is. It does
+        not type a filter, because the Cardputer Zero gives its plain letters and digits
+        to the navigation (refer to :mod:`meshterm.ui.tui.barenav`), so a list there has
+        no find to type into.
+        """
+        with self.lock:
+            lines = self.terminal.text().splitlines()
+        return next((line for line in lines if "❯" in line), "")
+
     def quote(self) -> str:
         """The quote of the message in the paths dialog: the line above its "heard" line."""
         with self.lock:
@@ -301,10 +318,31 @@ def _tour(capture: Capture, type_text: Callable[[str], None], save: Callable[[st
             type_text(encode(Key(name=name, text=text, ctrl=ctrl)))
             time.sleep(0.15)
 
-    def typed(text: str) -> None:
-        for char in text:
-            type_text(char)
-            time.sleep(0.05)
+    def pick(label: str, *, steps: int = 40) -> None:
+        """Open the row of the list whose text holds ``label``.
+
+        The cursor goes to the top of the list and walks down to the row. A find as you
+        type would be shorter, but it is not on every platform: the Cardputer Zero gives
+        its plain letters and digits to the navigation keys (refer to
+        :mod:`meshterm.ui.tui.barenav`), so a list there has nothing to type into. The
+        arrows reach each row on each platform.
+
+        Args:
+            label: Text of the row, as the screen draws it. The case must match.
+            steps: How many rows to walk before the tour gives up.
+
+        Raises:
+            TimeoutError: No row holds the label.
+        """
+        press("home")
+        capture.settle(quiet=0.4)
+        for _ in range(steps):
+            if label in capture.cursor_row():
+                press("enter")
+                return
+            press("down")
+            capture.settle(quiet=0.3)
+        raise TimeoutError(f"no row with {label!r}. The screen:\n{capture.screen()}")
 
     # The main menu, after the direct message of the script arrived (6 s after the start).
     capture.wait_for("Chat", timeout=60)
@@ -312,12 +350,10 @@ def _tour(capture: Capture, type_text: Callable[[str], None], save: Callable[[st
     capture.settle()
     save("menu")
     # The chat, on Public.
-    typed("chat")
-    press("enter")
+    pick("Chat")
     capture.wait_for("Public")
     capture.settle()
-    typed("public")
-    press("enter")
+    pick("Public")
     capture.wait_for("Gabriel")
     capture.settle()
     save("chat")
@@ -327,12 +363,10 @@ def _tour(capture: Capture, type_text: Callable[[str], None], save: Callable[[st
         press(text="w", ctrl=True)
         capture.settle(quiet=0.8)
         press("escape")
-        typed("chat")
-        press("enter")
+        pick("Chat")
         capture.wait_for("Public")
         capture.settle()
-        typed(channel)
-        press("enter")
+        pick(channel)
         capture.settle(quiet=1.5)
     for _ in range(ups):
         press("up")
@@ -358,20 +392,17 @@ def _tour(capture: Capture, type_text: Callable[[str], None], save: Callable[[st
     press(text="w", ctrl=True)
     capture.settle(quiet=0.8)
     press("escape")  # the menu may still hold the filter that the first visit typed
-    typed("map")
-    press("enter")
+    pick("Map")
     capture.settle(quiet=4.0, timeout=120.0)
     save("map")
     # The pixel images of the #mcoimg channel, from the main menu.
     press(text="w", ctrl=True)
     capture.settle(quiet=0.8)
     press("escape")
-    typed("chat")
-    press("enter")
+    pick("Chat")
     capture.wait_for("Public")
     capture.settle()
-    typed("mcoimg")
-    press("enter")
+    pick("mcoimg")
     capture.wait_for("#mcoimg")
     capture.settle(quiet=1.5)
     save("mcoimg")

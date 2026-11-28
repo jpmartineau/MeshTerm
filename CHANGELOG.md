@@ -11,6 +11,8 @@ version.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-11-28
+
 ### Added
 
 - **You choose which F-key scrolls up on the handhelds.** On the PicoCalc and the Cardputer
@@ -54,6 +56,10 @@ version.
   the navigation keys. Display keeps what MeshTerm paints on your terminal. No preference
   changed its name, its value, or what it does, so your `preferences.toml` and your scripts
   read the same as before.
+
+- On the Cardputer Zero, MeshTerm writes a warning to its log when the keypad leaves the
+  I2C bus that it shares with the battery gauge and the clock. Until now, a keyboard that
+  went away looked exactly the same as a frozen app.
 
 ## [1.0.1] - 2026-11-25
 
@@ -1086,7 +1092,8 @@ commands.
 MeshTerm is free and open source, under the Apache 2.0 licence. The licence does not cover
 the name and the logo (refer to `NOTICE`). A fork is welcome under its own name.
 
-[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.2
 [1.0.1]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.1
 [1.0.0]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.0
 [0.13.0]: https://github.com/jpmartineau/MeshTerm/releases/tag/v0.13.0
