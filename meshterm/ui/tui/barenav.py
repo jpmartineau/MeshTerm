@@ -16,15 +16,16 @@ cases it is (:class:`~meshterm.ui.tui.screen.Typed`), and the preference ``bare_
 says how much of this the user wants:
 
 ``fn``
-    The keyboard as the driver gives it. Each navigation key needs Fn. This is the
-    default, because the legends on the keys promise it, and because a plain key that
-    navigates is a surprise to a user who did not ask for it.
+    The keyboard as the driver gives it. Each navigation key needs Fn.
 ``unfiltered``
     On a page that does not find as you type, the plain keys navigate.
 ``always``
     The find goes off wherever a page can work without it, which makes that page one of
     the pages above. A page that must take text (a chat, a password, a path, a command
-    line) keeps its keyboard, and the plain keys never navigate there.
+    line) keeps its keyboard, and the plain keys never navigate there. **This is the
+    default.** JP used each of the three answers on the handheld and chose this one
+    (2026-11-28): on a keyboard this small, a list that one finger walks is worth more
+    than a find that the same keys do.
 
 **Fn continues to work with each answer.** This module adds a way to the navigation keys.
 It takes none away: a held Fn still sends the real keycode, which never reaches this
@@ -56,10 +57,17 @@ from .screen import Typed
 if TYPE_CHECKING:
     from .screen import Screen
 
-#: The answers of the ``bare_nav`` preference, in the order that the page offers them. The
-#: first is the default, and it is the keyboard that the driver gives (refer to the module
-#: docstring).
+#: The answers of the ``bare_nav`` preference, in the order that the page offers them: from
+#: the keyboard that the driver gives, to the most navigation keys that MeshTerm can give
+#: back (refer to the module docstring). The default is the last of them, and
+#: :mod:`meshterm.core.preferences` holds it, because a default is a preference's own.
 MODES: tuple[str, ...] = ("fn", "unfiltered", "always")
+
+#: The answer on a keyboard whose navigation keys need no modifier, where this module has
+#: nothing to give back. It is ``fn`` because that answer changes no key, and it is not
+#: the default answer: a value in ``preferences.toml`` from another machine must never turn
+#: the find of a desktop list off (refer to :func:`mode`).
+_NO_LAYER: str = "fn"
 
 #: The Fn layer of the Cardputer Zero keypad, as the overlay of its driver spells it
 #: (``tca8418_m5stack.dtbo``, read on the handheld 2026-11-28) and as the legends on the
@@ -108,8 +116,11 @@ _SHIFTED: dict[str, str] = {
     "f8": "f20",
 }
 
-#: The layers, by the name of the platform whose keyboard has one. A platform that is not
-#: here has no Fn layer to give back, and each function of this module is inert there.
+#: The layers, by the name that a platform gives in
+#: :attr:`~meshterm.platforms.Platform.fn_layer`. A platform whose keyboard has no such
+#: layer names none, and each function of this module is inert there. A future handheld
+#: with the same problem adds its layer here and names it in its platform spec. Then it
+#: gets this feature and the preference that controls it, and nothing else changes.
 _LAYERS: dict[str, dict[str, str]] = {"cardputer-zero": _CARDPUTER_ZERO_LAYER}
 
 #: The layer of the active platform, bound at each platform switch and never asked for per
@@ -120,33 +131,35 @@ _LAYER: dict[str, str] = {}
 
 @on_platform
 def _bind(platform: Platform) -> None:
-    """Install the Fn layer of ``platform``, or none."""
+    """Install the Fn layer that ``platform`` names, or none."""
     global _LAYER
-    _LAYER = _LAYERS.get(platform.name, {})
+    _LAYER = _LAYERS.get(platform.fn_layer, {})
 
 
 def available() -> bool:
     """Whether the keyboard of the active platform has an Fn layer to give back.
 
-    The Cardputer Zero alone, today. It is the question that the Preferences page answers
-    with its own platform gate, and that the acceptance card asks before it draws the
-    orange arrows of an indicator that no other platform has (refer to
-    :func:`meshterm.ui.specimen.specimen_lines`).
+    The Cardputer Zero alone, today, because its spec is the only one that names a layer
+    (:attr:`~meshterm.platforms.Platform.fn_layer`). It is the question that the
+    Preferences page answers with its own platform gate, and that the acceptance card asks
+    before it draws the orange arrows of an indicator that the other platforms have no use
+    for (refer to :func:`meshterm.ui.specimen.specimen_lines`).
     """
     return bool(_LAYER)
 
 
 def mode() -> str:
-    """The answer of ``bare_nav``, or ``"fn"`` where the keyboard has no Fn layer.
+    """The answer of ``bare_nav``, or :data:`_NO_LAYER` where the keyboard has no Fn layer.
 
-    A platform with no layer always answers ``"fn"``. The preference is offered only on the
-    Cardputer Zero, and a value left in ``preferences.toml`` by another machine must never
-    turn the find of a desktop list off.
+    The preference is offered only where the keyboard has a layer to give back, so a
+    platform with none answers ``"fn"`` whatever ``preferences.toml`` holds. A value that
+    MeshTerm does not know gets the same answer, because an unknown answer must change no
+    key.
     """
     if not _LAYER:
-        return MODES[0]
+        return _NO_LAYER
     value = current_preferences().bare_nav
-    return value if value in MODES else MODES[0]
+    return value if value in MODES else _NO_LAYER
 
 
 def filter_off() -> bool:

@@ -31,15 +31,16 @@ version.
   right. Fn+4 to Fn+8 press the five chips along the bottom of the display. Thus one step
   through a list needs two fingers. But most pages write nothing with the plain letters and
   digits, so those keys can do what the legends on them already promise.
-  **Preferences → Display → Navigation keys** takes three answers. **Hold Fn** is the
-  keyboard of today, and it stays the default. **Where nothing filters** gives the plain
-  keys to the navigation on each page that does not find as you type, which is
-  approximately half of the pages. **Always, no filters** turns the find off wherever a
-  page works without it, and gives the plain keys to the navigation there too. A page that
-  must take your text, such as a chat, always keeps its keyboard. Fn continues to work with
-  each answer. The title bar says which keys are live: its scroll arrows take the orange of
-  the F-key chips while the plain keys navigate. With the first answer, they take that
-  orange while you hold Fn. Thanks to **unclelit** for the report.
+  **Preferences → Display → Navigation keys** takes three answers. **Always, no filters**
+  is the new default: it turns the find off wherever a page works without it, and gives the
+  plain keys to the navigation there. We used all three on the handheld, and this one is the
+  best to hold in one hand. **Where nothing filters** keeps each find, and gives the plain
+  keys to the navigation only where no page finds as you type. **Hold Fn** is the keyboard
+  of yesterday, for a user who wants each plain key to stay what it is. A page that must
+  take your text, such as a chat, always keeps its keyboard. Fn continues to work with each
+  answer. The title bar says which keys are live: its scroll arrows take the orange of
+  the F-key chips while the plain keys navigate. With **hold Fn**, they take that orange
+  while you hold Fn. Thanks to **unclelit** for the report.
 
 ## [1.0.1] - 2026-11-25
 

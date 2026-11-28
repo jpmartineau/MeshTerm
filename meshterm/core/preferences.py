@@ -220,6 +220,13 @@ _WIDTH_CHOICES: dict[str, str] = {"auto": "auto", "yes": "yes", "no": "no"}
 #: a hint line, which has no chips to place.
 _LANE_PLATFORMS: frozenset[str] = frozenset(p.name for p in ALL_PLATFORMS if p.lane_deck)
 
+#: The platforms whose keyboard puts its navigation keys behind an Fn key
+#: (:attr:`~meshterm.platforms.Platform.fn_layer`). The Preferences page offers ``bare_nav``
+#: only there, because only there is there something to give back. The set is derived, so a
+#: future handheld with the same keyboard gets the row when it names its layer, and nobody
+#: must remember this line.
+_FN_LAYER_PLATFORMS: frozenset[str] = frozenset(p.name for p in ALL_PLATFORMS if p.fn_layer)
+
 #: Where the *up* half of a directional pair goes on the F-key lane. Each value names the
 #: key that scrolls up, and the other key of the pair scrolls down. ``outer`` is the key
 #: that is nearer the edge of the lane, and ``inner`` is the key that is nearer its middle.
@@ -233,13 +240,14 @@ _UP_SIDE_CHOICES: dict[str, str] = {
     "right": "right",
 }
 
-#: When the plain letter and digit keys of the Cardputer Zero work as the navigation keys
-#: that its Fn layer puts on them (refer to :mod:`meshterm.ui.tui.barenav`). ``fn`` is the
-#: keyboard as its driver gives it: each arrow, each F-key, and each page key needs Fn and
-#: one more key, which is a two-finger press. ``unfiltered`` gives the plain keys to
-#: navigation on each page that does not find as you type, where those keys do nothing
-#: today. ``always`` turns the find off wherever a page can work without it, and gives the
-#: plain keys to navigation there too. Fn continues to work with each answer.
+#: When the plain letter and digit keys of a handheld work as the navigation keys that its
+#: Fn layer puts on them. The Cardputer Zero is the only such keyboard today (refer to
+#: :mod:`meshterm.ui.tui.barenav`). ``fn`` is the keyboard as its driver gives it: each
+#: arrow, each F-key, and each page key needs Fn and one more key, which is a two-finger
+#: press. ``unfiltered`` gives the plain keys to navigation on each page that does not find
+#: as you type, where those keys do nothing today. ``always`` turns the find off wherever a
+#: page can work without it, and gives the plain keys to navigation there too. Fn continues
+#: to work with each answer.
 _BARE_NAV_CHOICES: dict[str, str] = {
     "fn": "hold Fn",
     "unfiltered": "where nothing filters",
@@ -831,14 +839,15 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         help="Reach the arrows and the F-keys without holding Fn",
         group="Display",
         value_type="enum",
-        # Fn, because that is the keyboard that the driver of the keypad gives, and a user
-        # who installs MeshTerm must get the keys that the legends on the keys promise. The
-        # same user reported that each navigation key is a two-finger press (2026-11-28),
-        # which is the reason for the other two answers. Refer to
-        # :mod:`meshterm.ui.tui.barenav` for what each answer does, and where it applies.
-        default="fn",
+        # Always, because JP used each of the three answers on the handheld and chose this
+        # one (2026-11-28). A user had reported that each navigation key there is a
+        # two-finger press. On a keyboard this small, a list that one finger walks is worth
+        # more than a find that the same keys do, and the find stays on each page that
+        # cannot work without it. Refer to :mod:`meshterm.ui.tui.barenav` for what each
+        # answer does, and where it applies.
+        default="always",
         choices=_BARE_NAV_CHOICES,
-        platforms=frozenset({"cardputer-zero"}),
+        platforms=_FN_LAYER_PLATFORMS,
     ),
     PrefSpec(
         key="name_overlap_days",

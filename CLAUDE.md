@@ -950,11 +950,15 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   lane; Shift gives the fine step and the Shift bank, read off `modifier_watch`). Each
   screen declares `Screen.typed` — `TEXT` (a chat, a field, a path, the CLI: never given
   up), `FILTER` (a find, which the reader may give up), `NOTHING` (the default) — and the
-  `bare_nav` preference picks how far it goes: `fn` (today, the default), `unfiltered`
-  (where nothing filters), `always` (the find goes off wherever a page works without it,
-  which makes it a `NOTHING` page; that is the whole of what `always` does, so one rule
-  covers both). A screen's own bare letter wins through `Screen.claims_key`, never through
-  a list of letters to leave alone. The translation is in `_dispatch`, before the F-key
+  `bare_nav` preference picks how far it goes: `fn` (the keyboard the driver gives),
+  `unfiltered` (where nothing filters), `always` (the find goes off wherever a page works
+  without it, which makes it a `NOTHING` page; that is the whole of what `always` does, so
+  one rule covers both). **`always` is the default** — JP ran all three on the handheld and
+  picked it (2026-11-28): on this keyboard a list one finger walks beats a find the same
+  keys do. A screen's own bare letter wins through `Screen.claims_key`, never through
+  a list of letters to leave alone. Which keyboards have the problem is **one field**,
+  `Platform.fn_layer`: it names the layer `barenav` deals and derives the preference's
+  platform gate, so a future handheld that needs Fn gets both by filling it in. The translation is in `_dispatch`, before the F-key
   resolves, so a plain `4` and Fn+4 reach the lane by the same path. **The title bar's live
   clip arrows turn the chips' orange** while the keys are live, which with `fn` is while Fn
   is held (`title.barenav`, `modifier_watch.report_fn` from the front end — the kernel

@@ -78,18 +78,23 @@ Each navigation key of this keyboard is **Fn** and one more key:
 Thus each step through a list needs two fingers. You can press **Fn** two times to lock it,
 and it blinks while it is locked.
 
-Most pages write nothing with the plain letters and digits. There, those keys can do what
-the list above promises, with no **Fn** held. **Preferences → Display → Navigation keys**
-has three answers:
+MeshTerm gives you those keys plain. On most pages, the letters and the digits write
+nothing, so there they do what the list above promises with no **Fn** held: **F** moves up,
+**X** moves down, and **4** to **8** press the labels along the bottom of the display. A
+page that must take your text keeps its keyboard. A chat, a password, a path, and the
+command line are such pages.
+
+**Preferences → Display → Navigation keys** has three answers:
 
 | Answer | What the plain keys do |
 | --- | --- |
-| **hold Fn** | Nothing. This is the keyboard as it comes, and the default. |
-| **where nothing filters** | They navigate on each page that does not find as you type. |
-| **always, no filters** | They navigate wherever a page works with no find. |
+| **always, no filters** | They navigate wherever a page works with no find. This is the default. |
+| **where nothing filters** | They navigate on each page that does not find as you type, and a page that finds keeps its find. |
+| **hold Fn** | Nothing. This is the keyboard as it comes. |
 
-With each answer, **Fn** continues to work, and a page that must take your text keeps its
-keyboard. A chat, a password, a path, and the command line are such pages.
+The default turns the find off on a list that can work without it, which is the price of
+the keys. Choose **where nothing filters** to keep each find, or **hold Fn** to get the
+plain keys back. **Fn** continues to work with each answer.
 
 The title bar says when the plain keys navigate. Its scroll arrows take the orange of the
 labels along the bottom of the display. With **hold Fn**, the arrows take that orange only

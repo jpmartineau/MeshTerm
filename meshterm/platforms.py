@@ -102,6 +102,16 @@ class Platform:
             screen it reads (``Screen.picocalc_lyra_lane``, ``Screen.cardputer_zero_lane``).
             Each handheld names its own deck. Thus a change to one deck does not change the
             other. :attr:`footer_fkeys` is the yes or no form of this field.
+        fn_layer: The name of the Fn layer of this keyboard (refer to
+            :mod:`~meshterm.ui.tui.barenav`), or ``""`` where the navigation keys need no
+            modifier. A keyboard with such a layer puts its arrows, its page keys, and its
+            F-keys on the letter and digit keys, behind an Fn key that the kernel answers.
+            Thus one step through a list is a press of two fingers, and MeshTerm can offer
+            those same keys plain on each page that writes nothing. This field is the one
+            statement that a platform has that problem: it gives
+            :mod:`~meshterm.ui.tui.barenav` the layer to deal, and it tells the Preferences
+            page where to offer ``bare_nav``. A future handheld with the same keyboard gets
+            both when it names its layer here.
         width_reclaim: Whether the session can report one extra terminal column (refer to
             :class:`~meshterm.ui.tui.session._WidthExtendedOutput`). ``True`` only lets the
             session do it. The session reclaims the column where the size probe of the
@@ -200,6 +210,7 @@ class Platform:
     header_atoms: tuple[str, ...]
     header_row: bool
     lane_deck: str
+    fn_layer: str
     width_reclaim: bool
     emoji: bool
     font: str
@@ -233,6 +244,7 @@ REGULAR = Platform(
     header_atoms=("version", "device", "badges", "pulse", "battery"),
     header_row=True,
     lane_deck="",
+    fn_layer="",
     width_reclaim=True,
     emoji=True,
     font="",
@@ -266,6 +278,7 @@ PICOCALC_LYRA = Platform(
     header_atoms=("version", "badges", "pulse", "battery"),
     header_row=True,
     lane_deck="picocalc-lyra",
+    fn_layer="",
     width_reclaim=False,
     emoji=False,
     font="picocalc-lyra",
@@ -315,6 +328,7 @@ CARDPUTER_ZERO = Platform(
     header_atoms=("badges", "battery"),
     header_row=False,
     lane_deck="cardputer-zero",
+    fn_layer="cardputer-zero",
     width_reclaim=False,
     emoji=False,
     font="cardputer-zero",

@@ -7,8 +7,14 @@ from collections.abc import Iterator
 
 import pytest
 
-from meshterm.core.preferences import Preferences, install
-from meshterm.platforms import CARDPUTER_ZERO, PICOCALC_LYRA, REGULAR, set_platform
+from meshterm.core.preferences import PREFERENCES, Preferences, install
+from meshterm.platforms import (
+    ALL_PLATFORMS,
+    CARDPUTER_ZERO,
+    PICOCALC_LYRA,
+    REGULAR,
+    set_platform,
+)
 from meshterm.services import modifier_watch
 from meshterm.ui.tui import barenav
 from meshterm.ui.tui.prompt import ConfirmScreen
@@ -44,13 +50,26 @@ def _list(*, filterable: bool = True, keys: dict | None = None) -> SelectScreen:
 # --- what each answer gives -----------------------------------------------------------
 
 
-def test_the_default_answer_is_the_keyboard_that_the_driver_gives(prefs: Preferences) -> None:
+def test_the_default_answer_gives_the_navigation_keys_back(prefs: Preferences) -> None:
+    """A user who asks for nothing gets ``always``.
+
+    JP used each of the three answers on the handheld and chose this one (2026-11-28). So
+    the find is off wherever a page can work without it, and the plain keys navigate there.
+    """
+    assert barenav.mode() == "always"
+    assert barenav.filter_off()
+    page = ScrollScreen("body")
+    assert barenav.action_for(page, "f") == "up"
+    assert barenav.action_for(page, "4") == "f4"
+
+
+def test_the_fn_answer_is_the_keyboard_that_the_driver_gives(prefs: Preferences) -> None:
     """With ``fn``, nothing is translated, on any screen.
 
-    This is the keyboard that the legends on the keys promise, and the answer that a user
-    who asked for nothing gets.
+    This is the keyboard that the legends on the keys promise, for a user who wants each
+    plain key to stay what it is.
     """
-    assert barenav.mode() == "fn"
+    prefs.set("bare_nav", "fn")
     assert not barenav.filter_off()
     page = ScrollScreen("body")
     assert barenav.action_for(page, "f") is None
@@ -113,7 +132,7 @@ def test_a_page_that_writes_content_never_gives_its_keys_away(prefs: Preferences
         assert barenav.action_for(page, "4") is None
 
 
-def test_the_answer_applies_to_the_cardputer_alone(prefs: Preferences) -> None:
+def test_a_platform_that_names_no_layer_gets_the_keyboard_it_had(prefs: Preferences) -> None:
     """A value left in ``preferences.toml`` never changes another platform.
 
     No other keyboard puts the navigation behind a modifier, so no other keyboard has keys
@@ -127,6 +146,20 @@ def test_the_answer_applies_to_the_cardputer_alone(prefs: Preferences) -> None:
         assert not barenav.filter_off()
         assert rows.typed is Typed.FILTER
         assert barenav.action_for(ScrollScreen("body"), "f") is None
+
+
+def test_the_platform_spec_alone_says_which_keyboards_have_this_problem() -> None:
+    """One field carries the feature: :attr:`meshterm.platforms.Platform.fn_layer`.
+
+    A future handheld whose navigation keys need Fn names its layer in its spec, and adds
+    that layer to :data:`meshterm.ui.tui.barenav._LAYERS`. It then gets the feature and the
+    row on the Preferences page, and nothing else changes. So the gate of the preference is
+    derived from the specs, and each layer that MeshTerm deals belongs to a platform.
+    """
+    gate = next(s for s in PREFERENCES if s.key == "bare_nav").platforms
+    assert gate == frozenset(p.name for p in ALL_PLATFORMS if p.fn_layer)
+    assert gate == {"cardputer-zero"}
+    assert set(barenav._LAYERS) == {p.fn_layer for p in ALL_PLATFORMS if p.fn_layer}
 
 
 # --- the keys that a screen named itself ----------------------------------------------
@@ -184,6 +217,7 @@ def test_a_list_with_no_find_says_so_and_shows_each_row(prefs: Preferences) -> N
     A hint never names a key that does nothing, and a query that was typed before the
     find went off is gone, not waiting to come back with it.
     """
+    prefs.set("bare_nav", "fn")
     rows = _list()
     rows.handle("text", "a")
     assert FILTER_ATOM in rows.footer_hint
@@ -211,6 +245,7 @@ def test_the_title_bar_lights_its_live_arrows_while_the_keys_are_live(
     arrow with nothing in its direction stays faint, and the colour is the second thing
     that the pair says.
     """
+    prefs.set("bare_nav", "fn")
     page = ScrollScreen("body")
     assert not barenav.lit(page)
     assert "title.barenav" not in _bar_styles(page, more_below=True)
