@@ -12,6 +12,7 @@ handheld: the Cardputer Zero and the Cardputer Zero Lite.
 
 - [The device](#the-device)
 - [What works](#what-works)
+- [Navigating with one hand](#navigating-with-one-hand)
 - [Installing it on the device](#installing-it-on-the-device)
 - [Trying it in the emulator](#trying-it-in-the-emulator)
 - [Radios](#radios)
@@ -61,6 +62,38 @@ All of these were tried on a real Cardputer Zero:
   keep holding it, MeshTerm saves everything and closes in good time, before the launcher
   forces it. A short press of **Esc** still goes back one screen, as on all other
   handhelds.
+
+## Navigating with one hand
+
+Each navigation key of this keyboard is **Fn** and one more key:
+
+| Press Fn with | What you get |
+| --- | --- |
+| **F** | up |
+| **Z**, **X**, **C** | left, down, right |
+| **L**, **M** | page up, page down |
+| **K**, **N** | the first row, the last row |
+| **4** to **8** | the five labels along the bottom of the display |
+
+Thus each step through a list needs two fingers. You can press **Fn** two times to lock it,
+and it blinks while it is locked.
+
+Most pages write nothing with the plain letters and digits. There, those keys can do what
+the list above promises, with no **Fn** held. **Preferences → Display → Navigation keys**
+has three answers:
+
+| Answer | What the plain keys do |
+| --- | --- |
+| **hold Fn** | Nothing. This is the keyboard as it comes, and the default. |
+| **where nothing filters** | They navigate on each page that does not find as you type. |
+| **always, no filters** | They navigate wherever a page works with no find. |
+
+With each answer, **Fn** continues to work, and a page that must take your text keeps its
+keyboard. A chat, a password, a path, and the command line are such pages.
+
+The title bar says when the plain keys navigate. Its scroll arrows take the orange of the
+labels along the bottom of the display. With **hold Fn**, the arrows take that orange only
+while you hold **Fn**.
 
 ## Installing it on the device
 
@@ -166,7 +199,9 @@ meshterm emulate cardputer-zero --mock
 Then the made-up nodes of the simulation stay out of your real history. `--scale 4` makes
 the window bigger.
 
-In the window, the **F4** to **F8** keys of your keyboard replace **Fn+4** to **Fn+8**.
+In the window, the **F4** to **F8** keys of your keyboard replace **Fn+4** to **Fn+8**,
+and the **Alt** key stands in for **Fn**. The desktop has no **Fn** key, and the window
+needs one for the indicator in the title bar.
 Hold **Shift** to show the second set. You can also click the keys. Click the keys that are
 drawn under the display, or the coloured keys along its bottom row. Hold **Shift** while
 you click for the second set. **Ctrl+Shift+S** saves a screenshot at the real size of the

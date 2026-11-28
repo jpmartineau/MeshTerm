@@ -22,7 +22,7 @@ from rich.text import Text
 from ...platforms import Platform, get_platform, on_platform
 from ..logo import load_logo, logo_width
 from ..theme import fold_text, hint_style, title_style
-from . import fkeys
+from . import barenav, fkeys
 from .render import crop_cells, render_lines, render_to_ansi
 from .screen import Screen
 
@@ -334,6 +334,7 @@ def _title_bar(
     more_above: bool,
     more_below: bool,
     status: Text | None = None,
+    active: Screen | None = None,
 ) -> Text:
     """The one-row title bar of a borderless frame: clip arrows, a centred title, the way out.
 
@@ -390,6 +391,10 @@ def _title_bar(
         more_below: Whether the body continues below it.
         status: The atoms of the header, for a platform without a header row. ``None`` (or
             empty: nothing unread, no pack) draws the bar exactly as it is with a header.
+        active: The screen that the keyboard reaches, when a dialog floats over ``screen``.
+            The colour of the arrows is about the keys, so it reads this screen, exactly as
+            the footer and the F-key lane do. ``None`` is ``screen`` itself. The title and
+            the way out stay the base screen's: they say where the user is.
     """
     border = "border"
     head_span = 3  # the arrow pair, plus the space between it and the rule
@@ -414,7 +419,11 @@ def _title_bar(
         label_w = heading.cell_len + 2
 
     bar = Text()
-    lit = title_style(border)
+    # The orange of the F-key chips says that the navigation keys are live with no Fn held
+    # (refer to ui.tui.barenav). It colours the live arrows only: an arrow with nothing in
+    # its direction stays faint, because the first thing that the pair says is whether the
+    # body continues, and the colour is the second thing.
+    lit = "title.barenav" if barenav.lit(active or screen) else title_style(border)
     bar.append("↑", style=lit if more_above else "faint")
     bar.append("↓", style=lit if more_below else "faint")
     bar.append(" ")
@@ -459,6 +468,7 @@ def compose_base(
     cols: int,
     rows: int,
     footer_lane: Callable[[], RenderableType] | None = None,
+    active: Screen | None = None,
 ) -> str:
     """Compose the full-screen ANSI frame: the header, the base screen's panel, and a footer.
 
@@ -476,6 +486,9 @@ def compose_base(
             called after the body renders, because a lane dims its slots from the scroll
             metrics of the screen. This paint records these metrics only a moment before
             (refer to :func:`~meshterm.ui.tui.fkeys.default_lane`).
+        active: The screen that the keyboard reaches, which is a dialog when one floats over
+            ``base``. Only the clip arrows of the title bar read it (refer to
+            :func:`_title_bar`). ``None`` is ``base`` itself.
 
     Returns:
         An ANSI string of exactly ``rows`` lines, each not wider than ``cols`` cells.
@@ -541,7 +554,7 @@ def compose_base(
         body_lines = base.render_body(cols)
         visible, more_above, more_below = _visible_slice(base, body_lines, viewport)
         status = None if platform.header_row else header
-        bar = _title_bar(base, cols, more_above, more_below, status)
+        bar = _title_bar(base, cols, more_above, more_below, status, active)
         body = (
             render_lines(bar, cols, no_wrap=True)
             + visible

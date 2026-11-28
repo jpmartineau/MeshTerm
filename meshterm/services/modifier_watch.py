@@ -1,5 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The optional Shift-state watcher for the live change of the PicoCalc F-key lane.
+"""The modifier keys that a keyboard does not put in the keys that it sends.
+
+Two of them, and each one is a state that the footer of a handheld must draw. The
+Shift watcher below is the first and the larger one. The second is the Fn key of the
+Cardputer Zero, which only a front end that reads the keypad can see, and which
+nothing here watches for itself (refer to :func:`report_fn`).
+
+**The optional Shift-state watcher for the live change of the PicoCalc F-key lane.**
 
 The MCU of the PicoCalc keyboard translates Shift+F1..F5 into plain F6–F10 keycodes.
 Thus the terminal never gets the Shift that made them. But the kernel input device gets
@@ -51,6 +58,10 @@ _KEY_RIGHTSHIFT = 54
 _SYS_INPUT = Path("/sys/class/input")
 
 _shift_down = False
+#: Whether the Fn key of the Cardputer Zero is held. Only a front end that reads the
+#: keypad itself can know it (refer to :func:`report_fn`), so it stays ``False``
+#: everywhere else.
+_fn_down = False
 _thread: threading.Thread | None = None
 
 #: The paint request of the session. :func:`start` keeps it also when it finds no input
@@ -94,6 +105,40 @@ def report_shift(down: bool) -> None:
     if down == _shift_down:
         return
     _shift_down = down
+    callback = _on_change
+    if callback is not None:
+        try:
+            callback()
+        except Exception:  # noqa: BLE001 - a paint problem must not break the input of the host
+            pass
+
+
+def fn_down() -> bool:
+    """Whether the Fn key of the Cardputer Zero keypad is held now.
+
+    ``False`` on each other keyboard, and on that one until a front end reports the key
+    (refer to :func:`report_fn`). The Fn layer itself never needs this answer, because the
+    driver of the keypad makes the layer in the kernel and sends a real arrow or a real
+    F-key. It is for the indicator alone: the title bar lights its live scroll arrows in
+    the orange of the F-key chips while the navigation keys are live, and while Fn is held
+    they are (refer to :func:`meshterm.ui.tui.barenav.lit`). Thus a front end that never
+    reports the key costs the user the indicator and nothing else.
+    """
+    return _fn_down
+
+
+def report_fn(down: bool) -> None:
+    """Set the Fn state from the front end that reads the keypad, and paint on a change.
+
+    The keypad reports the Fn key as a keycode of its own, beside the layer that it
+    switches. Only the front end that reads the event stream sees it, and it tells the
+    indicator here. The same call comes from the window of the emulator, where the Alt key
+    of the desktop stands in for Fn, which the desktop has no key for.
+    """
+    global _fn_down
+    if down == _fn_down:
+        return
+    _fn_down = down
     callback = _on_change
     if callback is not None:
         try:

@@ -117,7 +117,8 @@ The F-keys of your keyboard replace the keys of the lane. Use **F1** to **F5** f
 PicoCalc. Use **F4** to **F8** for **Fn+4** to **Fn+8** on the Cardputer Zero. Hold
 **Shift** for the second set. You can also click the keys. Click a coloured key at the
 bottom of the display, or one of the keys of the Cardputer Zero that are drawn under it.
-Hold **Shift** while you click for the second set.
+Hold **Shift** while you click for the second set. On the Cardputer Zero, the **Alt** key
+of your keyboard stands in for its **Fn** key, which the desktop does not have.
 
 Each argument that you type after the name of the handheld goes to the MeshTerm in the
 window. Use `--mock` for the simulated radio. Use `--port`, `--ble`, or `--tcp` for a real

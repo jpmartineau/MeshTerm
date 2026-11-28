@@ -465,8 +465,10 @@ PICOCALC_LYRA_DECK = LaneDeck(
 )
 
 #: The Cardputer Zero's number keys 4-8, which are directly under the display. Fn+4..8 are
-#: F4-F8, never the bare digits, because a digit must stay a digit on a screen that takes
-#: typing (JP, 2026-09-30). The keyboard driver sends Shift as a key of its own. The
+#: F4-F8. The bare digits drive the same slots only where the screen types nothing with
+#: them, which the user asks for and which no screen can be surprised by (refer to
+#: :mod:`meshterm.ui.tui.barenav`). Everywhere else a digit stays a digit (JP,
+#: 2026-09-30). The keyboard driver sends Shift as a key of its own. The
 #: emulator encodes Shift+Fn+4..8 as xterm encodes Shift+F4..F8, which prompt_toolkit
 #: reads as F16-F20. Thus a desktop terminal with ``--platform cardputer-zero`` drives the
 #: same bank. The chips have exactly the same layout as the PicoCalc's: the caption of the

@@ -180,6 +180,23 @@ def test_the_device_keyboard_types_what_its_keycaps_say() -> None:
     assert keys.event(30, 0) is None  # a release types nothing
 
 
+def test_the_device_keyboard_reports_the_fn_key_that_it_types_nothing_from() -> None:
+    """The Fn key is held state and nothing else. The indicator of the title bar reads it.
+
+    The driver makes the Fn layer itself, so a held Fn arrives as a real arrow or a real
+    F-key. The key of the layer switch also arrives, as the placeholder code that the
+    keymap of M5 puts at its position, and the front end turns that into the one answer
+    that MeshTerm needs: whether it is down now (refer to
+    :func:`meshterm.services.modifier_watch.report_fn`).
+    """
+    keys = KeyState()
+    assert not keys.fn
+    assert keys.event(389, 1) is None and keys.fn
+    assert keys.event(389, 2) is None and keys.fn  # a repeat is still one hold
+    assert keys.event(30, 1) == Key(text="a")  # the layer is the driver's work, not ours
+    assert keys.event(389, 0) is None and not keys.fn
+
+
 # --- the font and the pixels ------------------------------------------------------------
 
 

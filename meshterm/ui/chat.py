@@ -52,7 +52,7 @@ from .tui.prompt import (
     byte_counter,
 )
 from .tui.render import render_hanging, render_lines, right_aligned_tail
-from .tui.screen import CANCEL, Screen
+from .tui.screen import CANCEL, Screen, Typed
 from .tui.spinner import Spinner, spinner_interval
 from .widgets import (
     DESTINATION,
@@ -175,6 +175,10 @@ class ChatScreen(Screen):
     #: Home and End move the caret of the compose line here. Thus edge scroll does not use
     #: them.
     home_end_jumps = False
+    #: The compose line writes a message, so the plain keys of the Cardputer Zero can
+    #: never carry its navigation (refer to :mod:`meshterm.ui.tui.barenav`). A room is a
+    #: chat, and it says the same thing.
+    typed = Typed.TEXT
 
     @property
     def picocalc_lyra_lane(self):

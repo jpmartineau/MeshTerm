@@ -26,6 +26,21 @@ version.
   change applies to every screen at once, and to the Shift bank with it, so the jump to the
   top of a page stays on the same key as paging up. Thanks to **unclelit** for saying so.
 
+- **The Cardputer Zero can navigate without the Fn key.** On that handheld, each arrow and
+  each F-key is Fn and one more key. Fn+F is up. Fn+Z, Fn+X, and Fn+C are left, down, and
+  right. Fn+4 to Fn+8 press the five chips along the bottom of the display. Thus one step
+  through a list needs two fingers. But most pages write nothing with the plain letters and
+  digits, so those keys can do what the legends on them already promise.
+  **Preferences → Display → Navigation keys** takes three answers. **Hold Fn** is the
+  keyboard of today, and it stays the default. **Where nothing filters** gives the plain
+  keys to the navigation on each page that does not find as you type, which is
+  approximately half of the pages. **Always, no filters** turns the find off wherever a
+  page works without it, and gives the plain keys to the navigation there too. A page that
+  must take your text, such as a chat, always keeps its keyboard. Fn continues to work with
+  each answer. The title bar says which keys are live: its scroll arrows take the orange of
+  the F-key chips while the plain keys navigate. With the first answer, they take that
+  orange while you hold Fn. Thanks to **unclelit** for the report.
+
 ## [1.0.1] - 2026-11-25
 
 ### Added

@@ -39,7 +39,7 @@ from ...core import win32dll
 from ...persistence.logging import get_logger
 from ...platforms import get_platform
 from ...services import hold_to_quit, modifier_watch
-from . import colsnap, fastrender, fkeys, frame
+from . import barenav, colsnap, fastrender, fkeys, frame
 from .emoji_width import ClusterTextControl
 from .holdquit import EscHoldWatch, Quiet, WatchedEsc
 from .overlay import BusyOverlay
@@ -2265,7 +2265,15 @@ class TuiSession:
         footer = frame.fitted_footer(self.top or base, cols)
         lane = self._fkey_lane(self.top or base)
         return self._emit(
-            frame.compose_base(self._header(cols), base, footer, cols, rows, footer_lane=lane)
+            frame.compose_base(
+                self._header(cols),
+                base,
+                footer,
+                cols,
+                rows,
+                footer_lane=lane,
+                active=self.top or base,
+            )
         )
 
     def _plain_frame(self) -> str | None:
@@ -2393,6 +2401,17 @@ class TuiSession:
         that the terminal may draw narrower than the cells that pt reserves for it (an emoji)
         changes itself into a full paint when it is composed. Refer to :meth:`_emit`.
         """
+        # On the Cardputer Zero, a plain letter or digit navigates where the page writes
+        # nothing with it (refer to ui.tui.barenav). It is translated before the F-key
+        # below, so that a plain 4 resolves against the lane exactly as Fn+4 does, and
+        # before the rescue below, which then reads the action and not the character: right
+        # Ctrl with the m of page down is the section jump, as right Ctrl with the Page Down
+        # key is. A letter that the rescue itself claims is left alone, because a layout that
+        # removed the right Ctrl leaves exactly the bare character that this reads.
+        if action == "text" and not (data.lower() in _CTRL_LETTER_CHORDS and _right_ctrl_down()):
+            bare = barenav.action_for(self.top or self._base_screen(), data)
+            if bare is not None:
+                action, data = bare, ""
         # An F-key resolves against the lane of the top screen, on the deck of the platform
         # (refer to ui.tui.fkeys), into a normal screen action. With an unassigned slot, a
         # key that the deck does not use, or a platform without a lane, the key press stops

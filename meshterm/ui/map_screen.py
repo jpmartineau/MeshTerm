@@ -47,8 +47,9 @@ from ..services import modifier_watch
 from ..services.basemap import TILE_RETRY_SECONDS, BasemapSource
 from . import attribution
 from .map_render import Ghost, MapMarker, render_ground, render_map
+from .tui import barenav
 from .tui.render import query_text
-from .tui.screen import Screen
+from .tui.screen import Screen, Typed
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -144,6 +145,21 @@ class MapScreen(Screen):
     #: picker sets this to off: there, typing has no function, and a filter that the user
     #: cannot see makes the context markers dim for no clear reason.
     find_enabled = True
+
+    @property
+    def _find_live(self) -> bool:
+        """Whether the plain keys go to the find now.
+
+        The screen says whether it has a find at all, and the user says whether a keyboard
+        that needs two fingers for each step is worth the keys that a find holds (refer to
+        :func:`meshterm.ui.tui.barenav.filter_off`, on the Cardputer Zero alone).
+        """
+        return self.find_enabled and not barenav.filter_off()
+
+    @property
+    def typed(self) -> Typed:  # type: ignore[override]
+        """A find that is live writes with the plain keys. Without it, they write nothing."""
+        return Typed.FILTER if self._find_live else Typed.NOTHING
 
     @property
     def picocalc_lyra_lane(self):
@@ -322,7 +338,13 @@ class MapScreen(Screen):
         """
         if self._filter:
             return f"find: {self._filter}▏ · ^Enter frame · ⌫ erase · Enter/Esc clear"
-        return "↑↓←→ pan · PgUp/PgDn zoom · Home/^L region/you · type to find · Esc back"
+        atoms = ["↑↓←→ pan", "PgUp/PgDn zoom", "Home/^L region/you"]
+        if self._find_live:
+            # A hint never names a key that does nothing, and the find is a key that the
+            # user can turn off (refer to :mod:`meshterm.ui.tui.barenav`).
+            atoms.append("type to find")
+        atoms.append("Esc back")
+        return " · ".join(atoms)
 
     def consume_edge_scrub(self) -> int:
         """How many right-edge cells the session must paint again at the next paint (0 is none).
@@ -393,6 +415,8 @@ class MapScreen(Screen):
         Where the query echo also needs this line, the two share it: the query on the
         left, the credit on the right. The query is the half that gives way.
         """
+        if self._filter and not self._find_live:
+            self._filter = ""  # the user turned the find off while the map stayed open
         vp = self._ensure_viewport(width)
         self._ensure_tiles(vp)
         self._persist()
@@ -1121,7 +1145,7 @@ class MapScreen(Screen):
         elif action in ("frame", "ctrl_enter") and self._filter:
             self._reorient()
             self._frame_matches(vp)
-        elif action == "text" and self.find_enabled:
+        elif action == "text" and self._find_live:
             if not data.isspace() or self._filter:  # never start the filter with a space
                 self._filter += data
         elif action == "space" and self._filter:

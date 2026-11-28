@@ -35,7 +35,7 @@ from rich.text import Text
 from ..core.remote_config import known_commands
 from .tui.prompt import LineEditor
 from .tui.render import render_lines
-from .tui.screen import Screen
+from .tui.screen import Screen, Typed
 from .tui.spinner import Spinner
 
 #: The depth of the history of the transcript, in exchanges. The body scrolls, and this
@@ -47,6 +47,9 @@ class RemoteCliScreen(Screen):
     """A screen like a shell, onto the CLI of one remote node. The owner does the radio work."""
 
     floating = False
+    #: The keyboard writes content here, so the plain keys of the Cardputer Zero can
+    #: never carry its navigation (refer to :mod:`meshterm.ui.tui.barenav`).
+    typed = Typed.TEXT
     #: The line that stays visible is the prompt, not a highlight. ↑↓ recall the history as
     #: they do in a shell, and the transcript scrolls only with the page keys. Thus this
     #: screen has no edge scroll.

@@ -337,6 +337,10 @@ class TimeMachineScreen(Screen):
             self.title += f" · {scope_atom(self._scope)}"
             self.short_title = f"{self._label} · {name} · {scope_atom(self._scope, bare=True)}"
 
+    def claims_key(self, data: str) -> bool:
+        """The ``w`` of the window and the ``s`` of the scope are the keys of this screen."""
+        return data.lower() in ("w", "s")
+
     def handle(self, action: str, data: str = "") -> None:
         """Scroll, cycle the time window, or leave.
 

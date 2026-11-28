@@ -74,6 +74,14 @@ _NAMED = {
 
 _SHIFTS = ("Shift_L", "Shift_R")
 
+#: The keyboard keys of the desktop that stand in for the Fn key of the Cardputer
+#: Zero. The desktop has no Fn key, and the window needs one for the indicator of the
+#: title bar alone: the scroll arrows take the orange of the F-key chips while the
+#: navigation keys are live (refer to :func:`meshterm.ui.tui.barenav.lit`). Alt, because
+#: a held Alt with no other key does nothing in MeshTerm, and because the window sends
+#: the arrows and the F-keys of the desktop directly, which is the Fn layer itself.
+_FN_KEYS = ("Alt_L", "Alt_R")
+
 #: How long a released Esc key waits, to be sure that the user let it go. An X server
 #: repeats a held keyboard key as a release and a press, one directly after the other, and
 #: the press arrives within this time. A desktop that repeats with presses only never sends
@@ -356,6 +364,9 @@ class EmulatorWindow:
         if event.keysym in _SHIFTS:
             self._set_shift(True)
             return
+        if event.keysym in _FN_KEYS:
+            modifier_watch.report_fn(True)
+            return
         if event.keysym == "Escape":
             self._esc_pressed()
             return
@@ -372,12 +383,15 @@ class EmulatorWindow:
     def _on_release(self, event) -> None:
         if event.keysym in _SHIFTS:
             self._set_shift(False)
+        elif event.keysym in _FN_KEYS:
+            modifier_watch.report_fn(False)
         elif event.keysym == "Escape" and self._esc_down:
             root = self._tk[0]
             self._esc_letting_go = root.after(_REPEAT_GAP_MS, self._esc_released)
 
     def _on_focus_out(self, _event) -> None:
         self._set_shift(False)
+        modifier_watch.report_fn(False)
         if self._esc_down:
             self._esc_released()
 

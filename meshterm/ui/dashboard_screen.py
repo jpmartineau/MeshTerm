@@ -308,6 +308,10 @@ class DashboardScreen(Screen):
 
     # --- input -----------------------------------------------------------------------
 
+    def claims_key(self, data: str) -> bool:
+        """The ``s`` of the scope filter is the key of this screen (refer to :meth:`handle`)."""
+        return data.lower() == "s"
+
     def handle(self, action: str, data: str = "") -> None:
         """Scroll the overview body, change the scope view, or close the screen."""
         if action == "up":

@@ -101,7 +101,7 @@ from .placemode import PlaceToggle, node_of, placed, places_of_session
 from .theme import snr_style
 from .tui.frame import fit_hint
 from .tui.render import query_line, render_lines, render_to_ansi
-from .tui.screen import ListWindow, Screen
+from .tui.screen import ListWindow, Screen, Typed
 from .widgets import NodeResolver, age_seconds, format_age, identity_label, path_text
 
 #: The sentinel spec for "no forced path, let the device route" (the convention of the
@@ -168,6 +168,11 @@ class PathComposerScreen(Screen):
     """
 
     grow_only = True
+    #: The typed entry composes a hop, which is content and not a find of a view. Thus
+    #: the plain keys of the Cardputer Zero never carry its navigation here, and this is
+    #: the one screen with a query line that says so (refer to
+    #: :mod:`meshterm.ui.tui.barenav`).
+    typed = Typed.TEXT
 
     #: The keyboard keys of the composer, in the order of the hint rules: navigation, then
     #: actions, then Esc. Only the verb of Esc changes (refer to :attr:`footer_hint`).

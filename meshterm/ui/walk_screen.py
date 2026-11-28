@@ -81,8 +81,9 @@ from .placemode import ACTION as PLACES_ACTION
 from .placemode import PlaceToggle, placed_hops, places_of_session
 from .theme import mark_rgb, name_style, snr_style
 from .trace_screen import snr_bar
+from .tui import barenav
 from .tui.render import crop_cells, query_line, render_to_ansi
-from .tui.screen import ListWindow, Screen
+from .tui.screen import ListWindow, Screen, Typed
 from .widgets import DEFAULT_GLYPH, NODE_GLYPHS, format_age, highlighted_hash, short_frame
 
 if TYPE_CHECKING:
@@ -245,6 +246,17 @@ class WalkScreen(Screen):
     """The full-screen mesh walk: a canvas of the focus neighbourhood over a link list."""
 
     floating = False
+
+    @property
+    def typed(self) -> Typed:  # type: ignore[override]
+        """The find of the walk writes with the plain keys, until the user turns it off.
+
+        The find here is a teleport: it narrows the link list to a node, wherever that
+        node is in the graph. The walk itself is the arrows, which is what a user of the
+        Cardputer Zero asked for the plain keys for (refer to
+        :mod:`meshterm.ui.tui.barenav`).
+        """
+        return Typed.NOTHING if barenav.filter_off() else Typed.FILTER
 
     @property
     def picocalc_lyra_lane(self):
@@ -456,7 +468,9 @@ class WalkScreen(Screen):
         if scrolls:
             atoms.append("←→ trail")
         atoms += ["Enter focus", "⌫ back", "^L you"]
-        if not scrolls:
+        if not scrolls and not barenav.filter_off():
+            # A hint never names a key that does nothing, and the find is a key that the
+            # user can turn off (refer to :mod:`meshterm.ui.tui.barenav`).
             atoms.append("type to find")
         if len(self._trail) > 1:
             atoms.append(self._places.hint)  # the trail has a node that has a place
@@ -536,7 +550,7 @@ class WalkScreen(Screen):
             self._filter = ""
             self._index = 0
             self._trail_scroll = 0
-        elif action == "text":
+        elif action == "text" and not barenav.filter_off():
             if not data.isspace() or self._filter:  # never start the filter with a space
                 self._filter += data
                 self._index = 0
@@ -586,6 +600,8 @@ class WalkScreen(Screen):
         does not move. The remaining rows are the list window of the link list. Only its
         rows scroll, inside :meth:`_list_lines`.
         """
+        if self._filter and barenav.filter_off():
+            self._filter = ""  # the user turned the find off while the walk stayed open
         links = self._topo.links()
         rows = self._rows()
         self._index = max(0, min(self._index, len(rows) - 1)) if rows else 0

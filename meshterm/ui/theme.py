@@ -129,6 +129,11 @@ MESH_THEME = Theme(
         # compositor receives (refer to theme.title_style).
         "title.border": "bold #d4d4d4",
         "title.muted": "bold #d4d4d4",
+        # The live scroll arrows of the title bar, while the navigation keys of the
+        # Cardputer Zero are live with no Fn held (refer to ui.tui.barenav). It is the
+        # fill of the F-key chips of that keyboard, as ink: one colour for the two
+        # indicators of the platform, so that the arrows and the chips say one thing.
+        "title.barenav": "bold #e34b0f",
         "title.warn": "bold #fcd34d",
         "title.err": "bold #fca5a5",
         "title.ok": "bold #86efac",
@@ -393,6 +398,10 @@ MESH_THEME_16 = Theme(
         # as #d4d4d4).
         "title.border": "bold color(7)",
         "title.muted": "bold color(7)",
+        # Defined so that the name resolves on each platform. Only the Cardputer Zero
+        # draws it, and that display is truecolor, so this is the nearest slot to its
+        # orange.
+        "title.barenav": "bold color(1)",
         "title.warn": "bold color(11)",
         "title.err": "bold color(9)",
         "title.ok": "bold color(10)",

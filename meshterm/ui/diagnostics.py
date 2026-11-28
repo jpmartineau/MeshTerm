@@ -155,6 +155,10 @@ class DiagnosticsPage(AboutPage):
             lane[2] = FPair("Save", SAVE_ACTION)
         return lane
 
+    def claims_key(self, data: str) -> bool:
+        """The ``s`` of save and the ``a`` of anonymize are the keys of this page."""
+        return data.lower() in (SAVE_KEY, ANONYMIZE_KEY)
+
     def handle(self, action: str, data: str = "") -> None:
         """Save or anonymize on a keyboard key or a chip. Scroll, jump, or leave on all others."""
         typed = data.lower() if action == "text" else ""

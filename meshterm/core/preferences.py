@@ -233,6 +233,19 @@ _UP_SIDE_CHOICES: dict[str, str] = {
     "right": "right",
 }
 
+#: When the plain letter and digit keys of the Cardputer Zero work as the navigation keys
+#: that its Fn layer puts on them (refer to :mod:`meshterm.ui.tui.barenav`). ``fn`` is the
+#: keyboard as its driver gives it: each arrow, each F-key, and each page key needs Fn and
+#: one more key, which is a two-finger press. ``unfiltered`` gives the plain keys to
+#: navigation on each page that does not find as you type, where those keys do nothing
+#: today. ``always`` turns the find off wherever a page can work without it, and gives the
+#: plain keys to navigation there too. Fn continues to work with each answer.
+_BARE_NAV_CHOICES: dict[str, str] = {
+    "fn": "hold Fn",
+    "unfiltered": "where nothing filters",
+    "always": "always, no filters",
+}
+
 #: The smallest terminal, in rows, that gets a blank line before each section. The two
 #: ends are numbers too, so that one comparison (``rows >= value``) gives each choice: 0 is
 #: lower than each terminal, and :data:`_SPACING_NEVER` is higher than each terminal. The
@@ -811,6 +824,21 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         default="outer",
         choices=_UP_SIDE_CHOICES,
         platforms=_LANE_PLATFORMS,
+    ),
+    PrefSpec(
+        key="bare_nav",
+        label="Navigation keys",
+        help="Reach the arrows and the F-keys without holding Fn",
+        group="Display",
+        value_type="enum",
+        # Fn, because that is the keyboard that the driver of the keypad gives, and a user
+        # who installs MeshTerm must get the keys that the legends on the keys promise. The
+        # same user reported that each navigation key is a two-finger press (2026-11-28),
+        # which is the reason for the other two answers. Refer to
+        # :mod:`meshterm.ui.tui.barenav` for what each answer does, and where it applies.
+        default="fn",
+        choices=_BARE_NAV_CHOICES,
+        platforms=frozenset({"cardputer-zero"}),
     ),
     PrefSpec(
         key="name_overlap_days",

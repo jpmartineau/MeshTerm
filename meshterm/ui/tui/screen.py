@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Sequence
 from collections.abc import Sequence as _SequenceABC
+from enum import Enum
 from typing import Any
 
 from rich.cells import cell_len
@@ -44,6 +45,32 @@ POP_ALL = object()
 _EDGE_STEPS = {"up": -1, "down": 1}
 _EDGE_ENDS = {"home": -1, "ctrl_home": -1, "end": 1, "ctrl_end": 1}
 _SNAP_BACK_ACTIONS = frozenset({"enter", "delete", "shift_delete"})
+
+
+class Typed(Enum):
+    """What the plain letter and digit keys write on a screen.
+
+    A screen states this one time, and the keyboard layer of the Cardputer Zero reads it
+    (refer to :mod:`meshterm.ui.tui.barenav`). There, each arrow and each F-key is Fn and
+    one more key, so a screen on which the plain keys write nothing has a keyboard of
+    free keys that can carry the navigation instead.
+
+    The three answers are the only ones that matter to that question:
+
+    * :attr:`NOTHING` -- the keys do nothing. Each page that is not a list and not a
+      field: the dashboard, a node page, the packet viewer, a written page. This is the
+      default, because it is the answer for most screens.
+    * :attr:`FILTER` -- the keys narrow what the page shows (find as you type). The
+      answer of a filterable :class:`~meshterm.ui.tui.select.SelectScreen`, the map, and
+      the mesh walk. A page can give this up, and those three do when the user asks for
+      it.
+    * :attr:`TEXT` -- the keys write content: a message, a password, a path, a command.
+      A page can never give this up, so the plain keys never navigate here.
+    """
+
+    NOTHING = "nothing"
+    FILTER = "filter"
+    TEXT = "text"
 
 
 class PopToMenu(BaseException):
@@ -155,6 +182,11 @@ class Screen:
     #: first and the last row, and the page follows to its ends. It is off where these keys
     #: move a text caret instead: the compose line of the chat, the field of a prompt.
     home_end_jumps: bool = True
+    #: What the plain letter and digit keys write here (refer to :class:`Typed`). The
+    #: keyboard layer of the Cardputer Zero reads it, to know whether those keys are free
+    #: to carry the navigation. A screen whose answer changes with its state declares it as
+    #: a property (:class:`~meshterm.ui.tui.select.SelectScreen` does).
+    typed: Typed = Typed.NOTHING
     #: The rows of the terminal at the last paint, or ``None`` before the first paint. The
     #: frame records it before it asks for the body (refer to :meth:`note_terminal_rows`).
     _terminal_rows: int | None = None
@@ -417,6 +449,25 @@ class Screen:
         """
         if action == "escape":
             self.resolve(CANCEL)
+
+    def claims_key(self, data: str) -> bool:
+        """Whether this screen gives the plain key ``data`` a function of its own.
+
+        A screen on which nothing is typed may spend a bare letter or digit on a verb (the
+        ``w`` of the Time Machine, the ``s`` of the dashboard, the ``0``/``1``/``y``/``n`` of
+        a yes/no picker). The keyboard layer of the Cardputer Zero asks this question before
+        it gives a plain key to the navigation, so a key that the screen named keeps what
+        the screen named it for (refer to :mod:`meshterm.ui.tui.barenav`). The alternative
+        was a list of the letters to leave alone, which no reader of either side could keep
+        true.
+
+        Args:
+            data: The character of a ``text`` action, as :meth:`handle` would get it.
+
+        Returns:
+            Whether :meth:`handle` acts on that character here.
+        """
+        return False
 
     # --- edge scroll ---------------------------------------------------------
 

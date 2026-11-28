@@ -937,12 +937,28 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   the per-deck property, never `fkey_lane`, which only resolves the active deck; resolve a
   key or draw a row through the deck (`deck.action_for`, `deck.lane_text`), never by
   assuming F1–F5. Both decks having five slots is a coincidence, not a rule. The
-  Cardputer's lane is **Fn+4…8** (F4–F8), never the bare digits, since a digit must stay a
-  digit where the app takes typing; Shift with them arrives as F16–F20 (xterm's encoding,
-  which the emulator copies). Its chips are laid out exactly as the PicoCalc's — key
-  caption, 9-cell chip, 2-cell gaps — captioned F4–F8 in both banks, white on the fn key's
-  orange-red (a step darker than the print, same hue, so the white holds 4:1), and white on
-  dark blue while Shift is held.
+  Cardputer's lane is **Fn+4…8** (F4–F8); Shift with them arrives as F16–F20 (xterm's
+  encoding, which the emulator copies). Its chips are laid out exactly as the PicoCalc's —
+  key caption, 9-cell chip, 2-cell gaps — captioned F4–F8 in both banks, white on the fn
+  key's orange-red (a step darker than the print, same hue, so the white holds 4:1), and
+  white on dark blue while Shift is held.
+- **On the Cardputer, a plain key may be a navigation key** (`ui/tui/barenav.py`, from a
+  user of the handheld, 2026-11-28): every arrow, page key and F-key there is Fn and one
+  more key, so one step through a list is two fingers. A digit must stay a digit *where the
+  app takes typing* — and most pages take none, so there the keys of the Fn layer do what
+  their own legends promise (`f`↑ `z`←`x`↓`c`→, `k`/`n` ends, `l`/`m` pages, `4`–`8` the
+  lane; Shift gives the fine step and the Shift bank, read off `modifier_watch`). Each
+  screen declares `Screen.typed` — `TEXT` (a chat, a field, a path, the CLI: never given
+  up), `FILTER` (a find, which the reader may give up), `NOTHING` (the default) — and the
+  `bare_nav` preference picks how far it goes: `fn` (today, the default), `unfiltered`
+  (where nothing filters), `always` (the find goes off wherever a page works without it,
+  which makes it a `NOTHING` page; that is the whole of what `always` does, so one rule
+  covers both). A screen's own bare letter wins through `Screen.claims_key`, never through
+  a list of letters to leave alone. The translation is in `_dispatch`, before the F-key
+  resolves, so a plain `4` and Fn+4 reach the lane by the same path. **The title bar's live
+  clip arrows turn the chips' orange** while the keys are live, which with `fn` is while Fn
+  is held (`title.barenav`, `modifier_watch.report_fn` from the front end — the kernel
+  makes the layer, so nothing else can see that key). Fn never stops working.
 - **The Cardputer draws its own pixels** (`meshterm/emulator/`): the stock image leaves an app
   no text console, only the framebuffer and the keyboard's event device. The emulator
   runs the ordinary TUI in-process — prompt_toolkit's app session pointed at a fixed 53×14

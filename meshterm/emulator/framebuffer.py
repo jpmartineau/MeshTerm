@@ -28,10 +28,13 @@ also found there that the display must get its pixels through a memory mapping
 
 The keyboard driver does the Fn layer in the kernel. Thus Fn+4 arrives as a plain
 ``KEY_F4``, and the arrows arrive as real arrow keys. Shift is a real ``KEY_LEFTSHIFT``
-that stays down while the sticky Shift is armed. Sym is the exception. Its layer sends
-placeholder key codes (``KEY_LEFTBRACE`` for ``!``, …), and the keymap of M5 gives them
-their symbols. This module gives them the same symbols, and it is the only place in
-MeshTerm that knows them.
+that stays down while the sticky Shift is armed. The Fn key itself also arrives, as the
+placeholder code that the keymap puts at its position (:data:`_FN`). Nothing is typed from
+it, and the one reader is the indicator of the title bar, which lights the live scroll
+arrows while the navigation keys are live (refer to :mod:`meshterm.ui.tui.barenav`). Sym
+is the exception. Its layer sends placeholder key codes (``KEY_LEFTBRACE`` for ``!``, …),
+and the keymap of M5 gives them their symbols. This module gives them the same symbols,
+and it is the only place in MeshTerm that knows them.
 """
 
 from __future__ import annotations
@@ -70,6 +73,14 @@ _ESC = 1
 _SHIFT = {42, 54}
 _CTRL = {29, 97}
 _ALT = {56, 100}
+
+#: ``KEY_DVD``, which is the keycode that the keymap of M5 puts at the position of the Fn
+#: key (row 4, column 2 of the keypad, which ``fn-button-code`` also names: read from
+#: ``tca8418_m5stack.dtbo`` on the handheld, 2026-11-28). The driver makes the Fn layer
+#: itself, so this code says only that the key is down, and nothing is typed from it. The
+#: indicator of the title bar is the one reader (refer to
+#: :func:`meshterm.services.modifier_watch.report_fn`).
+_FN = 389
 
 #: Key codes that are not text, mapped to the names that :mod:`.keys` spells them with.
 _NAMED: dict[int, str] = {
@@ -124,9 +135,14 @@ class KeyState:
         """Whether a Shift key is held or armed. The driver reports the two in the same way."""
         return bool(self._held & _SHIFT)
 
+    @property
+    def fn(self) -> bool:
+        """Whether the Fn key is held (refer to :data:`_FN`)."""
+        return _FN in self._held
+
     def event(self, code: int, value: int) -> Key | None:
         """The key press that one ``EV_KEY`` event makes (``value`` 1 down, 2 repeat, 0 up)."""
-        if code in _SHIFT | _CTRL | _ALT:
+        if code in _SHIFT | _CTRL | _ALT or code == _FN:
             if value:
                 self._held.add(code)
             else:
@@ -142,7 +158,7 @@ class KeyState:
             return Key(name=name, shift=shift, ctrl=ctrl, alt=alt)
         text = _SYM.get(code) or _TEXT.get(code)
         if text is None:
-            return None  # Fn and Sym themselves, media keys, brightness: nothing to type
+            return None  # Sym itself, media keys, brightness: nothing to type
         if shift and text.isalpha():
             text = text.upper()
         return Key(text=text, ctrl=ctrl, alt=alt)
@@ -275,10 +291,12 @@ class Device:
                     else:
                         esc.up()
                     continue
-                was_shifted = state.shift
+                was_shifted, was_fn = state.shift, state.fn
                 key = state.event(code, value)
                 if state.shift != was_shifted:
                     modifier_watch.report_shift(state.shift)
+                if state.fn != was_fn:
+                    modifier_watch.report_fn(state.fn)
                 if key is not None:
                     sequence = encode(key)
                     if sequence:

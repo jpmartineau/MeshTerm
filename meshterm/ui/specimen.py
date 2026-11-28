@@ -18,7 +18,8 @@ from rich.text import Text
 
 from ..platforms import get_platform
 from .packet_viewer import KIND_ICONS, PAYLOAD_ICONS
-from .theme import _VT_SLOTS, fold_text, glyph, name_style, snr_style
+from .theme import _VT_SLOTS, fold_text, glyph, name_style, snr_style, title_style
+from .tui import barenav
 from .tui.fkeys import FPair, active_deck, arrange
 from .widgets import (
     ORIGIN,
@@ -201,4 +202,19 @@ def specimen_lines() -> list[RenderableType]:
         lines.append(Text())
         lines.append(deck.lane_text(lane))
         lines.append(deck.lane_text(lane, shifted=True))
+    # The clip arrows of the title bar, which are the other indicator of a handheld: lit
+    # where the body continues, faint where it does not, and in the orange of the F-key
+    # chips while the navigation keys are live with no Fn held (refer to
+    # :mod:`meshterm.ui.tui.barenav`). The card shows the three states side by side,
+    # because the whole of what each one says is its colour.
+    if get_platform().footer_fkeys:
+        states = [(title_style("border"), "more"), ("faint", "no more")]
+        if barenav.available():
+            states.append(("title.barenav", "keys live"))
+        arrows = Text()
+        for style, label in states:
+            arrows.append("↑↓", style=style)
+            arrows.append(f" {label}   ", style="muted")
+        lines.append(Text())
+        lines.append(arrows)
     return lines

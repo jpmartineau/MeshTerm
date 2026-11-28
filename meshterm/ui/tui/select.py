@@ -18,8 +18,9 @@ from rich.cells import cell_len
 from rich.text import Text
 
 from ..pathline import ELIDE_HEAD, ELIDE_TAIL, cut_mark, cut_to
+from . import barenav
 from .render import crop_cells, query_line, render_lines, render_to_ansi
-from .screen import LazyLines, Screen
+from .screen import LazyLines, Screen, Typed
 
 
 def _wants_width(fn: Callable) -> bool:
@@ -217,6 +218,23 @@ def _esc_verb(base: str, verb: str) -> str:
     if idx == -1:
         return base
     return f"{base[:idx]}{marker}{verb}"
+
+
+#: The atom that names the find of a list. It is always written in these words (refer to
+#: the UX standards), so one literal finds it in a hint that a screen wrote by hand.
+FILTER_ATOM = "type to filter"
+
+
+def _without_atom(base: str, atom: str) -> str:
+    """A footer hint with ``atom`` removed, or unchanged when the hint does not have it.
+
+    A hint never advertises a key that does nothing. A list whose find the user turned off
+    (:func:`meshterm.ui.tui.barenav.filter_off`) has no find to name, and most hints of a
+    list are written by hand, with the atom in them. Thus the atom comes out here, at the
+    one place that each of them passes through.
+    """
+    parts = [part for part in base.split(" · ") if part.strip() != atom]
+    return " · ".join(parts)
 
 
 def _insert_atom(base: str, atom: str, index: int = 1) -> str:
@@ -507,14 +525,14 @@ class SelectScreen(Screen):
         self._last_width = 0  # the last render width, for the overflow check of the footer
         if footer_hint is None:
             footer_hint = (
-                "↑↓ move · type to filter · Enter select · Esc back"
+                f"↑↓ move · {FILTER_ATOM} · Enter select · Esc back"
                 if filterable
                 else "↑↓ move · Enter select · Esc back"
             )
         self._footer_base = footer_hint
         self._delete_hint = delete_hint
         self._prompt = prompt
-        self._filterable = filterable
+        self._filter_wanted = filterable
         self._items = items
         self._filter = ""
         # The index in the choices that can be selected now (after the filter).
@@ -627,6 +645,42 @@ class SelectScreen(Screen):
 
     # --- filtering -----------------------------------------------------------
 
+    @property
+    def _filterable(self) -> bool:
+        """Whether typed text narrows this list now.
+
+        The caller says whether the list has a find at all. The user says whether a
+        keyboard that needs two fingers for each step is worth a find that it keeps the
+        keys for (:func:`meshterm.ui.tui.barenav.filter_off`, on the Cardputer Zero
+        alone). The list asks both, at each read, because the user can give that answer
+        from the Preferences page and come straight back to a list that is still open.
+        """
+        return self._filter_wanted and not barenav.filter_off()
+
+    @property
+    def _query(self) -> str:
+        """The find query that applies now: nothing at all while the list has no find.
+
+        A query that was typed before the find went off stays in :attr:`_filter`, and this
+        property is what keeps it out of the rows, the footer, and the query line. Thus the
+        list that the user comes back to shows all of its rows, and the keys are free.
+        """
+        return self._filter if self._filterable else ""
+
+    @property
+    def typed(self) -> Typed:  # type: ignore[override]
+        """A list with a find writes with its plain keys. A fixed list writes nothing."""
+        return Typed.FILTER if self._filterable else Typed.NOTHING
+
+    def claims_key(self, data: str) -> bool:
+        """Whether this list gives the plain key ``data`` a shortcut of its own (``keys``).
+
+        Both cases of a letter count. A list that declares ``h`` and ``H`` as two verbs (the
+        device picker) claims the letter, and so does a list that declares only one of them:
+        the letter is the list's, whichever way the user holds Shift.
+        """
+        return data in self._keys or data.lower() in self._keys
+
     def _rows(self) -> list:
         """Return the items to show with the active filter.
 
@@ -636,7 +690,7 @@ class SelectScreen(Screen):
         (:attr:`Choice.always_shown`): the filter searches the content of the list, and the
         way out of the screen is not content.
         """
-        needle = self._filter.strip().lower()
+        needle = self._query.strip().lower()
         if not needle:
             return self._items
         return [
@@ -736,6 +790,8 @@ class SelectScreen(Screen):
         because the press then clears the filter (refer to :meth:`handle`).
         """
         base = self._footer_base
+        if not self._filterable:
+            base = _without_atom(base, FILTER_ATOM)
         current = self._current_choice()
         if self._delete_hint and current is not None and current.deletable:
             base = splice_hint(base, self._delete_hint)
@@ -745,7 +801,7 @@ class SelectScreen(Screen):
                 base = splice_hint(base, atoms)
         if (self._hscroll or self._pan) and self._hscroll_hint and self._selected_overflows():
             base = _insert_atom(base, self._hscroll_hint)
-        if self._filter:
+        if self._query:
             base = _esc_verb(base, "clear")
         return base
 
@@ -832,6 +888,11 @@ class SelectScreen(Screen):
         rendered immediately: they are few, and :meth:`sticky_rows` pins their lines outside
         the slice.
         """
+        if self._filter and not self._filterable:
+            # The user turned the find off from the Preferences page while this list stayed
+            # open under it. Thus the query that they typed before is gone, and not waiting
+            # to come back with the find.
+            self._filter = ""
         rows = self._rows()
         choices = self._choices(rows)
         self._index = max(0, min(self._index, len(choices) - 1)) if choices else 0
@@ -881,8 +942,8 @@ class SelectScreen(Screen):
         self._sticky_headers = []
         self._pinned_header = None
         block: list[str] | None = None  # the heading block that still takes lines, if any
-        if self._filter:
-            lines.append(query_line(self._filter, width))
+        if self._query:
+            lines.append(query_line(self._query, width))
         # The detail line of a row (refer to Choice.detail) can make the row two lines tall.
         # Thus the code follows the line of the highlight while it draws the rows, and does
         # not calculate it from the row index.

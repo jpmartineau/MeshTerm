@@ -18,7 +18,7 @@ from rich.text import Text
 
 from ..marks import MASK_MARK
 from .render import render_lines, right_aligned_tail
-from .screen import Screen
+from .screen import Screen, Typed
 from .spinner import Spinner
 
 if TYPE_CHECKING:
@@ -298,6 +298,10 @@ class _KeylessDialog(Screen):
 class TextScreen(_KeylessDialog):
     """A validated single-line text prompt. It resolves with the string, or CANCEL on Esc."""
 
+    #: The field writes content, so the plain keys of the Cardputer Zero never carry
+    #: its navigation here (refer to :mod:`meshterm.ui.tui.barenav`).
+    typed = Typed.TEXT
+
     def __init__(
         self,
         title: str,
@@ -430,6 +434,10 @@ class PinDialog(_KeylessDialog):
     Esc (the user stopped, and the picker returns the user to the device list).
     """
 
+    #: The field writes content, so the plain keys of the Cardputer Zero never carry
+    #: its navigation here (refer to :mod:`meshterm.ui.tui.barenav`).
+    typed = Typed.TEXT
+
     footer_hint = "Enter connect · Esc cancel"
 
     #: A MeshCore pairing PIN has exactly six digits. Thus the field is limited to six
@@ -522,6 +530,10 @@ class ConfirmScreen(_KeylessDialog):
         text.append("   ")
         text.append("  No  ", style="muted" if self._value else "selected")
         return render_lines(text, width)
+
+    def claims_key(self, data: str) -> bool:
+        """The ``y`` and ``n`` accelerators of the two buttons are the keys of this dialog."""
+        return data.lower() in ("y", "n")
 
     def handle(self, action: str, data: str = "") -> None:
         """Toggle the choice, submit on Enter, or cancel on Esc."""
@@ -655,6 +667,10 @@ class ButtonDialog(_KeylessDialog):
         parts = [_center(line, width) for line in self._prompt_lines()]
         return render_lines(Group(*parts, Text(""), _center(row, width)), width)
 
+    def claims_key(self, data: str) -> bool:
+        """Whether a button of this dialog declared ``data`` as its accelerator."""
+        return data.lower() in self._keys
+
     def handle(self, action: str, data: str = "") -> None:
         """Move the highlight, commit on Enter or a shortcut key, or cancel on Esc."""
         if action in ("left", "right") and self._buttons:
@@ -776,6 +792,10 @@ class TypedConfirmDialog(_KeylessDialog):
     resolves ``True`` on a match, or :data:`~meshterm.ui.tui.screen.CANCEL` on Esc (never
     ``False``).
     """
+
+    #: The field writes content, so the plain keys of the Cardputer Zero never carry
+    #: its navigation here (refer to :mod:`meshterm.ui.tui.barenav`).
+    typed = Typed.TEXT
 
     border_style = "err"
     footer_hint = "Enter confirm · Esc cancel"
@@ -955,6 +975,10 @@ class AutocompleteScreen(_KeylessDialog):
     field with Tab. Enter commits the typed text (after validation). It resolves with the
     string, or CANCEL on Esc.
     """
+
+    #: The field writes content, so the plain keys of the Cardputer Zero never carry
+    #: its navigation here (refer to :mod:`meshterm.ui.tui.barenav`).
+    typed = Typed.TEXT
 
     #: The limit of the suggestion list, so that the list never fills most of the dialog.
     MAX_SUGGESTIONS = 8
