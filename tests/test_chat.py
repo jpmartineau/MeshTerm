@@ -11,7 +11,7 @@ import asyncio
 import logging
 import re
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -4396,42 +4396,146 @@ async def test_sound_a_room_catch_up_is_silent(tmp_path: Path, repo: Repository)
 
 # -- reactions from other apps ---------------------------------------------------------
 
+#: The time of the one target message that the tests below react to.
+_TARGET_AT = datetime(2026, 11, 28, 15, 4, tzinfo=UTC)
 
-def _reaction_chat(wire: str, target: ChatMessage | None = None) -> str:
-    """The rendered channel transcript of ``target`` and then the reaction ``wire``."""
-    conv = Conversation(label="#public", is_channel=True, channel_idx=0)
-    messages = [] if target is None else [target]
-    messages.append(ChatMessage(text=f"Carol: {wire}", is_channel=True, channel_idx=0))
-    screen = ChatScreen(conv, messages, send=None, names={}, session=_StubSession())
-    return _strip_ansi("\n".join(screen._render_grouped(72)))
+#: The body of that target message, and the name of the node that sent it.
+_TARGET_BODY = "the relay is back up"
+_TARGET_SENDER = "Alice"
 
 
-def test_a_reaction_shows_a_line_in_place_of_its_code() -> None:
-    """MeshCore sends a reaction as plain text, which used to show as noise in the chat.
+def _target() -> ChatMessage:
+    """The channel message that the reactions of these tests answer."""
+    return ChatMessage(
+        text=f"{_TARGET_SENDER}: {_TARGET_BODY}",
+        is_channel=True,
+        channel_idx=0,
+        created_at=_TARGET_AT,
+    )
 
-    The transcript shows what the reaction means, and it quotes the start of the message
-    that the reaction answers (refer to :mod:`meshterm.core.reactions`).
-    """
-    from datetime import UTC, datetime
 
+def _reaction(index: int, sender: str = "Carol") -> ChatMessage:
+    """A channel reaction from ``sender`` to :func:`_target`, in the MeshCore Open form."""
     from meshterm.core.reactions import open_hash
 
-    when = datetime(2026, 11, 28, 15, 4, tzinfo=UTC)
-    target = ChatMessage(
-        text="Alice: the relay is back up", is_channel=True, channel_idx=0, created_at=when
+    digest = open_hash(int(_TARGET_AT.timestamp()), _TARGET_SENDER, _TARGET_BODY)
+    return ChatMessage(text=f"{sender}: r:{digest}:{index:02x}", is_channel=True, channel_idx=0)
+
+
+def _chat(*messages: ChatMessage, selected: int | None = None) -> ChatScreen:
+    """A channel chat screen over ``messages``, with ``selected`` picked."""
+    conv = Conversation(label="#public", is_channel=True, channel_idx=0)
+    screen = ChatScreen(
+        conv, list(messages), send=None, names={}, session=_StubSession(), self_name="Dave"
     )
-    digest = open_hash(int(when.timestamp()), "Alice", "the relay is back up")
-    rendered = _reaction_chat(f"r:{digest}:00", target)
-
-    assert "r:" not in rendered  # the code itself never reaches the screen
-    assert '\U0001f44d reacted to "the relay is back up"' in rendered
+    if selected is not None:
+        screen._selected = selected
+    return screen
 
 
-def test_a_reaction_whose_target_is_not_stored_shows_alone() -> None:
-    """MeshTerm was not listening when the target went out, so it names no message."""
-    rendered = _reaction_chat("r:a1b2:02")
-    assert "\U0001f602 reacted" in rendered
-    assert "reacted to" not in rendered
+def _rows(screen: ChatScreen, width: int = 72) -> list[str]:
+    """The transcript of ``screen`` as plain rows, with the trailing blanks removed."""
+    return [_strip_ansi(line).rstrip() for line in screen._render_grouped(width)]
+
+
+def test_a_reaction_sits_on_the_message_that_it_answers() -> None:
+    """A reaction belongs to its target, so it goes on that row (JP, 2026-11-28).
+
+    The reaction has no row of its own, and the code that carried it never shows.
+    """
+    rows = _rows(_chat(_target(), _reaction(0x00)))
+    body = [row for row in rows if _TARGET_BODY in row]
+
+    assert len(body) == 1
+    assert body[0].endswith("\U0001f44d")  # the mark is at the end of the body of the target
+    assert not any("r:" in row for row in rows)  # the code itself never reaches the screen
+    assert not any("reacted" in row for row in rows)  # and it needs no row to say so
+    assert "Carol" not in "\n".join(rows)  # the reaction brings no sender header with it
+
+
+def test_the_same_reaction_from_several_nodes_shows_a_count() -> None:
+    """Three thumbs up are one atom with a count, and not three marks in a row."""
+    screen = _chat(_target(), _reaction(0x00, "Carol"), _reaction(0x00, "Erin"))
+    body = next(row for row in _rows(screen) if _TARGET_BODY in row)
+    assert body.endswith("\U0001f44d ×2")
+
+
+def test_different_reactions_chain_as_status_atoms() -> None:
+    """Two different emoji chain with the separator that a title uses for its atoms."""
+    screen = _chat(_target(), _reaction(0x00), _reaction(0x01, "Erin"))
+    body = next(row for row in _rows(screen) if _TARGET_BODY in row)
+    assert body.endswith("\U0001f44d · ❤️")
+
+
+def test_a_reaction_that_matches_no_message_keeps_its_own_row() -> None:
+    """There is no message to put it on, so the row stays, with the sender that sent it."""
+    stray = ChatMessage(text="Carol: r:a1b2:02", is_channel=True, channel_idx=0)
+    rows = _rows(_chat(_target(), stray))
+
+    assert any(row.strip().endswith("\U0001f602 reacted") for row in rows)
+    assert "Carol" in "\n".join(rows)  # its own row keeps its sender header
+
+
+def test_the_selection_steps_over_a_reaction_that_has_no_row() -> None:
+    """An arrow key must always move the pointer to a row that the reader can see."""
+    screen = _chat(_target(), _reaction(0x00))
+    screen._move_selection(-1)  # the first move up, from the compose line
+    assert screen._selected == 0  # the target, and not the reaction after it
+
+    screen._move_selection(-1)  # already at the oldest row, so it stays
+    assert screen._selected == 0
+
+    screen._move_selection(1)  # down past the last row goes back to the compose line
+    assert screen._selected is None
+
+
+def test_picking_the_target_says_who_reacted() -> None:
+    """The strip says how many. The picked message says who, which the folded row said."""
+    screen = _chat(_target(), _reaction(0x00, "Carol"), _reaction(0x01, "Erin"), selected=0)
+    rows = _rows(screen)
+    note = next(row for row in rows if "Carol" in row)
+
+    assert "\U0001f44d Carol" in note
+    assert "❤️ Erin" in note
+
+
+def test_a_reaction_does_not_split_the_group_of_one_sender() -> None:
+    """A reaction between two messages of one sender is drawn nowhere, so the group goes on."""
+    second = ChatMessage(
+        text=f"{_TARGET_SENDER}: and the antenna is straight",
+        is_channel=True,
+        channel_idx=0,
+        created_at=_TARGET_AT,
+    )
+    rows = _rows(_chat(_target(), _reaction(0x00), second))
+    assert sum(_TARGET_SENDER in row for row in rows) == 1  # one header for the two messages
+
+
+def test_a_reaction_that_arrives_later_reaches_a_message_already_drawn() -> None:
+    """The render keeps each message, so a new reaction must make its target render again.
+
+    A reaction comes long after the message that it answers, and that message is in the
+    cache of the transcript by then.
+    """
+    screen = _chat(_target())
+    first = next(row for row in _rows(screen) if _TARGET_BODY in row)
+    assert not first.endswith("\U0001f44d")
+
+    screen.append(_reaction(0x00))
+    after = next(row for row in _rows(screen) if _TARGET_BODY in row)
+    assert after.endswith("\U0001f44d")
+
+
+def test_a_reaction_shows_its_stand_in_in_ascii_on_a_handheld() -> None:
+    """The PicoCalc draws no emoji, so a heart is ``<3`` there (JP, 2026-11-28)."""
+    from meshterm.platforms import PICOCALC_LYRA, set_platform
+
+    set_platform(PICOCALC_LYRA)
+    rows = _rows(_chat(_target(), _reaction(0x01)), width=53)
+    body = next(row for row in rows if _TARGET_BODY in row)
+
+    assert body.endswith("<3")
+    assert "?" not in body  # nothing folded away at the render boundary
 
 
 def test_a_reaction_of_meshcore_one_does_not_draw_its_name_as_a_mention() -> None:
@@ -4440,27 +4544,16 @@ def test_a_reaction_of_meshcore_one_does_not_draw_its_name_as_a_mention() -> Non
     Without this, the token would draw as a mention chip, and a reaction to one of our own
     messages would also put the mark of a message that names us beside its time.
     """
-    conv = Conversation(label="#public", is_channel=True, channel_idx=0)
-    wire = "Carol: @[Dave]\U0001f44d\n7f3a9c12"
-    messages = [ChatMessage(text=wire, is_channel=True, channel_idx=0)]
-    screen = ChatScreen(
-        conv, messages, send=None, names={}, session=_StubSession(), self_name="Dave"
-    )
-    rendered = _strip_ansi("\n".join(screen._render_grouped(72)))
+    from meshterm.core.reactions import mc1_hash
 
-    assert "\U0001f44d reacted" in rendered
-    assert "Dave" not in rendered  # the name of the target sender is not a mention chip
-    assert "7f3a9c12" not in rendered  # and the hash is not shown either
+    digest = mc1_hash(_TARGET_BODY, int(_TARGET_AT.timestamp()))
+    wire = f"Carol: @[{_TARGET_SENDER}]\U0001f44d\n{digest}"
+    screen = _chat(_target(), ChatMessage(text=wire, is_channel=True, channel_idx=0))
+    rows = _rows(screen)
+    body = next(row for row in rows if _TARGET_BODY in row)
 
-
-def test_a_reaction_shows_its_stand_in_in_ascii_on_a_handheld() -> None:
-    """The PicoCalc draws no emoji, so a heart is ``<3`` there (JP, 2026-11-28)."""
-    from meshterm.platforms import PICOCALC_LYRA, set_platform
-
-    set_platform(PICOCALC_LYRA)
-    rendered = _reaction_chat("r:a1b2:01")
-    assert "<3 reacted" in rendered
-    assert "?" not in rendered  # nothing folded away at the render boundary
+    assert body.endswith("\U0001f44d")  # it reached its target
+    assert digest not in "\n".join(rows)  # and the hash is never shown
 
 
 async def test_a_sent_message_carries_the_time_that_it_went_out(repo: Repository) -> None:

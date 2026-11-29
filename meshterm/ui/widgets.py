@@ -143,11 +143,6 @@ def _bind_reaction(platform: Platform) -> None:
     _EMOJI = platform.emoji
 
 
-#: How many characters of the target message a reaction quotes. A reaction is one line, so
-#: it quotes the start of that message and not the whole of it.
-_TARGET_CHARS = 28
-
-
 def reaction_mark(reaction: Reaction) -> str:
     """The emoji of ``reaction``, or its stand-in in ASCII where the screen draws no emoji.
 
@@ -160,33 +155,80 @@ def reaction_mark(reaction: Reaction) -> str:
     return reaction.emoji if _EMOJI else reaction.plain
 
 
-def reaction_text(
-    reaction: Reaction, target: str | None = None, *, style: str | None = "muted"
-) -> Text:
-    """The short line that a message shows in place of the text of a reaction.
+def reaction_text(reaction: Reaction, *, style: str | None = "muted") -> Text:
+    """The short line for a reaction that stands on its own, in place of its code.
 
     MeshCore has no reaction packet, so a reaction arrives as an ordinary message with a
     text like ``r:6801:02`` in it (refer to :mod:`meshterm.core.reactions`). That text is
-    noise to the user, so the chat and the Messages list show this line in its place.
+    noise to the user, so this line takes its place: ``:'D reacted``.
 
-    With a target, the line quotes the start of the message that the reaction answers, so
-    that the user can see which one it is: ``:'D reacted to "see you at the summit"``.
-    Without one, the line is ``:'D reacted`` alone. MeshTerm has no target when the hash
-    of the reaction matches no message that it stored (refer to
-    :func:`~meshterm.core.reactions.find_target`).
+    A reaction that MeshTerm can place does not use this line at all. It goes on the
+    message that it answers (refer to :func:`reaction_strip`). This line is for the two
+    cases that leave a reaction with nowhere to go: the hash matches no message that
+    MeshTerm stored, and the old form of MeshCore Open, which carries no hash to compare.
+    The line is also what the Messages list shows, because that list holds one message and
+    not the thread.
 
     Args:
         reaction: The reaction that :func:`~meshterm.core.reactions.recognize` read.
-        target: The body of the message that the reaction answers, or ``None``.
         style: The style of the line: ``muted``, or ``cursor`` on the selected message.
     """
-    mark = reaction_mark(reaction)
-    quote = (target or "").replace("\n", " ").strip()
-    if not quote:
-        return Text(f"{mark} reacted", style=style)
-    if len(quote) > _TARGET_CHARS:
-        quote = quote[: _TARGET_CHARS - 1].rstrip() + "…"
-    return Text(f'{mark} reacted to "{quote}"', style=style)
+    return Text(f"{reaction_mark(reaction)} reacted", style=style)
+
+
+def reaction_strip(found: Sequence[Reaction], *, style: str | None = "muted") -> Text:
+    """The marks of the reactions to a message, for the end of the body of that message.
+
+    A reaction belongs to the message that it answers, so it goes on that message and not
+    on a row of its own (JP, 2026-11-28). The strip is a chain of status atoms about the
+    message, in the way that a title chains its atoms: ``👍 ×3 · ❤️``. The same emoji from
+    several nodes becomes one atom with a count, in the order that the first of them
+    arrived. A screen that draws no emoji gets the stand-in in ASCII, so the strip there
+    is ``+1 ×3 · <3`` (refer to :func:`reaction_mark`).
+
+    The strip says how many, and not who. The name of each node that reacted is under the
+    message when the user picks it (refer to :func:`reaction_authors`). This is the way
+    that the transcript already tells a message from the detail of a message: the mark of
+    a wrong clock is on the line, and what the clock of the sender wrote is under the
+    picked message.
+
+    Args:
+        found: The reactions to one message, oldest first.
+        style: The style of the strip: ``muted``, or ``cursor`` on the selected message.
+    """
+    counts: dict[str, int] = {}
+    for reaction in found:
+        mark = reaction_mark(reaction)
+        counts[mark] = counts.get(mark, 0) + 1
+    atoms = [mark if count == 1 else f"{mark} ×{count}" for mark, count in counts.items()]
+    return Text(" · ".join(atoms), style=style)
+
+
+def reaction_authors(
+    found: Sequence[tuple[Reaction, str | None, str | None]], *, style: str | None = "muted"
+) -> Text:
+    """Who reacted to the picked message: each mark with the name of the node that sent it.
+
+    The strip on the message says how many reactions there are (refer to
+    :func:`reaction_strip`). This line says who, and it shows only under the message that
+    the user picked. Each name takes the hue that comes from the key of that node, as a
+    name does on every other surface. A node that MeshTerm cannot name takes the node grey
+    of an unidentified node.
+
+    The name is bare and not a chip, because this line is a note about a message and not a
+    turn in the conversation.
+
+    Args:
+        found: One ``(reaction, name, key)`` for each reaction, oldest first.
+        style: The style of the marks and the separators.
+    """
+    text = Text()
+    for reaction, name, key in found:
+        if text.plain:
+            text.append(" · ", style=style)
+        text.append(f"{reaction_mark(reaction)} ", style=style)
+        text.append(name or "unknown", style=name_style(name, key) if name else "node.unknown")
+    return text
 
 
 def scope_text(scope: Scope | None, *, bare: bool = False) -> Text:

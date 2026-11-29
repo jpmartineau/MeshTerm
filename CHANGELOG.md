@@ -13,17 +13,28 @@ version.
 
 ### Added
 
-- **A reaction from another app reads as a reaction.** When somebody taps a heart or a
-  thumbs up on one of your messages, their app does not send a special kind of packet,
-  because MeshCore has none. It sends an ordinary message with a code in it, like
+- **A reaction from another app shows on the message that it answers.** When somebody taps
+  a heart or a thumbs up on one of your messages, their app does not send a special kind of
+  packet, because MeshCore has none. It sends an ordinary message with a code in it, like
   `r:6801:02`. Until now that code arrived in your chat as a line of noise. MeshTerm now
-  reads it and shows what it means, with the start of the message that it answers:
-  `👍 reacted to "the relay is back up"`. It reads the three codes that are in use, from
-  MeshCore Open, Offband, meshcore-web, MeshCore One, and PocketMesh. Where MeshTerm never
-  heard the message that the reaction answers, the line says `👍 reacted` on its own.
-  On the PicoCalc and the Cardputer Zero, whose small fonts hold no emoji, the reaction
-  shows in ASCII instead: a heart is `<3`, a thumbs up is `+1`, and a trophy is
-  `(trophy)`. MeshTerm does not send reactions.
+  reads it and puts it where it belongs, at the end of the message it answers:
+
+  ```
+  Alice
+      10:04  the relay is back up  👍 ×2 · 🔥
+  ```
+
+  The reaction takes no row of its own, so a busy channel does not fill your screen with
+  reactions. The same emoji from several people becomes one mark with a count. Pick the
+  message and a line under it says who sent each one. MeshTerm reads the three codes that
+  are in use, from MeshCore Open, Offband, meshcore-web, MeshCore One, and PocketMesh.
+
+  Where MeshTerm never heard the message that a reaction answers, there is nothing to put
+  it on, so it keeps a row of its own and reads `👍 reacted`.
+
+  On the PicoCalc and the Cardputer Zero, whose small fonts hold no emoji, a reaction shows
+  in ASCII instead: a heart is `<3`, a thumbs up is `+1`, and a trophy is `(trophy)`.
+  MeshTerm does not send reactions.
 
 ### Fixed
 

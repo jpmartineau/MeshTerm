@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from rich.cells import cell_len
@@ -64,6 +65,8 @@ from .widgets import (
     mention_mark,
     picked_hop,
     pixel_image_text,
+    reaction_authors,
+    reaction_strip,
     reaction_text,
     self_chip,
 )
@@ -146,6 +149,28 @@ _SHORT_ATOMS = {"Enter reply (@mention)": "Enter reply", "^End/Esc cancel": "Esc
 def _atom_set(hint: str) -> set[str]:
     """The atoms of a hint, each in its short form, to compare two hints by their atoms."""
     return {_SHORT_ATOMS.get(atom, atom) for atom in hint.split(" · ")}
+
+
+@dataclass(frozen=True, slots=True)
+class _ReactionRows:
+    """How the reactions of a thread are arranged for the render.
+
+    A reaction belongs to the message that it answers, so the transcript draws it on that
+    message (refer to :meth:`ChatScreen._reaction_rows`).
+
+    Attributes:
+        on: The reactions that sit on each message, by the index of that message in the
+            thread, oldest reaction first.
+        folded: The indexes of the messages that are reactions on another message. The
+            transcript draws them nowhere, and the selection steps over them.
+    """
+
+    on: dict[int, list[tuple[reactions.Reaction, ChatMessage]]]
+    folded: frozenset[int]
+
+    def of(self, index: int) -> list[tuple[reactions.Reaction, ChatMessage]]:
+        """The reactions that sit on the message at ``index``, or an empty list."""
+        return self.on.get(index, [])
 
 
 class ChatScreen(Screen):
@@ -426,10 +451,14 @@ class ChatScreen(Screen):
         self._tolerance_s = clock_tolerance_s()
         # Whether the last render drew the pixel images (the ``show_mcoimg`` preference).
         self._show_images = True
-        # The start of the message that each reaction answers, by the text of the reaction
-        # (refer to _reaction_of). Finding a target hashes the messages of the thread, so
-        # the answer is kept: a paint must not hash the thread again for each reaction.
-        self._reaction_targets: dict[str, str | None] = {}
+        # What each reaction in the thread answers, by the text of the reaction (refer to
+        # _reaction_of): the reaction itself, and the index of its target. Finding a target
+        # hashes the messages of the thread, so the answer is kept. A paint must not hash
+        # the thread again for each reaction.
+        self._reactions: dict[str, tuple[reactions.Reaction | None, int | None]] = {}
+        # The reactions of the thread, arranged for the render (refer to _reaction_rows),
+        # with the sizes that the arrangement was built from.
+        self._reaction_rows_memo: tuple[tuple[int, int], _ReactionRows] | None = None
         # Strong references to the sends, resends, and spinner tickers that a key handler
         # starts. The event loop holds only a *weak* reference. Thus the garbage collector
         # can remove a task that nothing else names while it runs: the result is a message
@@ -574,7 +603,12 @@ class ChatScreen(Screen):
             # The only difference is what Enter then does with the selection: a reply in a
             # channel, or the delivery paths in a direct thread.
             if self._selected is not None:
-                self._selected = max(0, min(self._selected, len(self._messages) - 1))
+                inside = max(0, min(self._selected, len(self._messages) - 1))
+                # A reaction that sits on another message has no row to stand on. The
+                # nearest row above comes first, and the oldest row stands in for it when
+                # every message above the selection is a reaction.
+                landed = self._drawn(inside, -1)
+                self._selected = self._drawn(inside, 1) if landed is None else landed
             lines = self._render_grouped(width)
 
         compose = self._compose_line(width)
@@ -722,6 +756,7 @@ class ChatScreen(Screen):
         """
         messages = self._messages
         total = len(messages)
+        rows = self._reaction_rows()
         cache = self._render_cache
         spacing = self.section_spacing()
         locks = self._pages.locked_keys() if self._pages is not None else frozenset()
@@ -769,12 +804,24 @@ class ChatScreen(Screen):
 
         for idx in range(total):
             message = messages[idx]
+            if idx in rows.folded:
+                # The message is a reaction that found its target, so it is drawn on that
+                # target and nowhere else. It keeps its place in the cache arrays, with an
+                # empty slice: the arrays are read by index, and a folded row adds no line.
+                # prev_group and prev_day stay as they are, so a reaction between two
+                # messages of one sender never splits that group.
+                ids.append(id(message))
+                ackeds.append(self._mark_key(message))
+                selecteds.append(False)
+                boundaries.append(len(lines))
+                continue
             # The time that the message shows: its sender time, or its arrival time when
             # the clock of the sender is wrong. The day divider follows the same time, so
             # a sender with a wrong clock never puts a day from another year in the middle.
             stamp = message.shown_at(tolerance).astimezone()
             day = stamp.date()
             sender, body = self._sender_and_body(message)
+            reacted = rows.of(idx)
             # Group by (are-we-the-sender, display name), not by the name alone. Thus our
             # messages never join with those of a remote sender that has the same name.
             group = (message.outbound, sender)
@@ -783,7 +830,7 @@ class ChatScreen(Screen):
             # A slice that the selection changes renders again, now and on the next paint
             # after the selection leaves it: the selected message, and the head of its group.
             marked = selected or idx == picked_head
-            mark_key = self._mark_key(message)
+            mark_key = self._mark_key(message, reacted)
             pending = (message.acked is None and message.outbound and not message.is_channel) or (
                 mark_key[1] is not None and mark_key[1][0] == WAITING
             )
@@ -833,7 +880,7 @@ class ChatScreen(Screen):
                     # chip was not visible, and the ↑ of the title bar was lit over a
                     # transcript with nothing above it.
                     self._selected_line = 0 if idx == 0 else len(lines)
-                lines += self._body_lines(body, message, width, selected=selected)
+                lines += self._body_lines(body, message, width, selected=selected, reacted=reacted)
                 if selected:
                     self._selected_end = len(lines)
             prev_group, prev_day = group, day
@@ -886,10 +933,18 @@ class ChatScreen(Screen):
             day = message.shown_at(self._tolerance_s).astimezone().date()
             return (day, message.outbound, self._sender_and_body(message)[0])
 
+        folded = self._reaction_rows().folded
         group = group_of(messages[selected])
         head = selected
-        while head > 0 and group_of(messages[head - 1]) == group:
-            head -= 1
+        probe = selected - 1
+        while probe >= 0:
+            # A reaction between two messages of one sender is drawn nowhere, so it does
+            # not end the group: the walk steps over it and goes on.
+            if probe not in folded:
+                if group_of(messages[probe]) != group:
+                    break
+                head = probe
+            probe -= 1
         return head
 
     def _group_header(self, sender: str, message: ChatMessage, *, picked: bool = False) -> Text:
@@ -939,7 +994,13 @@ class ChatScreen(Screen):
         return self._sender_key(sender)
 
     def _body_lines(
-        self, body: str, message: ChatMessage, width: int, *, selected: bool = False
+        self,
+        body: str,
+        message: ChatMessage,
+        width: int,
+        *,
+        selected: bool = False,
+        reacted: Sequence[tuple[reactions.Reaction, ChatMessage]] = (),
     ) -> list[str]:
         """Render one message to ANSI lines, with its own time and a hanging indent.
 
@@ -981,7 +1042,7 @@ class ChatScreen(Screen):
         tolerance = self._tolerance_s
         corrected = message.corrected(tolerance)
         image = mcoimg.recognize(body)
-        reaction = self._reaction_of(body)
+        reaction = self._reaction_of(body)[0]  # the index is for the arrangement, not here
         stamp = message.shown_at(tolerance).astimezone()
         prefix = Text()
         prefix.append("❯ " if selected else "  ", style="cursor" if selected else None)
@@ -1000,7 +1061,7 @@ class ChatScreen(Screen):
             prefix.append(" ")
         prefix.append(" ")
         body_text = self._body_text(
-            body, message, selected=selected, image=image, reaction=reaction
+            body, message, selected=selected, image=image, reaction=reaction, reacted=reacted
         )
         whole = [m.span() for m in _WORD.finditer(body_text.plain) if links.urls(m.group())]
         # A mention is a chip, and a chip never breaks across two lines.
@@ -1018,6 +1079,14 @@ class ChatScreen(Screen):
             )
             indent = prefix.cell_len
             lines += render_hanging(Text(" " * indent), note, width, indent=indent)
+        if selected and reacted:
+            # The strip on the body says how many reactions there are. This line says who
+            # sent each one, which is what the folded rows of the reactions used to say.
+            indent = prefix.cell_len
+            who = reaction_authors(
+                self._reaction_authors(list(reacted)), style="cursor" if selected else "muted"
+            )
+            lines += render_hanging(Text(" " * indent), who, width, indent=indent)
         heard = self._heard(message) if selected else None
         heard_note = self._heard_note(heard) if heard is not None else None
         if heard_note is not None:
@@ -1043,7 +1112,8 @@ class ChatScreen(Screen):
         *,
         selected: bool,
         image: mcoimg.PixelImage | None = None,
-        reaction: tuple[reactions.Reaction, str | None] | None = None,
+        reaction: reactions.Reaction | None = None,
+        reacted: Sequence[tuple[reactions.Reaction, ChatMessage]] = (),
     ) -> Text:
         """Build the styled body of a message: mentions in colour, then the glyphs at the end.
 
@@ -1056,7 +1126,7 @@ class ChatScreen(Screen):
         if image is not None:
             text = pixel_image_text(image, style="cursor" if selected else "muted")
         elif reaction is not None:
-            text = reaction_text(reaction[0], reaction[1], style="cursor" if selected else "muted")
+            text = reaction_text(reaction, style="cursor" if selected else "muted")
         else:
             text = self._render_mentions(body, selected=selected)
         if message.outbound:
@@ -1077,6 +1147,17 @@ class ChatScreen(Screen):
                 text.append_text(self._delivery_glyph(message.acked))
         if message.snr is not None:
             text.append(f"  {message.snr:+.0f} dB", style=snr_style(message.snr))
+        if reacted:
+            # The reactions to this message go last, after the marks that are about the
+            # reception of the message itself. Thus a signal reading never reads as part of
+            # a reaction.
+            text.append("  ")
+            text.append_text(
+                reaction_strip(
+                    [reaction for reaction, _ in reacted],
+                    style="cursor" if selected else "muted",
+                )
+            )
         return text
 
     def _scope_note(self, message: ChatMessage) -> Text:
@@ -1141,36 +1222,93 @@ class ChatScreen(Screen):
             return mention_hop(name, self._self_key, you=True)
         return mention_hop(name, self._sender_key(name, mention=True))
 
-    def _reaction_of(self, body: str) -> tuple[reactions.Reaction, str | None] | None:
-        """The reaction in ``body``, with the start of the message that it answers.
+    def _reaction_of(self, body: str) -> tuple[reactions.Reaction | None, int | None]:
+        """The reaction in ``body``, with the index of the message that it answers.
 
         MeshCore has no reaction packet, so another app sends a reaction as an ordinary
         message whose text is a code like ``r:6801:02`` (refer to
-        :mod:`meshterm.core.reactions`). The transcript shows a line in its place.
+        :mod:`meshterm.core.reactions`).
 
         Neither code holds a message id. It holds a fingerprint of the body and the time
         of the message that it answers, so MeshTerm hashes the messages of the thread to
         find that one. That search is too slow to run at each paint, so the answer stays
-        in :attr:`_reaction_targets`. A reaction always arrives after the message that it
+        in :attr:`_reactions`. A reaction always arrives after the message that it
         answers, so the answer cannot change later.
 
+        The key of the answer is the text of the reaction, and not the message that
+        carries it. Two nodes that send the same reaction to the same message send exactly
+        the same text, so the two share one answer, and each of the two messages still
+        gets its own place in the arrangement (refer to :meth:`_reaction_rows`).
+
         Returns:
-            ``(reaction, start of the target)``, where the target is ``None`` when no
-            stored message matches, or ``None`` when ``body`` is an ordinary message.
+            ``(reaction, index of the target)``. The reaction is ``None`` when ``body`` is
+            an ordinary message. The index is ``None`` when no stored message matches.
         """
-        found = reactions.recognize(body, is_channel=self._is_channel)
-        if found is None:
-            return None
-        if body not in self._reaction_targets:
-            index = reactions.find_target(
-                found,
-                self._messages,
-                is_channel=self._is_channel,
-                self_name=self._self_name,
+        answer = self._reactions.get(body)
+        if answer is None:
+            found = reactions.recognize(body, is_channel=self._is_channel)
+            index = (
+                None
+                if found is None
+                else reactions.find_target(
+                    found,
+                    self._messages,
+                    is_channel=self._is_channel,
+                    self_name=self._self_name,
+                )
             )
-            target = None if index is None else self._sender_and_body(self._messages[index])[1]
-            self._reaction_targets[body] = target
-        return found, self._reaction_targets[body]
+            answer = (found, index)
+            self._reactions[body] = answer
+        return answer
+
+    def _reaction_rows(self) -> _ReactionRows:
+        """The reactions of the thread, arranged for the render.
+
+        A reaction belongs to the message that it answers, so the transcript draws it on
+        that message and gives it no row of its own (JP, 2026-11-28). This method walks the
+        thread one time and splits it in two: which reactions sit on each message
+        (:attr:`_ReactionRows.on`), and which messages are reactions that found their
+        target and are therefore drawn nowhere (:attr:`_ReactionRows.folded`).
+
+        A reaction that found **no** target is not folded. It keeps its own row, with the
+        chip of the node that sent it, because there is no message to put it on.
+
+        The walk is only a lookup for each message, because :meth:`_reaction_of` keeps its
+        answers. The arrangement itself is kept until the thread grows, or until a new
+        reaction is recognized in it. Nothing else can change it: a message that is
+        replaced in place keeps its text, so it stays the same kind of row.
+        """
+        sizes = (len(self._messages), len(self._reactions))
+        memo = self._reaction_rows_memo
+        if memo is not None and memo[0] == sizes:
+            return memo[1]
+        on: dict[int, list[tuple[reactions.Reaction, ChatMessage]]] = {}
+        folded: set[int] = set()
+        for index, message in enumerate(self._messages):
+            found, target = self._reaction_of(self._sender_and_body(message)[1])
+            if found is None or target is None:
+                continue
+            on.setdefault(target, []).append((found, message))
+            folded.add(index)
+        rows = _ReactionRows(on, frozenset(folded))
+        # The sizes are read again: the walk above fills _reactions as it goes.
+        self._reaction_rows_memo = ((len(self._messages), len(self._reactions)), rows)
+        return rows
+
+    def _reaction_authors(
+        self, found: list[tuple[reactions.Reaction, ChatMessage]]
+    ) -> list[tuple[reactions.Reaction, str | None, str | None]]:
+        """Each reaction with the name and the key of the node that sent it."""
+        out = []
+        for reaction, message in found:
+            if message.outbound:
+                out.append((reaction, self._self_name, self._self_key))
+                continue
+            sender = self._sender_and_body(message)[0]
+            # ``·`` is a channel line that came with no sender prefix: there is no key.
+            key = None if sender == "·" else self._header_key(sender, message)
+            out.append((reaction, None if sender == "·" else sender, key))
+        return out
 
     def _names_us(self, body: str) -> bool:
         """Whether ``body`` has a mention of our name (it gets a mark before its time)."""
@@ -1197,12 +1335,20 @@ class ChatScreen(Screen):
         """The verdict on one of our channel messages, or ``None`` when it has no mark."""
         return self._heard_by.verdict(message) if self._heard_by is not None else None
 
-    def _mark_key(self, message: ChatMessage) -> tuple:
-        """What the mark at the end of a message depends on, for the render cache."""
+    def _mark_key(
+        self, message: ChatMessage, reacted: Sequence[tuple[reactions.Reaction, ChatMessage]] = ()
+    ) -> tuple:
+        """What the mark at the end of a message depends on, for the render cache.
+
+        The reactions are part of it. A reaction arrives long after the message that it
+        answers, and that message is in the cache by then, so without the reactions here
+        the cached slice would keep a body with no reaction on it.
+        """
         heard = self._heard(message)
         return (
             message.acked,
             None if heard is None else (heard.state, heard.relays),
+            tuple(reaction.emoji for reaction, _ in reacted),
         )
 
     def _heard_mark(self, heard: HeardBy) -> Text:
@@ -1398,8 +1544,8 @@ class ChatScreen(Screen):
             self._move_selection(self._page_step)
         elif action == "ctrl_home":
             if self._messages:
-                self._selected = 0
-                self._stick = False
+                self._selected = self._drawn(0, 1)
+                self._stick = self._selected is None
         elif action == "ctrl_pageup":
             self._select_section(-1)
         elif action == "ctrl_pagedown":
@@ -1750,26 +1896,50 @@ class ChatScreen(Screen):
 
         self._spawn(run())
 
+    def _drawn(self, index: int, step: int) -> int | None:
+        """The first message from ``index`` that has a row, going by ``step``, or ``None``.
+
+        A reaction that sits on another message is drawn nowhere (refer to
+        :meth:`_reaction_rows`), so the selection steps over it. Without this, an arrow
+        key would look like it did nothing: the selection would be on a message with no
+        row for the pointer to stand on.
+        """
+        folded = self._reaction_rows().folded
+        while 0 <= index < len(self._messages):
+            if index not in folded:
+                return index
+            index += step
+        return None
+
     def _move_selection(self, delta: int) -> None:
         """Move the reply selection by ``delta`` messages (negative = toward older).
 
         The selection starts from the compose line only on a move up (``delta < 0``). A
-        move past the newest message clears the selection and stays at the tail again.
+        move past the newest message clears the selection and stays at the tail again. A
+        reaction that sits on another message has no row, so the move steps over it.
         """
         if not self._messages:
             return
         last = len(self._messages) - 1
         if self._selected is None:
             if delta < 0:
-                self._selected = last
-                self._stick = False
+                target = self._drawn(last, -1)
+                if target is not None:
+                    self._selected = target
+                    self._stick = False
             return
+        step = 1 if delta > 0 else -1
         target = self._selected + delta
-        if target > last:
+        if target <= last:
+            target = self._drawn(max(0, target), step)
+            # Going up off the top: the nearest row the other way is the oldest one.
+            if target is None and step < 0:
+                target = self._drawn(0, 1)
+        if target is None or target > last:
             self._clear_selection()
             self._stick = True
         else:
-            self._selected = max(0, target)
+            self._selected = target
             self._stick = False
 
     def _select_section(self, direction: int) -> None:
@@ -1801,10 +1971,17 @@ class ChatScreen(Screen):
         self._stick = False
 
     def _day_start_indices(self) -> list[int]:
-        """The indexes of the messages that start a new local day: the transcript dividers."""
+        """The indexes of the messages that start a new local day: the transcript dividers.
+
+        A reaction that sits on another message is drawn nowhere, so it draws no divider
+        and it never starts a day here either.
+        """
+        folded = self._reaction_rows().folded
         starts: list[int] = []
         prev_day = None
         for i, message in enumerate(self._messages):
+            if i in folded:
+                continue
             day = message.shown_at(self._tolerance_s).astimezone().date()
             if day != prev_day:
                 starts.append(i)
