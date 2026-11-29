@@ -727,13 +727,21 @@ def find_target(
     *,
     is_channel: bool,
     self_name: str | None = None,
+    before: int | None = None,
 ) -> int | None:
     """The index in ``messages`` of the message that ``reaction`` answers, or ``None``.
 
     Neither hash is a message id, so MeshTerm cannot look a target up. It hashes the
     messages that it stored for the conversation and compares. The search starts at the
-    newest message and stops at the first one that matches, because a reaction follows its
-    target closely in time. It reads at most :data:`_SCAN_LIMIT` messages.
+    message in front of the reaction and goes back from there, because a reaction always
+    answers a message that came first. It stops at the first message that matches, and it
+    reads at most :data:`_SCAN_LIMIT` messages.
+
+    ``before`` is what makes the search start in the right place. Without it the search
+    starts at the newest message of the whole conversation, which is wrong in two ways: it
+    can match a message that arrived *after* the reaction, which no reaction can answer,
+    and in a conversation longer than :data:`_SCAN_LIMIT` it never reads as far back as
+    the reaction itself, so an older reaction finds nothing.
 
     The answer is ``None`` in three cases, and the transcript then shows the reaction with
     no target named. The reaction is an old MeshCore Open version 1, which carries no hash
@@ -747,14 +755,17 @@ def find_target(
         messages: The messages of the conversation, oldest first.
         is_channel: Whether the conversation is a channel.
         self_name: Our own name, which the hash of one of our own channel messages holds.
+        before: The index in ``messages`` of the message that carries the reaction. The
+            search starts at the message in front of it. ``None`` starts at the newest
+            message, which is only right when the reaction is the newest message.
 
     Returns:
         The index of the target in ``messages``, or ``None``.
     """
     if reaction.target_hash is None:
         return None
-    first = max(0, len(messages) - _SCAN_LIMIT)
-    for index in range(len(messages) - 1, first - 1, -1):
+    start = len(messages) if before is None else min(before, len(messages))
+    for index in range(start - 1, max(0, start - _SCAN_LIMIT) - 1, -1):
         if matches(reaction, messages[index], is_channel=is_channel, self_name=self_name):
             return index
     return None

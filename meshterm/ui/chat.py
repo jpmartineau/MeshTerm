@@ -158,15 +158,21 @@ class _ReactionRows:
     A reaction belongs to the message that it answers, so the transcript draws it on that
     message (refer to :meth:`ChatScreen._reaction_rows`).
 
+    Every message of the thread is in exactly one of three states, and this record holds
+    all three, so that nothing has to work the state out again while it draws a row.
+
     Attributes:
         on: The reactions that sit on each message, by the index of that message in the
             thread, oldest reaction first.
         folded: The indexes of the messages that are reactions on another message. The
             transcript draws them nowhere, and the selection steps over them.
+        loose: The reactions that found no message to sit on, by their own index. Each one
+            keeps a row of its own, which says only that somebody reacted.
     """
 
     on: dict[int, list[tuple[reactions.Reaction, ChatMessage]]]
     folded: frozenset[int]
+    loose: dict[int, reactions.Reaction]
 
     def of(self, index: int) -> list[tuple[reactions.Reaction, ChatMessage]]:
         """The reactions that sit on the message at ``index``, or an empty list."""
@@ -880,7 +886,14 @@ class ChatScreen(Screen):
                     # chip was not visible, and the ↑ of the title bar was lit over a
                     # transcript with nothing above it.
                     self._selected_line = 0 if idx == 0 else len(lines)
-                lines += self._body_lines(body, message, width, selected=selected, reacted=reacted)
+                lines += self._body_lines(
+                    body,
+                    message,
+                    width,
+                    selected=selected,
+                    reacted=reacted,
+                    reaction=rows.loose.get(idx),
+                )
                 if selected:
                     self._selected_end = len(lines)
             prev_group, prev_day = group, day
@@ -1001,6 +1014,7 @@ class ChatScreen(Screen):
         *,
         selected: bool = False,
         reacted: Sequence[tuple[reactions.Reaction, ChatMessage]] = (),
+        reaction: reactions.Reaction | None = None,
     ) -> list[str]:
         """Render one message to ANSI lines, with its own time and a hanging indent.
 
@@ -1042,7 +1056,6 @@ class ChatScreen(Screen):
         tolerance = self._tolerance_s
         corrected = message.corrected(tolerance)
         image = mcoimg.recognize(body)
-        reaction = self._reaction_of(body)[0]  # the index is for the arrangement, not here
         stamp = message.shown_at(tolerance).astimezone()
         prefix = Text()
         prefix.append("❯ " if selected else "  ", style="cursor" if selected else None)
@@ -1222,8 +1235,8 @@ class ChatScreen(Screen):
             return mention_hop(name, self._self_key, you=True)
         return mention_hop(name, self._sender_key(name, mention=True))
 
-    def _reaction_of(self, body: str) -> tuple[reactions.Reaction | None, int | None]:
-        """The reaction in ``body``, with the index of the message that it answers.
+    def _reaction_of(self, index: int) -> tuple[reactions.Reaction | None, int | None]:
+        """The reaction that the message at ``index`` carries, and what it answers.
 
         MeshCore has no reaction packet, so another app sends a reaction as an ordinary
         message whose text is a code like ``r:6801:02`` (refer to
@@ -1235,19 +1248,23 @@ class ChatScreen(Screen):
         in :attr:`_reactions`. A reaction always arrives after the message that it
         answers, so the answer cannot change later.
 
+        The search goes back from ``index``, because a reaction answers a message that
+        came first. The whole thread is in memory, so nothing else is needed to place it.
+
         The key of the answer is the text of the reaction, and not the message that
         carries it. Two nodes that send the same reaction to the same message send exactly
         the same text, so the two share one answer, and each of the two messages still
         gets its own place in the arrangement (refer to :meth:`_reaction_rows`).
 
         Returns:
-            ``(reaction, index of the target)``. The reaction is ``None`` when ``body`` is
-            an ordinary message. The index is ``None`` when no stored message matches.
+            ``(reaction, index of the target)``. The reaction is ``None`` when the message
+            is an ordinary one. The index is ``None`` when no stored message matches.
         """
+        body = self._sender_and_body(self._messages[index])[1]
         answer = self._reactions.get(body)
         if answer is None:
             found = reactions.recognize(body, is_channel=self._is_channel)
-            index = (
+            target = (
                 None
                 if found is None
                 else reactions.find_target(
@@ -1255,9 +1272,10 @@ class ChatScreen(Screen):
                     self._messages,
                     is_channel=self._is_channel,
                     self_name=self._self_name,
+                    before=index,
                 )
             )
-            answer = (found, index)
+            answer = (found, target)
             self._reactions[body] = answer
         return answer
 
@@ -1270,8 +1288,8 @@ class ChatScreen(Screen):
         (:attr:`_ReactionRows.on`), and which messages are reactions that found their
         target and are therefore drawn nowhere (:attr:`_ReactionRows.folded`).
 
-        A reaction that found **no** target is not folded. It keeps its own row, with the
-        chip of the node that sent it, because there is no message to put it on.
+        A reaction that found **no** target is *loose*, not folded. It keeps its own row,
+        with the chip of the node that sent it, because there is no message to put it on.
 
         The walk is only a lookup for each message, because :meth:`_reaction_of` keeps its
         answers. The arrangement itself is kept until the thread grows, or until a new
@@ -1284,13 +1302,17 @@ class ChatScreen(Screen):
             return memo[1]
         on: dict[int, list[tuple[reactions.Reaction, ChatMessage]]] = {}
         folded: set[int] = set()
+        loose: dict[int, reactions.Reaction] = {}
         for index, message in enumerate(self._messages):
-            found, target = self._reaction_of(self._sender_and_body(message)[1])
-            if found is None or target is None:
+            found, target = self._reaction_of(index)
+            if found is None:
+                continue
+            if target is None:
+                loose[index] = found
                 continue
             on.setdefault(target, []).append((found, message))
             folded.add(index)
-        rows = _ReactionRows(on, frozenset(folded))
+        rows = _ReactionRows(on, frozenset(folded), loose)
         # The sizes are read again: the walk above fills _reactions as it goes.
         self._reaction_rows_memo = ((len(self._messages), len(self._reactions)), rows)
         return rows
