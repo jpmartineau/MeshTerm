@@ -176,59 +176,53 @@ def reaction_text(reaction: Reaction, *, style: str | None = "muted") -> Text:
     return Text(f"{reaction_mark(reaction)} reacted", style=style)
 
 
-def reaction_strip(found: Sequence[Reaction], *, style: str | None = "muted") -> Text:
-    """The marks of the reactions to a message, for the end of the body of that message.
-
-    A reaction belongs to the message that it answers, so it goes on that message and not
-    on a row of its own (JP, 2026-11-28). The strip is a chain of status atoms about the
-    message, in the way that a title chains its atoms: ``👍 ×3 · ❤️``. The same emoji from
-    several nodes becomes one atom with a count, in the order that the first of them
-    arrived. A screen that draws no emoji gets the stand-in in ASCII, so the strip there
-    is ``+1 ×3 · <3`` (refer to :func:`reaction_mark`).
-
-    The strip says how many, and not who. The name of each node that reacted is under the
-    message when the user picks it (refer to :func:`reaction_authors`). This is the way
-    that the transcript already tells a message from the detail of a message: the mark of
-    a wrong clock is on the line, and what the clock of the sender wrote is under the
-    picked message.
-
-    Args:
-        found: The reactions to one message, oldest first.
-        style: The style of the strip: ``muted``, or ``cursor`` on the selected message.
-    """
-    counts: dict[str, int] = {}
-    for reaction in found:
-        mark = reaction_mark(reaction)
-        counts[mark] = counts.get(mark, 0) + 1
-    atoms = [mark if count == 1 else f"{mark} ×{count}" for mark, count in counts.items()]
-    return Text(" · ".join(atoms), style=style)
-
-
-def reaction_authors(
+def reaction_lines(
     found: Sequence[tuple[Reaction, str | None, str | None]], *, style: str | None = "muted"
-) -> Text:
-    """Who reacted to the picked message: each mark with the name of the node that sent it.
+) -> list[Text]:
+    """The reactions to a message, one line for each emoji, for under that message.
 
-    The strip on the message says how many reactions there are (refer to
-    :func:`reaction_strip`). This line says who, and it shows only under the message that
-    the user picked. Each name takes the hue that comes from the key of that node, as a
-    name does on every other surface. A node that MeshTerm cannot name takes the node grey
-    of an unidentified node.
+    A reaction belongs to the message that it answers, so it goes under that message and
+    not on a row of its own (JP, 2026-11-28). Each emoji takes one line, with the nodes
+    that sent it after it, in the order that the first of them arrived::
 
-    The name is bare and not a chip, because this line is a note about a message and not a
-    turn in the conversation.
+        ❤️ Mad Jap, VE2EBM-2
+        👍 VE2MRX_Martin T-Deck
+
+    One line for each emoji says how many *and* who, with no count to read (JP chose this
+    of eight shapes, 2026-11-29). Each name carries the hue of its own key, as a name does
+    on every other surface, and a node that MeshTerm cannot name takes the node grey. A
+    screen that draws no emoji gets the stand-in in ASCII, so the first line there is
+    ``<3 Mad Jap, VE2EBM-2`` (refer to :func:`reaction_mark`).
+
+    The name is bare and not a chip, because these lines are a note about a message and
+    not a turn in the conversation.
 
     Args:
-        found: One ``(reaction, name, key)`` for each reaction, oldest first.
+        found: One ``(reaction, name, key)`` for each reaction to the message, oldest
+            first.
         style: The style of the marks and the separators.
+
+    Returns:
+        One :class:`~rich.text.Text` for each different emoji, to draw at the indent of
+        the body of the message.
     """
-    text = Text()
+    order: list[str] = []
+    senders: dict[str, list[tuple[str | None, str | None]]] = {}
     for reaction, name, key in found:
-        if text.plain:
-            text.append(" · ", style=style)
-        text.append(f"{reaction_mark(reaction)} ", style=style)
-        text.append(name or "unknown", style=name_style(name, key) if name else "node.unknown")
-    return text
+        mark = reaction_mark(reaction)
+        if mark not in senders:
+            order.append(mark)
+            senders[mark] = []
+        senders[mark].append((name, key))
+    lines = []
+    for mark in order:
+        line = Text(f"{mark} ", style=style)
+        for index, (name, key) in enumerate(senders[mark]):
+            if index:
+                line.append(", ", style=style)
+            line.append(name or "unknown", style=name_style(name, key) if name else "node.unknown")
+        lines.append(line)
+    return lines
 
 
 def scope_text(scope: Scope | None, *, bare: bool = False) -> Text:

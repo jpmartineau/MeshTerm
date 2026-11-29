@@ -65,8 +65,7 @@ from .widgets import (
     mention_mark,
     picked_hop,
     pixel_image_text,
-    reaction_authors,
-    reaction_strip,
+    reaction_lines,
     reaction_text,
     self_chip,
 )
@@ -1074,7 +1073,7 @@ class ChatScreen(Screen):
             prefix.append(" ")
         prefix.append(" ")
         body_text = self._body_text(
-            body, message, selected=selected, image=image, reaction=reaction, reacted=reacted
+            body, message, selected=selected, image=image, reaction=reaction
         )
         whole = [m.span() for m in _WORD.finditer(body_text.plain) if links.urls(m.group())]
         # A mention is a chip, and a chip never breaks across two lines.
@@ -1092,14 +1091,14 @@ class ChatScreen(Screen):
             )
             indent = prefix.cell_len
             lines += render_hanging(Text(" " * indent), note, width, indent=indent)
-        if selected and reacted:
-            # The strip on the body says how many reactions there are. This line says who
-            # sent each one, which is what the folded rows of the reactions used to say.
+        if reacted:
+            # The reactions sit under the message that they answer, one line for each
+            # emoji, with the nodes that sent it (JP, 2026-11-29). They come before the
+            # notes under them, which only a pick shows, because they belong to the
+            # message and the notes are about reading it.
             indent = prefix.cell_len
-            who = reaction_authors(
-                self._reaction_authors(list(reacted)), style="cursor" if selected else "muted"
-            )
-            lines += render_hanging(Text(" " * indent), who, width, indent=indent)
+            for line in reaction_lines(self._reaction_authors(list(reacted))):
+                lines += render_hanging(Text(" " * indent), line, width, indent=indent)
         heard = self._heard(message) if selected else None
         heard_note = self._heard_note(heard) if heard is not None else None
         if heard_note is not None:
@@ -1126,7 +1125,6 @@ class ChatScreen(Screen):
         selected: bool,
         image: mcoimg.PixelImage | None = None,
         reaction: reactions.Reaction | None = None,
-        reacted: Sequence[tuple[reactions.Reaction, ChatMessage]] = (),
     ) -> Text:
         """Build the styled body of a message: mentions in colour, then the glyphs at the end.
 
@@ -1160,17 +1158,6 @@ class ChatScreen(Screen):
                 text.append_text(self._delivery_glyph(message.acked))
         if message.snr is not None:
             text.append(f"  {message.snr:+.0f} dB", style=snr_style(message.snr))
-        if reacted:
-            # The reactions to this message go last, after the marks that are about the
-            # reception of the message itself. Thus a signal reading never reads as part of
-            # a reaction.
-            text.append("  ")
-            text.append_text(
-                reaction_strip(
-                    [reaction for reaction, _ in reacted],
-                    style="cursor" if selected else "muted",
-                )
-            )
         return text
 
     def _scope_note(self, message: ChatMessage) -> Text:
