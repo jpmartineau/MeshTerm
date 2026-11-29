@@ -25,7 +25,7 @@ from rich.cells import cell_len
 from rich.console import Group, RenderableType
 from rich.text import Text
 
-from ..core import links, mcoimg, preferences
+from ..core import links, mcoimg, preferences, reactions
 from ..core.channels import MENTION, split_channel_sender
 from ..core.connection import ContactNotOnDeviceError
 from ..core.events import EventKind, MeshEvent
@@ -64,6 +64,7 @@ from .widgets import (
     mention_mark,
     picked_hop,
     pixel_image_text,
+    reaction_text,
     self_chip,
 )
 
@@ -425,6 +426,10 @@ class ChatScreen(Screen):
         self._tolerance_s = clock_tolerance_s()
         # Whether the last render drew the pixel images (the ``show_mcoimg`` preference).
         self._show_images = True
+        # The start of the message that each reaction answers, by the text of the reaction
+        # (refer to _reaction_of). Finding a target hashes the messages of the thread, so
+        # the answer is kept: a paint must not hash the thread again for each reaction.
+        self._reaction_targets: dict[str, str | None] = {}
         # Strong references to the sends, resends, and spinner tickers that a key handler
         # starts. The event loop holds only a *weak* reference. Thus the garbage collector
         # can remove a task that nothing else names while it runs: the result is a message
@@ -976,10 +981,14 @@ class ChatScreen(Screen):
         tolerance = self._tolerance_s
         corrected = message.corrected(tolerance)
         image = mcoimg.recognize(body)
+        reaction = self._reaction_of(body)
         stamp = message.shown_at(tolerance).astimezone()
         prefix = Text()
         prefix.append("❯ " if selected else "  ", style="cursor" if selected else None)
-        if image is None and self._names_us(body):
+        # A channel reaction of MeshCore One holds an ``@[Name]`` token, which names the
+        # sender of the message that it answers. That token is not a mention of a node in
+        # this conversation, so a reaction never gets the mark of a message that names us.
+        if image is None and reaction is None and self._names_us(body):
             prefix.append_text(mention_mark(self._self_key))
             prefix.append(" ")
         else:
@@ -990,7 +999,9 @@ class ChatScreen(Screen):
         else:
             prefix.append(" ")
         prefix.append(" ")
-        body_text = self._body_text(body, message, selected=selected, image=image)
+        body_text = self._body_text(
+            body, message, selected=selected, image=image, reaction=reaction
+        )
         whole = [m.span() for m in _WORD.finditer(body_text.plain) if links.urls(m.group())]
         # A mention is a chip, and a chip never breaks across two lines.
         whole += [(s.start, s.end) for s in body_text.spans if str(s.style) == PATH_INK]
@@ -1018,7 +1029,9 @@ class ChatScreen(Screen):
                 indent = prefix.cell_len
                 art = pixelart.picture_text(picture, width - indent, indent=indent)
                 lines += render_lines(art, width, no_wrap=True)
-        urls = links.urls(body) if _URL_CODES and image is None else []
+        # The name in a reaction can look like a host, so a reaction gets no codes
+        # either: the line in its place holds no link to open.
+        urls = links.urls(body) if _URL_CODES and image is None and reaction is None else []
         if urls:
             lines += render_lines(qr_strip(urls, width, indent=prefix.cell_len), width)
         return lines
@@ -1030,14 +1043,20 @@ class ChatScreen(Screen):
         *,
         selected: bool,
         image: mcoimg.PixelImage | None = None,
+        reaction: tuple[reactions.Reaction, str | None] | None = None,
     ) -> Text:
         """Build the styled body of a message: mentions in colour, then the glyphs at the end.
 
         A body that is a pixel image (``image``) shows a short line in place of its Base91
-        text (refer to :func:`~meshterm.ui.widgets.pixel_image_text`).
+        text (refer to :func:`~meshterm.ui.widgets.pixel_image_text`). A body that is a
+        reaction (``reaction``) shows a line in place of its code, with the start of the
+        message that it answers (refer to :func:`~meshterm.ui.widgets.reaction_text` and
+        :meth:`_reaction_of`).
         """
         if image is not None:
             text = pixel_image_text(image, style="cursor" if selected else "muted")
+        elif reaction is not None:
+            text = reaction_text(reaction[0], reaction[1], style="cursor" if selected else "muted")
         else:
             text = self._render_mentions(body, selected=selected)
         if message.outbound:
@@ -1121,6 +1140,37 @@ class ChatScreen(Screen):
         if self._self_name and name == self._self_name:
             return mention_hop(name, self._self_key, you=True)
         return mention_hop(name, self._sender_key(name, mention=True))
+
+    def _reaction_of(self, body: str) -> tuple[reactions.Reaction, str | None] | None:
+        """The reaction in ``body``, with the start of the message that it answers.
+
+        MeshCore has no reaction packet, so another app sends a reaction as an ordinary
+        message whose text is a code like ``r:6801:02`` (refer to
+        :mod:`meshterm.core.reactions`). The transcript shows a line in its place.
+
+        Neither code holds a message id. It holds a fingerprint of the body and the time
+        of the message that it answers, so MeshTerm hashes the messages of the thread to
+        find that one. That search is too slow to run at each paint, so the answer stays
+        in :attr:`_reaction_targets`. A reaction always arrives after the message that it
+        answers, so the answer cannot change later.
+
+        Returns:
+            ``(reaction, start of the target)``, where the target is ``None`` when no
+            stored message matches, or ``None`` when ``body`` is an ordinary message.
+        """
+        found = reactions.recognize(body, is_channel=self._is_channel)
+        if found is None:
+            return None
+        if body not in self._reaction_targets:
+            index = reactions.find_target(
+                found,
+                self._messages,
+                is_channel=self._is_channel,
+                self_name=self._self_name,
+            )
+            target = None if index is None else self._sender_and_body(self._messages[index])[1]
+            self._reaction_targets[body] = target
+        return found, self._reaction_targets[body]
 
     def _names_us(self, body: str) -> bool:
         """Whether ``body`` has a mention of our name (it gets a mark before its time)."""

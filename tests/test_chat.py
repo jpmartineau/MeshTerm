@@ -11,6 +11,7 @@ import asyncio
 import logging
 import re
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -4388,6 +4389,107 @@ async def test_sound_a_room_catch_up_is_silent(tmp_path: Path, repo: Repository)
         catching_up[0] = False
         await chat._play_sound(post, "dm:aabbccddeeff")
         assert events == [SoundEvent.ROOM_POST]
+    finally:
+        await chat.stop()
+        await device.disconnect()
+
+
+# -- reactions from other apps ---------------------------------------------------------
+
+
+def _reaction_chat(wire: str, target: ChatMessage | None = None) -> str:
+    """The rendered channel transcript of ``target`` and then the reaction ``wire``."""
+    conv = Conversation(label="#public", is_channel=True, channel_idx=0)
+    messages = [] if target is None else [target]
+    messages.append(ChatMessage(text=f"Carol: {wire}", is_channel=True, channel_idx=0))
+    screen = ChatScreen(conv, messages, send=None, names={}, session=_StubSession())
+    return _strip_ansi("\n".join(screen._render_grouped(72)))
+
+
+def test_a_reaction_shows_a_line_in_place_of_its_code() -> None:
+    """MeshCore sends a reaction as plain text, which used to show as noise in the chat.
+
+    The transcript shows what the reaction means, and it quotes the start of the message
+    that the reaction answers (refer to :mod:`meshterm.core.reactions`).
+    """
+    from datetime import UTC, datetime
+
+    from meshterm.core.reactions import open_hash
+
+    when = datetime(2026, 11, 28, 15, 4, tzinfo=UTC)
+    target = ChatMessage(
+        text="Alice: the relay is back up", is_channel=True, channel_idx=0, created_at=when
+    )
+    digest = open_hash(int(when.timestamp()), "Alice", "the relay is back up")
+    rendered = _reaction_chat(f"r:{digest}:00", target)
+
+    assert "r:" not in rendered  # the code itself never reaches the screen
+    assert '\U0001f44d reacted to "the relay is back up"' in rendered
+
+
+def test_a_reaction_whose_target_is_not_stored_shows_alone() -> None:
+    """MeshTerm was not listening when the target went out, so it names no message."""
+    rendered = _reaction_chat("r:a1b2:02")
+    assert "\U0001f602 reacted" in rendered
+    assert "reacted to" not in rendered
+
+
+def test_a_reaction_of_meshcore_one_does_not_draw_its_name_as_a_mention() -> None:
+    """Its ``@[Name]`` names the sender of the target, and not a node in this conversation.
+
+    Without this, the token would draw as a mention chip, and a reaction to one of our own
+    messages would also put the mark of a message that names us beside its time.
+    """
+    conv = Conversation(label="#public", is_channel=True, channel_idx=0)
+    wire = "Carol: @[Dave]\U0001f44d\n7f3a9c12"
+    messages = [ChatMessage(text=wire, is_channel=True, channel_idx=0)]
+    screen = ChatScreen(
+        conv, messages, send=None, names={}, session=_StubSession(), self_name="Dave"
+    )
+    rendered = _strip_ansi("\n".join(screen._render_grouped(72)))
+
+    assert "\U0001f44d reacted" in rendered
+    assert "Dave" not in rendered  # the name of the target sender is not a mention chip
+    assert "7f3a9c12" not in rendered  # and the hash is not shown either
+
+
+def test_a_reaction_shows_its_stand_in_in_ascii_on_a_handheld() -> None:
+    """The PicoCalc draws no emoji, so a heart is ``<3`` there (JP, 2026-11-28)."""
+    from meshterm.platforms import PICOCALC_LYRA, set_platform
+
+    set_platform(PICOCALC_LYRA)
+    rendered = _reaction_chat("r:a1b2:01")
+    assert "<3 reacted" in rendered
+    assert "?" not in rendered  # nothing folded away at the render boundary
+
+
+async def test_a_sent_message_carries_the_time_that_it_went_out(repo: Repository) -> None:
+    """The stamp is the moment of the transmission, and not the end of the ack wait.
+
+    A direct send blocks while it waits for the acknowledgement, which can take seconds.
+    The stamp used to come after that wait. A reaction from another app is matched by the
+    time that the message carries (refer to :mod:`meshterm.core.reactions`), so a late
+    stamp put our own messages out of reach.
+    """
+    from meshterm.core.models import Delivery, utcnow
+
+    device = MockDevice()
+    ctx = _StubContext(device, repo)
+    chat = ChatService(ctx)
+
+    async def slow_send(contact, text):  # noqa: ANN001, ARG001 - a stand-in for the device
+        await asyncio.sleep(0.4)  # the wait for the acknowledgement
+        return Delivery(code=None)
+
+    device.send_direct_message = slow_send  # type: ignore[method-assign]
+    await chat.start()
+    try:
+        contact = Contact(name="Lakeside", public_key="aabbccddeeff00112233")
+        before = utcnow()
+        sent = await chat.send_direct(contact, "the relay is back up")
+        after = utcnow()
+        assert sent.created_at - before < timedelta(seconds=0.3)
+        assert after - sent.created_at >= timedelta(seconds=0.4)
     finally:
         await chat.stop()
         await device.disconnect()

@@ -689,6 +689,7 @@ class ChatService:
                 await routes.prepare_message(contact)
             except Exception as exc:  # noqa: BLE001 - the message goes out anyway
                 self._ctx.log.warning("couldn't set the route to %s first: %s", contact.name, exc)
+        sent_at = utcnow()  # the time of the transmission, not the time the ack wait ended
         acked, codes, flood = await self._deliver_direct(contact, text)
         chat = ChatMessage(
             text=text,
@@ -697,7 +698,7 @@ class ChatService:
             peer=contact.key_prefix or contact.public_key[:12] or None,
             peer_name=contact.name,
             acked=acked,
-            created_at=utcnow(),
+            created_at=sent_at,
             flood=flood,
         )
         chat.row_id = self._ctx.repo.record_chat_message(chat, run_id=self._run_id)
@@ -777,6 +778,7 @@ class ChatService:
             stored the post.
         """
         device = await self._ctx.device()
+        sent_at = utcnow()  # the time of the transmission, not the time the ack wait ended
         delivery = await device.send_direct_message(room, text)
         chat = ChatMessage(
             text=text,
@@ -785,7 +787,7 @@ class ChatService:
             peer=room.key_prefix or room.public_key[:12] or None,
             peer_name=room.name,
             acked=delivery.acked,
-            created_at=utcnow(),
+            created_at=sent_at,
         )
         chat.row_id = self._ctx.repo.record_chat_message(chat, run_id=self._run_id)
         if not delivery.acked:
@@ -916,6 +918,7 @@ class ChatService:
         device = await self._ctx.device()
         channel_id = await self.channel_id_for(index)
         asked = scope if scope is not None else self.channel_scope(channel_id)
+        sent_at = utcnow()  # the time of the transmission, not the time the device answered
         await device.send_channel_in_scope(index, text, asked)
         chat = ChatMessage(
             text=text,
@@ -924,7 +927,7 @@ class ChatService:
             channel_id=channel_id,
             channel_idx=index,
             peer_name=label,
-            created_at=utcnow(),
+            created_at=sent_at,
             scope=await self._sent_under(asked),
         )
         chat.row_id = self._ctx.repo.record_chat_message(chat, run_id=self._run_id)

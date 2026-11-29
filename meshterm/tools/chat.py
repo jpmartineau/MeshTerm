@@ -27,7 +27,7 @@ from rich.cells import cell_len
 from rich.text import Text
 
 from ..context import AppContext
-from ..core import exitcodes, mcoimg
+from ..core import exitcodes, mcoimg, reactions
 from ..core.channels import (
     CHANNEL_SLOT_PROBE_CAP,
     DEFAULT_PUBLIC_SECRET,
@@ -73,6 +73,7 @@ from ..ui.widgets import (
     mention_chip,
     mention_mark,
     pixel_image_text,
+    reaction_text,
     self_chip,
 )
 from .base import Tool, ToolResult, register
@@ -1150,6 +1151,10 @@ def _preview_text(
     cuts it at the right edge, the same as any other row, and the scroll goes past that.
     """
     body_raw = last.text.replace("\n", " ")
+    # A reaction is read from the stored text, and not from body_raw: the form of MeshCore
+    # One puts its hash on a second line, which body_raw has already folded into a space.
+    # The list holds one message and not the thread, so it never names the target.
+    reaction = _preview_reaction(last)
     text = Text()
     if last.outbound:
         name, key = us
@@ -1158,23 +1163,23 @@ def _preview_text(
         # with no name keeps the old byline.
         byline = chip + Text(" ") if name and key else Text("you: ", style="accent")
         _append_author(text, chip, byline)
-        _append_body(text, body_raw, key_of, us)
+        _append_body(text, body_raw, key_of, us, reaction=reaction)
     elif last.is_channel:
         name, body = split_channel_sender(body_raw)
         if name is not None:
             key = key_of(name)
             _append_author(text, _origin(name, key), _byline(name, key))
-            _append_body(text, body, key_of, us)
+            _append_body(text, body, key_of, us, reaction=reaction)
         else:
-            _append_body(text, body_raw, key_of, us)
+            _append_body(text, body_raw, key_of, us, reaction=reaction)
     elif last.author and name_of is not None:
         from ..ui.room import author_label
 
         name, key = author_label(last.author, name_of)
         _append_author(text, _origin(name, key), _byline(name, key))
-        _append_body(text, body_raw, key_of, us)
+        _append_body(text, body_raw, key_of, us, reaction=reaction)
     else:
-        _append_body(text, body_raw, key_of, us)
+        _append_body(text, body_raw, key_of, us, reaction=reaction)
     return text
 
 
@@ -1205,11 +1210,26 @@ def _byline(name: str, key: str | None) -> Text:
     return text
 
 
+def _preview_reaction(last: ChatMessage) -> reactions.Reaction | None:
+    """The reaction in the message ``last``, or ``None`` when it is an ordinary message.
+
+    The text of a channel message that we received starts with the name of its sender, and
+    the reaction is the body after that name (refer to :mod:`meshterm.core.reactions`).
+    Our own messages are stored without that prefix, because we are the sender.
+    """
+    body = last.text
+    if last.is_channel and not last.outbound:
+        body = split_channel_sender(body)[1]
+    return reactions.recognize(body, is_channel=last.is_channel)
+
+
 def _append_body(
     text: Text,
     body: str,
     key_of: NameKeyResolver,
     us: tuple[str | None, str | None] = (None, None),
+    *,
+    reaction: reactions.Reaction | None = None,
 ) -> None:
     """Append ``body`` to ``text``, muted, and light the names that it mentions.
 
@@ -1220,8 +1240,13 @@ def _append_body(
     of our key with a white label, as in the transcript.
 
     A body that is a pixel image shows the short line of the transcript in place of its
-    Base91 text (refer to :func:`~meshterm.ui.widgets.pixel_image_text`).
+    Base91 text (refer to :func:`~meshterm.ui.widgets.pixel_image_text`). A body that is
+    a reaction shows its own line in the same way (refer to
+    :func:`~meshterm.ui.widgets.reaction_text`).
     """
+    if reaction is not None:
+        text.append_text(reaction_text(reaction))
+        return
     image = mcoimg.recognize(body)
     if image is not None:
         text.append_text(pixel_image_text(image))

@@ -258,9 +258,16 @@ def test_the_app_draws_no_text_default_emoji_its_vocabulary_does_not_name() -> N
     fold_inputs = {"↪", "✔", "✖"}
 
     package = pathlib.Path(ew.__file__).parents[2]
+    # ``emoji_width.py`` defines the list itself. ``reactions.py`` holds the emoji table of
+    # another app, in the order of its wire format (refer to
+    # :mod:`meshterm.core.reactions`). Those emoji are *content*: another person picks one
+    # and sends it. They are not marks of the lexicon of MeshTerm, so each one takes the
+    # reserve of two cells that every other emoji in content takes, which is what keeps a
+    # row aligned whatever the font draws.
+    defines_its_own_table = {"emoji_width.py", "reactions.py"}
     drawn: set[str] = set()
     for path in package.rglob("*.py"):
-        if path.name == "emoji_width.py":
+        if path.name in defines_its_own_table:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         prose = {

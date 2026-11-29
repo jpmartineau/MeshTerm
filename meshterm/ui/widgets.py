@@ -66,6 +66,7 @@ from .theme import glyph, mark_rgb, name_style, node_style, snr_style
 if TYPE_CHECKING:
     from ..core.discovery import DiscoveredDevice
     from ..core.mcoimg import PixelImage
+    from ..core.reactions import Reaction
     from ..core.regions import Scope
 
 
@@ -128,6 +129,64 @@ def pixel_image_text(image: PixelImage, *, style: str | None = "muted") -> Text:
     else:
         parts.append(f"MCOimg v{image.version}")
     return Text(" · ".join(parts), style=style)
+
+
+#: Whether the screen draws emoji (``Platform.emoji``). Bound for each platform, and never
+#: asked at each frame.
+_EMOJI = True
+
+
+@on_platform
+def _bind_reaction(platform: Platform) -> None:
+    """Bind the mark of a reaction to the platform (runs now and at each switch)."""
+    global _EMOJI
+    _EMOJI = platform.emoji
+
+
+#: How many characters of the target message a reaction quotes. A reaction is one line, so
+#: it quotes the start of that message and not the whole of it.
+_TARGET_CHARS = 28
+
+
+def reaction_mark(reaction: Reaction) -> str:
+    """The emoji of ``reaction``, or its stand-in in ASCII where the screen draws no emoji.
+
+    The PicoCalc and the Cardputer Zero draw no emoji, and a terminal can be set that way
+    too (refer to :func:`~meshterm.platforms.without_emoji`). On those screens a heart is
+    ``<3`` and a thumbs up is ``+1`` (JP, 2026-11-28, and refer to
+    :func:`~meshterm.core.reactions.plain_mark`). A screen that draws emoji shows the
+    emoji itself, whatever the sender picked.
+    """
+    return reaction.emoji if _EMOJI else reaction.plain
+
+
+def reaction_text(
+    reaction: Reaction, target: str | None = None, *, style: str | None = "muted"
+) -> Text:
+    """The short line that a message shows in place of the text of a reaction.
+
+    MeshCore has no reaction packet, so a reaction arrives as an ordinary message with a
+    text like ``r:6801:02`` in it (refer to :mod:`meshterm.core.reactions`). That text is
+    noise to the user, so the chat and the Messages list show this line in its place.
+
+    With a target, the line quotes the start of the message that the reaction answers, so
+    that the user can see which one it is: ``:'D reacted to "see you at the summit"``.
+    Without one, the line is ``:'D reacted`` alone. MeshTerm has no target when the hash
+    of the reaction matches no message that it stored (refer to
+    :func:`~meshterm.core.reactions.find_target`).
+
+    Args:
+        reaction: The reaction that :func:`~meshterm.core.reactions.recognize` read.
+        target: The body of the message that the reaction answers, or ``None``.
+        style: The style of the line: ``muted``, or ``cursor`` on the selected message.
+    """
+    mark = reaction_mark(reaction)
+    quote = (target or "").replace("\n", " ").strip()
+    if not quote:
+        return Text(f"{mark} reacted", style=style)
+    if len(quote) > _TARGET_CHARS:
+        quote = quote[: _TARGET_CHARS - 1].rstrip() + "…"
+    return Text(f'{mark} reacted to "{quote}"', style=style)
 
 
 def scope_text(scope: Scope | None, *, bare: bool = False) -> Text:

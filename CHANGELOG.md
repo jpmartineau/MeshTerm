@@ -11,6 +11,27 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- **A reaction from another app reads as a reaction.** When somebody taps a heart or a
+  thumbs up on one of your messages, their app does not send a special kind of packet,
+  because MeshCore has none. It sends an ordinary message with a code in it, like
+  `r:6801:02`. Until now that code arrived in your chat as a line of noise. MeshTerm now
+  reads it and shows what it means, with the start of the message that it answers:
+  `👍 reacted to "the relay is back up"`. It reads the three codes that are in use, from
+  MeshCore Open, Offband, meshcore-web, MeshCore One, and PocketMesh. Where MeshTerm never
+  heard the message that the reaction answers, the line says `👍 reacted` on its own.
+  On the PicoCalc and the Cardputer Zero, whose small fonts hold no emoji, the reaction
+  shows in ASCII instead: a heart is `<3`, a thumbs up is `+1`, and a trophy is
+  `(trophy)`. MeshTerm does not send reactions.
+
+### Fixed
+
+- **A message that you send now carries the time that it went out.** Before, it carried
+  the time when the wait for its acknowledgement ended, which can be seconds later.
+  A reaction to one of your own messages is matched by that time, so the old stamp made
+  those reactions hard to place.
+
 ## [1.0.2] - 2026-11-28
 
 ### Added
