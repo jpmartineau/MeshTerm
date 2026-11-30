@@ -519,7 +519,7 @@ async def run_menu(ctx: AppContext) -> None:
 
     with _silence_console_logging():
         await session.run(main())
-    ctx.console.print("[muted]bye 73![/muted]")
+    ctx.console.print("[muted]Goodbye![/muted]")
 
 
 @asynccontextmanager
