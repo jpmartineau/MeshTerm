@@ -17,9 +17,14 @@ version.
   one of them can fill a public channel on its own. Until now the only switch was on the
   channel, which quietened everybody on it. Now the switch is on the node.
 
-  Open the node from your Contacts list and choose **Mute node**. From a conversation, pick
-  one of its messages and press `^O` to open the writer's page, which has the same row.
-  On the command line:
+  Open the node from your Contacts list and choose **Mute node**. From a conversation, press
+  `^O` on one of its messages to reach the same page. A writer that your radio does not hold
+  as a contact has no page to open, and there `^K` on its message mutes it instead.
+
+  **To see what you muted, and to undo it, open Muted nodes** at the end of your Contacts
+  list. Enter on a row lets that node speak again. This list is the only place that can show
+  everything: a node you never added, and a name, have no row and no page anywhere else. On
+  the command line:
 
   ```
   meshterm mute add "Weather Bot"    # silence it
@@ -42,9 +47,10 @@ version.
   sender field, so a sender writes its own name in front of its text, and a node that never
   advertised is only that name. MeshTerm then mutes the name, and says so when you set it.
   That mute is the weaker of the two: the node leaves it behind by writing another name,
-  and another node that writes the same name is caught by it. Either way, a message that
-  only *mentions* a muted node is never silenced, because the name is matched where the
-  sender writes it and nowhere else.
+  and another node that writes the same name is caught by it. Such a mute is also the one
+  that nothing else can show you, which is why the Muted nodes list exists. Either way, a
+  message that only *mentions* a muted node is never silenced, because the name is matched
+  where the sender writes it and nowhere else.
 
   A muted contact that you have not locked is also the first thing the contact sweep offers
   to archive, since a node you silenced is a poor use of a slot in your radio's contact

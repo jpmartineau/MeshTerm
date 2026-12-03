@@ -33,6 +33,14 @@ because it is a different list with different columns. An archived contact has n
 heard age or packet count that is worth a lane. What it does have, the time that it left,
 has no column here.
 
+Under those two is **Muted nodes**, which opens the mute list (refer to
+:mod:`~meshterm.ui.muted_screen`). It is there for the reason that the archived row is
+there: MeshTerm must not hide what the user turned off. The row of a muted *contact* in the
+list above carries the ``🙊``, so the user can find it here. But a mute on a node
+that is not a contact has no row in this list at all, and a mute on a **name** has no node
+to make a row from. Those two can be seen in no other screen, and the one screen that shows
+them is also the one that undoes them. The row appears only while something is muted.
+
 To remove *one* named contact for good belongs to that contact and not to the list. It is
 the last action on the Node detail page of the contact, where the user already looks at
 the node that the user wants to remove. That action is a real deletion. It goes to both
@@ -46,10 +54,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..core.mutes import Mutes, node_muted
+from ..core.mutes import Mutes, muted_entries, node_muted
 from .archived_screen import open_archived
 from .contactlist import CONTACTS_LANES, ContactListScreen, ContactRow
 from .menus import icon_lane, marked_label, splice_if_room
+from .muted_screen import open_muted
 from .sweep_screen import archive_contacts
 from .tui import Choice, KeyRequest, Separator
 from .tui.screen import CANCEL
@@ -67,16 +76,17 @@ if TYPE_CHECKING:
 YOU = ("you",)
 
 #: The sentinels of the tail of the contact list (different from each
-#: :class:`~meshterm.core.models.Contact` and from :data:`YOU`): the sweep, and the way to
-#: what it already took.
+#: :class:`~meshterm.core.models.Contact` and from :data:`YOU`): the sweep, the way to what
+#: it already took, and the way to the nodes that the user silenced.
 _ARCHIVE = ("archive",)
 _ARCHIVED = ("archived",)
+_MUTED = ("muted",)
 
 #: Each mark that a maintenance row of the tail starts with. MeshTerm measures the icon
 #: column over this set (refer to :func:`~meshterm.ui.menus.icon_lane`). The set is
 #: declared and not found from the rows. Thus the column has one width for the whole tail,
 #: for each of the two rows that a visit draws.
-_TAIL_ICONS = ("💾", "📂")
+_TAIL_ICONS = ("💾", "📂", "🙊")
 
 
 class ContactsScreen(ContactListScreen):
@@ -121,6 +131,7 @@ class ContactsScreen(ContactListScreen):
         counts: dict[str, int],
         sort: ContactsSort,
         archived: int = 0,
+        muted_count: int = 0,
         locked: frozenset[str] = frozenset(),
         locator: Locator | None = None,
         can_lock: bool = False,
@@ -147,6 +158,10 @@ class ContactsScreen(ContactListScreen):
                 archived``). Thus the user sees the count without opening the list. If it
                 is zero, the screen draws no row and the title ends at ``… known``,
                 because a screen must not offer a way into an empty list.
+            muted_count: The number of nodes and names that the user silenced. If it is not
+                zero, the screen adds the ``Muted nodes`` row and shows the count on it.
+                If it is zero, the screen draws no row, for the same reason as the archived
+                row above: a screen must not offer a way into an empty list.
             locked: The full keys (lowercase hex) of the contacts that are locked against
                 archiving. Each of those rows ends its name lane with a padlock.
             locator: The located nodes, for ^L: the map on the highlighted node (refer to
@@ -204,6 +219,16 @@ class ContactsScreen(ContactListScreen):
             label = marked_label("📂", "View archived contacts", "", lane=lane)
             label.append(f"  ·  {archived}", style="muted")
             tail.append(Choice(title=label, value=_ARCHIVED, always_shown=True))
+        if muted_count:
+            # The third maintenance row, and the only place in the menu that can show the
+            # whole mute list: a muted node that is not a contact has no row above, and a
+            # muted *name* has no node at all (refer to :mod:`~meshterm.ui.muted_screen`).
+            # The 🙊 is the same mark that a muted row of the list wears, so the row and
+            # the mark that it explains are the same glyph.
+            tail = tail or [Separator(" ")]
+            label = marked_label("🙊", "Muted nodes", "", lane=lane)
+            label.append(f"  ·  {muted_count}", style="muted")
+            tail.append(Choice(title=label, value=_MUTED, always_shown=True))
         # The title counts both halves of the contacts of this device: those that are on it
         # and those that a sweep moved off it. If the frame is too narrow for the words, the
         # numbers stay and the words go (``Contacts · 198 + 123``).
@@ -402,6 +427,7 @@ async def open_contacts(
             counts,
             sort,
             archived=_archived_count(ctx, self_key),
+            muted_count=_muted_count(ctx),
             locked=_locked_keys(ctx, self_key),
             locator=locator,
             can_lock=_can_lock(ctx, self_key),
@@ -453,6 +479,17 @@ async def open_contacts(
                         rebuild = True
                         break
                     continue
+                if chosen == _MUTED:
+                    # The muted list nests above this screen, as the archived list does.
+                    # An unmute there changes no contact, so the rows here stay. But the
+                    # count on the row that was just used is stale, and a mark may have
+                    # gone from a row, so the screen is built again. It is the same
+                    # deliberate reset, for the one thing on this screen that the tail row
+                    # itself states.
+                    if await open_muted(ctx, prefix_bytes, contacts, counts):
+                        rebuild = True
+                        break
+                    continue
                 # The sentinel of our node opens the page of our node. Each other value is a
                 # Contact. The page nests above this list and has the verbs that manage one
                 # contact: archive, unarchive, and delete. When one of them runs, the page
@@ -492,6 +529,16 @@ def _archived_count(ctx: AppContext, self_key: str) -> int:
     if store is None or not dev_pub:
         return 0
     return len(store.archived(dev_pub))
+
+
+def _muted_count(ctx: AppContext) -> int:
+    """How many nodes and names the user silenced: the count and the gate of the tail row.
+
+    It is read from the store on each build, and the store answers from memory. A mute set
+    on a node page, or in a conversation, shows on the row as soon as the list is drawn
+    again.
+    """
+    return len(muted_entries(getattr(ctx, "mute_store", None)))
 
 
 def _can_lock(ctx: AppContext, self_key: str) -> bool:

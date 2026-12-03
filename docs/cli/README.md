@@ -1511,6 +1511,10 @@ node was muted. The node is not told, and the radio goes on receiving it.
 | `add NODE` | Silence a node. `NODE` is its name, its key, or a prefix of its key. |
 | `remove NODE` | Let it speak again. It clears a mute of either kind. |
 
+In the menu, the same list is **Muted nodes**, at the end of the Contacts screen, where
+Enter on a row is `remove`. The two faces read one file and show the same mutes in the same
+order.
+
 **A mute is addressed by key, and by name only where no key can place the node.** MeshTerm
 identifies a node by its key, so `add` resolves what you give it to a key and stores that.
 A channel packet carries no sender field, so a sender writes its own name in front of its

@@ -17,6 +17,7 @@ from rich.console import Console
 
 from meshterm.context import AppContext, Settings
 from meshterm.core.admin_store import AdminStore
+from meshterm.core.contact_store import ContactStore
 from meshterm.core.device_store import DeviceStore
 from meshterm.core.models import ChatMessage, Contact, Conversation, Message
 from meshterm.core.mute_store import MuteStore
@@ -42,6 +43,36 @@ def _keys(**names: str):  # noqa: ANN202 - a NameKeyResolver built from a plain 
 def _channel(text: str) -> ChatMessage:
     """An inbound channel message, which names its sender only in its own text."""
     return ChatMessage(text=text, is_channel=True, channel_id="chan-1")
+
+
+class _MuteList:
+    """The two listing methods of the store (refer to :class:`~meshterm.core.mutes.MuteList`)."""
+
+    def __init__(self, nodes: set[str], names: set[str]) -> None:
+        """Hold the two sets that a listing reads."""
+        self._nodes, self._names = nodes, names
+
+    def muted_nodes(self) -> set[str]:
+        """Each muted node key."""
+        return set(self._nodes)
+
+    def muted_names(self) -> set[str]:
+        """Each muted sender name."""
+        return set(self._names)
+
+
+class _PagesCtx:
+    """The parts of the context that :class:`~meshterm.ui.node_detail_screen.ContactPages` reads.
+
+    Both stores are real, so each of the three verbs of ^K is reachable: a contact of the
+    device can be locked, an archived one can be put back, and an author that is neither can
+    be muted.
+    """
+
+    def __init__(self, mute_store: MuteStore, contact_store: ContactStore | None = None) -> None:
+        """Hold the two stores that the pages read and write."""
+        self.mute_store = mute_store
+        self.contact_store = contact_store
 
 
 # -- the store ------------------------------------------------------------------------
@@ -278,6 +309,303 @@ def test_the_transcript_opens_without_a_muted_node_and_never_takes_another_line(
     assert [m.text for m in screen._messages] == ["Alice: heading out", "Alice: see you"]
 
 
+def test_the_chat_key_mutes_an_author_that_has_no_lock_and_no_archive(tmp_path: Path) -> None:
+    """^K has three verbs, and it silences an author that this device holds as no contact.
+
+    It is the only way to reach a channel sender that MeshTerm cannot place: such a sender
+    has no node page, so no row can carry the verb. The messages of the author go from the
+    transcript at once, and the status line says where the mute can be undone, because
+    there is no message of a muted node left to press the key on.
+    """
+    from meshterm.ui.chat import ChatScreen
+    from meshterm.ui.node_detail_screen import ContactPages
+
+    store = MuteStore(tmp_path / "mutes.json")
+    friend = Contact(name="Alice", public_key=FRIEND_KEY, key_prefix=FRIEND_KEY[:12])
+    ctx = _PagesCtx(store, ContactStore(tmp_path / "contacts.json"))
+    pages = ContactPages(ctx, [friend], self_key="ff" * 32)
+
+    class _Session:
+        def invalidate(self) -> None:
+            """The screen asks for a paint. Nothing is drawn in this test."""
+
+    screen = ChatScreen(
+        Conversation(label="#Public", is_channel=True, channel_idx=0, channel_id="chan-1"),
+        [_channel("Alice: morning"), _channel("weatherbot: rain 4mm")],
+        send=None,
+        names={},
+        session=_Session(),
+        key_of=_keys(Alice=FRIEND_KEY),
+        mutes=store,
+        pages=pages,
+    )
+
+    # Alice is a contact of the device, so ^K is still her lock and never a mute.
+    screen._selected = 0
+    assert screen._mute_target() is None
+    assert "^K lock" in screen.footer_hint
+
+    # The bot named itself in its own text and no key places it. There is no lock and no
+    # archive, so the key silences it, by the name that it writes.
+    screen._selected = 1
+    writer = screen._mute_target()
+    assert writer is not None and writer.key is None and writer.name == "weatherbot"
+    assert "^K mute" in screen.footer_hint
+
+    screen._press_lock_key()
+    assert store.muted_names() == {"weatherbot"}
+    assert store.muted_nodes() == set()  # a name mute, because no key could place it
+    assert [m.text for m in screen._messages] == ["Alice: morning"]
+    assert screen._selected is None  # the selected message went with the mute
+    assert "unmute it in Contacts" in screen._status
+
+
+def test_the_chat_key_mutes_a_placed_author_by_its_key(tmp_path: Path) -> None:
+    """An author that a key places, and that this device holds as no contact, is muted by key.
+
+    A key is the identity of a node, so the store keeps that and not the name. The verb is
+    offered because there is no contact record to lock and none to unarchive.
+    """
+    from meshterm.ui.chat import ChatScreen
+    from meshterm.ui.node_detail_screen import ContactPages
+
+    store = MuteStore(tmp_path / "mutes.json")
+    ctx = _PagesCtx(store, ContactStore(tmp_path / "contacts.json"))
+    pages = ContactPages(ctx, [], self_key="ff" * 32)
+
+    class _Session:
+        def invalidate(self) -> None:
+            """The screen asks for a paint."""
+
+    screen = ChatScreen(
+        Conversation(label="#Public", is_channel=True, channel_idx=0, channel_id="chan-1"),
+        [_channel("Observer-Bot: rain 4mm")],
+        send=None,
+        names={},
+        session=_Session(),
+        key_of=_keys(**{"Observer-Bot": BOT_KEY}),
+        mutes=store,
+        pages=pages,
+    )
+    screen._selected = 0
+    screen._press_lock_key()
+    assert store.muted_nodes() == {BOT_KEY}
+    assert store.muted_names() == set()
+    assert screen._messages == []
+
+
+def test_the_chat_lane_chip_names_the_verb_that_the_key_has(tmp_path: Path) -> None:
+    """The Shift chip of the lane reads ``Mute`` where ^K silences, and ``Lock`` where it locks.
+
+    The lane is the only advertisement of a key on the handhelds, so a chip that named the
+    wrong verb would be the whole of what the user was told.
+    """
+    from meshterm.ui.chat import ChatScreen
+    from meshterm.ui.node_detail_screen import ContactPages
+
+    store = MuteStore(tmp_path / "mutes.json")
+    friend = Contact(name="Alice", public_key=FRIEND_KEY, key_prefix=FRIEND_KEY[:12])
+    ctx = _PagesCtx(store, ContactStore(tmp_path / "contacts.json"))
+    pages = ContactPages(ctx, [friend], self_key="ff" * 32)
+
+    class _Session:
+        def invalidate(self) -> None:
+            """The screen asks for a paint."""
+
+    screen = ChatScreen(
+        Conversation(label="#Public", is_channel=True, channel_idx=0, channel_id="chan-1"),
+        [_channel("Alice: morning"), _channel("weatherbot: rain 4mm")],
+        send=None,
+        names={},
+        session=_Session(),
+        key_of=_keys(Alice=FRIEND_KEY),
+        mutes=store,
+        pages=pages,
+    )
+    screen._selected = 1
+    assert screen.picocalc_lyra_lane[1].opp_label == "Mute"
+    screen._selected = 0
+    assert screen.picocalc_lyra_lane[1].opp_label == "Lock"
+
+
+# -- the muted list -------------------------------------------------------------------
+
+
+def test_the_mute_list_names_each_mute_and_groups_the_two_kinds() -> None:
+    """Every mute is resolved one time, for both faces of MeshTerm.
+
+    The key mutes come first and the name mutes after, so the strong mutes and the weak
+    ones are not in one run. A key that this device holds no contact for keeps its key and
+    gains no name.
+    """
+    from meshterm.core.mutes import muted_entries
+
+    bot = Contact(name="Observer-Bot", public_key=BOT_KEY, key_prefix=BOT_DM_PREFIX)
+    store = _MuteList({BOT_DM_PREFIX, "beef1234"}, {"weatherbot", "Lux"})
+    entries = muted_entries(store, [bot])
+
+    assert [(e.key, e.name, e.by_name) for e in entries] == [
+        ("beef1234", "", False),
+        (BOT_DM_PREFIX, "Observer-Bot", False),
+        ("", "Lux", True),
+        ("", "weatherbot", True),
+    ]
+    assert entries[1].contact is bot
+    assert entries[0].contact is None
+    assert muted_entries(None) == []
+
+
+def test_a_muted_row_with_no_contact_behind_it_is_drawn_as_unidentified() -> None:
+    """A row that nothing places wears the ``○`` and a grey name, and never a node type.
+
+    Both kinds of row can be in that state: a name mute, which nothing can place at all,
+    and a key mute of a node that this device does not hold as a contact. A type mark there
+    would be a claim about a node that nothing here identified.
+    """
+    from meshterm.core.mutes import muted_entries
+    from meshterm.ui.contactlist import _row_marks
+    from meshterm.ui.muted_screen import muted_rows
+
+    bot = Contact(name="Observer-Bot", public_key=BOT_KEY, key_prefix=BOT_DM_PREFIX, node_type=2)
+    store = _MuteList({BOT_KEY, "beef1234"}, {"weatherbot"})
+    rows = muted_rows(muted_entries(store, [bot]), {})
+
+    by_name = {row.name: row for row in rows}
+    assert by_name["Observer-Bot"].unknown is False
+    assert by_name["Observer-Bot"].node_type == 2
+    assert by_name[None].unknown is True  # the key that no contact answers for
+    assert by_name[None].key == "beef1234"
+    assert by_name["weatherbot"].unknown is True
+    assert by_name["weatherbot"].key == ""
+    # No row carries the mark: each row of this list is muted, so a mark on all of them
+    # says nothing, exactly as the Archived list draws no 💾.
+    assert [_row_marks(row) for row in rows] == ["", "", ""]
+
+
+def test_the_muted_list_counts_down_as_it_is_emptied() -> None:
+    """The title is the acknowledgement of an unmute.
+
+    A mute toggle elsewhere turns its row into the opposite row, and that is what tells the
+    user that the press landed. A row that *goes* says less, so the count in the title says
+    it instead.
+    """
+    from meshterm.core.mutes import muted_entries
+    from meshterm.ui.contactlist import SORT_COLUMNS, SORT_OPENS_ASCENDING
+    from meshterm.ui.muted_screen import MutedScreen, muted_rows
+    from meshterm.ui.widgets import ContactsSort
+
+    store = _MuteList({BOT_KEY}, {"weatherbot"})
+    rows = muted_rows(muted_entries(store, []), {})
+    sort = ContactsSort.from_name("name", SORT_COLUMNS, SORT_OPENS_ASCENDING)
+    screen = MutedScreen(rows, 2, sort)
+    assert screen.title == "Muted nodes · 2 silenced"
+    assert "Enter unmute" in screen.footer_hint
+    # The lane adds nothing of its own: Enter is a key of both handhelds, and the border
+    # hint names it, so the list keeps the shared pager that every select list has.
+    assert [slot.label if slot else "" for slot in screen.picocalc_lyra_lane] == [
+        "",
+        "",
+        "Sort →",
+        "Page ↓",
+        "Page ↑",
+    ]
+
+    screen.drop(rows[:1])
+    assert screen.title == "Muted nodes · 1 silenced"
+    assert len(screen.render_body(72)) >= 2  # a header and the one row that is left
+
+
+def test_the_contacts_list_offers_the_muted_list_only_while_something_is_muted(
+    tmp_path: Path,
+) -> None:
+    """The row is a way into a list, so it is absent while that list is empty.
+
+    It is the same rule that the ``View archived contacts`` row above it follows. The row
+    also carries its count, so the user can see it without opening the list.
+    """
+    from meshterm.ui.contacts_screen import ContactsScreen
+    from meshterm.ui.widgets import ContactsSort
+
+    def rows_of(muted_count: int) -> str:
+        screen = ContactsScreen(
+            "Us",
+            "cc" * 32,
+            [Contact(name="Alice", public_key=FRIEND_KEY, key_prefix=FRIEND_KEY[:12])],
+            1,
+            {},
+            ContactsSort.from_name("name"),
+            muted_count=muted_count,
+        )
+        return "".join(screen.render_body(72))
+
+    assert "Muted nodes" not in rows_of(0)
+    drawn = rows_of(3)
+    assert "Muted nodes" in drawn
+    assert "3" in drawn
+
+
+@pytest.mark.asyncio
+async def test_the_muted_list_unmutes_each_kind_and_leaves_when_it_empties(
+    tmp_path: Path,
+) -> None:
+    """Enter clears the right kind of mute, and the screen closes with the last row.
+
+    The entry of the row says which kind holds it, so the unmute asks the store nothing. A
+    name mute must clear the name and a key mute the key: the wrong call would leave the
+    node silent with nothing left to show that it is.
+    """
+    from contextlib import asynccontextmanager
+
+    from meshterm.ui.muted_screen import open_muted
+    from meshterm.ui.surface import TuiUi
+
+    store = MuteStore(tmp_path / "mutes.json")
+    store.set_node_muted(BOT_KEY, True)
+    store.set_name_muted("weatherbot", True)
+
+    picks = ["weatherbot", "Observer-Bot"]
+
+    class _Visit:
+        """One round of the screen that stays: the next row that the script picks."""
+
+        def __init__(self, screen: object) -> None:
+            self._screen = screen
+
+        async def result(self) -> object:
+            """The value of the row whose name the script named next."""
+            wanted = picks.pop(0)
+            rows = self._screen._contact_rows  # noqa: SLF001 - the rows under test
+            return next(row.value for row in rows if (row.name or row.key) == wanted)
+
+    class _Session:
+        """The part of the session that the ``stay`` loop of the list needs."""
+
+        def __init__(self) -> None:
+            self.pushed: list = []
+
+        @asynccontextmanager
+        async def stay(self, screen: object):  # noqa: ANN202 - the visit of the stub
+            self.pushed.append(screen)
+            yield _Visit(screen)
+
+    class _Ctx:
+        """The context that the list reads: a menu surface and the mute store."""
+
+        def __init__(self, ui: TuiUi) -> None:
+            self.ui = ui
+            self.mute_store = store
+
+    bot = Contact(name="Observer-Bot", public_key=BOT_KEY, key_prefix=BOT_DM_PREFIX)
+    session = _Session()
+    changed = await open_muted(_Ctx(TuiUi(session)), 2, [bot], {})
+
+    assert changed is True
+    assert store.muted_names() == set()  # the name mute was cleared by its name
+    assert store.muted_nodes() == set()  # and the key mute by its key
+    assert store.any_writer_muted() is False
+    assert len(session.pushed) == 1  # one screen for the whole visit, drawn again in place
+
+
 # -- the node page and the contacts list ----------------------------------------------
 
 
@@ -299,6 +627,83 @@ def test_the_node_page_offers_the_mute_next_to_the_lock() -> None:
     # A node that is not a contact at all can still be muted: no lock, no archive, a mute.
     assert keys(lockable=False, mutable=True) == ["mute"]
     assert keys(manageable=True, mutable=True) == ["lock", "mute", "archive", "remove"]
+
+
+@pytest.mark.asyncio
+async def test_the_node_page_reads_a_name_mute_and_its_unmute_clears_both_kinds(
+    tmp_path: Path,
+) -> None:
+    """A contact that is muted by name gets the ``Unmute`` row, and the row undoes everything.
+
+    A name mute can hold a node that *now* has a key: the user muted it before it ever
+    advertised. The page has a key, so it would store a key mute and read back only that.
+    Then the row would offer a mute for a node that is already silent, and the row and the
+    ``🙊`` of the Contacts list would say opposite things about one node.
+    """
+    import asyncio
+    import io
+
+    from rich.console import Console
+
+    from meshterm.core.config import Settings as ConfigSettings
+    from meshterm.tools import load_all_tools
+    from meshterm.ui.node_detail_screen import open_node_detail
+    from meshterm.ui.surface import TuiUi
+    from meshterm.ui.tui.screen import CANCEL
+    from meshterm.ui.tui.session import TuiSession
+
+    load_all_tools()  # the page reads the menu sections from the registry
+    settings = ConfigSettings(config_dir=tmp_path, db_path=tmp_path / "history.db")
+    ctx = AppContext(
+        console=Console(file=io.StringIO()),
+        settings=settings,
+        repo=Repository(settings.db_path),
+        device_store=DeviceStore(tmp_path / "devices.json"),
+        admin_store=AdminStore(tmp_path / "admin.json"),
+        mock=True,
+    )
+    ctx.ui = TuiUi(TuiSession())
+    ctx.mute_store.set_name_muted("Observer-Bot", True)
+    contact = Contact(name="Observer-Bot", public_key=BOT_KEY, key_prefix=BOT_DM_PREFIX)
+
+    task = asyncio.ensure_future(open_node_detail(ctx, contact))
+    try:
+        page = await _next_node_page(ctx, task)
+        keys = [action.key for action in page._info_actions]  # noqa: SLF001 - the rows
+        assert "unmute" in keys and "mute" not in keys
+
+        page.resolve("unmute")
+        await asyncio.sleep(0)
+        assert ctx.mute_store.muted_names() == set()  # the name mute it was found by
+        assert ctx.mute_store.muted_nodes() == set()  # and nothing left under the key
+        page.resolve(CANCEL)
+        await task
+    finally:
+        if not task.done():
+            task.cancel()
+        ctx.repo.close()
+
+
+async def _next_node_page(ctx: object, task: object) -> object:
+    """The node page once it is on top of the session, or a failure after ten seconds.
+
+    A page that has a location reads the map in a thread, so the wait has a time limit and
+    not a count of loop turns.
+    """
+    import asyncio
+    import time
+
+    from meshterm.ui.node_detail_screen import NodeDetailScreen
+
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if isinstance(ctx.ui.session.top, NodeDetailScreen):
+            return ctx.ui.session.top
+        if task.done():
+            task.result()
+            raise AssertionError("the page closed before it showed")
+        await asyncio.sleep(0.001)
+    raise AssertionError("no node page showed")
 
 
 def test_a_muted_contact_row_carries_the_mark_beside_its_padlock() -> None:

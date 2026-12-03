@@ -113,6 +113,7 @@ from rich.text import Text
 from ..core.connection import ContactNotOnDeviceError, DeviceCommandError
 from ..core.geo import haversine_km, usable_fix
 from ..core.models import NODE_TYPE_LABELS, NODE_TYPE_REPEATER, NODE_TYPE_ROOM, Contact, utcnow
+from ..core.mutes import node_muted
 from ..core.places import SOURCE_USER
 from ..platforms import Platform, on_platform
 from ..services.clock_offsets import node_offset, room_posts_blocked
@@ -1379,14 +1380,20 @@ class ContactPages:
 
     The contacts come from the device one time, when the screen opens.
 
-    It is also the ^K key of a conversation, which has **two verbs on one key**, because
-    the two states can never meet. On a live author ^K is the lock, which :meth:`lock_state`
-    reads and :meth:`set_locked` writes. On an **archived** author there is no lock to
-    toggle (a lock exists to keep a contact out of the archive), so ^K unarchives it
-    instead: :meth:`archived_author` finds it and :meth:`unarchive` writes it back to the
-    device. The store keeps both marks under the key of the device, so the pages hold that
-    key too. Each state is read from the store at each paint and never kept here, because
-    the node page can change it too.
+    It is also the ^K key of a conversation, which has **three verbs on one key**, because
+    no two of the states can ever meet. On a live author ^K is the lock, which
+    :meth:`lock_state` reads and :meth:`set_locked` writes. On an **archived** author there
+    is no lock to toggle (a lock exists to keep a contact out of the archive), so ^K
+    unarchives it instead: :meth:`archived_author` finds it and :meth:`unarchive` writes it
+    back to the device. On an author that this device holds as **no contact at all** there
+    is neither a lock nor an archive, so ^K silences it: :meth:`set_muted` writes that
+    (JP, 2026-12-03). The third verb is the only way to silence a channel sender that
+    MeshTerm cannot place, because such a sender has no node page to carry the row.
+
+    The contact store keeps the lock and the archive under the key of the device, so the
+    pages hold that key too. A mute needs no key of the device: it is a statement about the
+    node itself. Each state is read from its store at each paint and never kept here,
+    because the node page can change it too.
 
     The archived contacts are *not* in :meth:`find`, which answers for the contacts of the
     device alone. A screen that wants one asks :meth:`archived_author` for it by name. Thus
@@ -1483,6 +1490,36 @@ class ContactPages:
         """Lock or unlock ``contact``. The caller asked :meth:`lock_state` first."""
         if self.can_lock:
             self._ctx.contact_store.set_locked(self._dev_pub, contact, locked)
+
+    @property
+    def can_mute(self) -> bool:
+        """Whether a mute can be written from here: the app holds a mute store.
+
+        A mute needs no device and no key of the device, unlike a lock and the archive. It
+        is a statement that MeshTerm makes about a node, in a file of this machine.
+        """
+        return getattr(self._ctx, "mute_store", None) is not None
+
+    def set_muted(self, *, key: str = "", name: str = "", muted: bool = True) -> None:
+        """Silence an author, or let it speak again, by its key or by the name that it writes.
+
+        The **key wins** wherever there is one, because a key is the identity of a node and
+        a name is a claim that anybody can make (refer to :mod:`~meshterm.core.mute_store`).
+        The caller gives both and does not choose between them.
+
+        Args:
+            key: The public key of the author, or a prefix of it.
+            name: The name that the author writes, for a channel sender that no key can
+                place.
+            muted: ``True`` to silence it, ``False`` to let it speak again.
+        """
+        store = getattr(self._ctx, "mute_store", None)
+        if store is None:
+            return
+        if key:
+            store.set_node_muted(key, muted)
+        elif name:
+            store.set_name_muted(name, muted)
 
     def archived_keys(self) -> frozenset[str]:
         """The full keys of the contacts archived off this device, or none with no store.
@@ -1976,6 +2013,10 @@ async def open_node_detail(
     # It needs no full key, no contact row, and no device write. Our own node cannot be muted.
     mutes = getattr(ctx, "mute_store", None)
     mute_key = "" if you else _mute_key(contact, node_id)
+    # The name is read as well as the key, because a mute set before the node advertised is
+    # stored under the name that it wrote (refer to :mod:`~meshterm.core.mute_store`). Only
+    # the key is ever written from here: the page has one, so it uses the better identity.
+    mute_name = "" if you else (name or "")
     mutable = bool(mutes is not None and mute_key)
     base_actions = list(info_actions)
 
@@ -1992,7 +2033,7 @@ async def open_node_detail(
             archived=archived,
             whole_key=whole_key,
             mutable=mutable,
-            muted=bool(mutable and mutes.is_node_muted(mute_key)),
+            muted=bool(mutable and node_muted(mutes, mute_key, mute_name)),
         )
 
     locked = bool(lockable and store.is_locked(dev_pub, contact.public_key))
@@ -2192,6 +2233,12 @@ async def open_node_detail(
                 # nothing to the device and loses nothing, so it is always reversible.
                 assert mutes is not None and mute_key  # offered only when mutable
                 mutes.set_node_muted(mute_key, action == "mute")
+                if action == "unmute" and mute_name:
+                    # An unmute clears **both** kinds for this node, because the user who
+                    # asks a node to speak again must not have to know which kind of mute
+                    # silenced it. The row says one thing, so it must undo everything that
+                    # makes it say it. ``mute remove`` on the command line does the same.
+                    mutes.set_name_muted(mute_name, False)
                 screen.replace_info_actions(management(locked))
             elif action in ("lock", "unlock"):
                 # No confirm and no notice. The same row that set the lock can reverse it,

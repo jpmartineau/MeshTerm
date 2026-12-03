@@ -39,7 +39,7 @@ from ..core.models import (
     clock_tolerance_s,
     utcnow,
 )
-from ..core.mutes import Mutes, hidden, shown
+from ..core.mutes import Mutes, Writer, hidden, shown, writer_of_chat
 from ..core.regions import WILDCARD
 from ..platforms import Platform, on_platform
 from ..services.heard_by import HEARD, UNHEARD, WAITING, HeardBy, HeardTracker
@@ -285,11 +285,15 @@ class ChatScreen(Screen):
             opp_enabled=self._retry_target() is not None,
         )
         lock = self._lock_target()
-        # ^K has two verbs, and the chip names the one that the selected author gets. An
+        # ^K has three verbs, and the chip names the one that the selected author gets. An
         # archived contact can have no lock, so there the key puts it back on the device.
+        # An author that is no contact at all can have neither, so there the key silences it.
         unarchive = self._unarchive_target()
+        mute = self._mute_target()
         if unarchive is not None:
             toggle = ("Unarch", "lock")
+        elif mute is not None:
+            toggle = ("Mute", "lock")
         elif self._pages is not None and self._pages.can_lock:
             toggle = ("Unlock" if lock is not None and lock[1] else "Lock", "lock")
         else:
@@ -299,7 +303,7 @@ class ChatScreen(Screen):
             "url_code",
             *toggle,
             enabled=self._picked_picture() is not None or bool(self._picked_urls()),
-            opp_enabled=lock is not None or unarchive is not None,
+            opp_enabled=lock is not None or unarchive is not None or mute is not None,
         )
         if self._locator is not None or self._pages is not None:
             where = ("Map", "locate") if self._locator is not None else ("", "")
@@ -505,7 +509,9 @@ class ChatScreen(Screen):
 
         ``^K lock`` (or ``^K unlock``) must have a selected message whose author can have a
         lock (refer to :meth:`_lock_target`). An archived author has no lock, and there the
-        atom is ``^K unarchive`` (refer to :meth:`_unarchive_target`). It goes in only when
+        atom is ``^K unarchive`` (refer to :meth:`_unarchive_target`). An author that is no
+        contact of this device has neither, and there it is ``^K mute`` (refer to
+        :meth:`_mute_target`). It goes in only when
         there is room for it
         (JP, 2026-10-19: "If there's room, put it."): the hint with it must stay in 72 cells
         and keep each atom of the hint without it. It can make the words of an atom shorter
@@ -517,6 +523,8 @@ class ChatScreen(Screen):
         atom = ""
         if self._unarchive_target() is not None:
             atom = "^K unarchive"
+        elif self._mute_target() is not None:
+            atom = "^K mute"
         elif lock is not None:
             atom = "^K unlock" if lock[1] else "^K lock"
         if atom:
@@ -1731,16 +1739,78 @@ class ChatScreen(Screen):
             return None
         return pages.archived_author(key)
 
+    def _mute_target(self) -> Writer | None:
+        """The author that ^K silences, or ``None`` when the key has another verb to do.
+
+        It is the **third** verb of ^K and the last one, so it answers only where the two
+        others do not: an author that this device holds as no contact, which can have
+        neither a lock nor an archive. The three states can never meet, so the key is never
+        ambiguous (refer to
+        :class:`~meshterm.ui.node_detail_screen.ContactPages`). Nothing is muted twice: a
+        muted author writes nothing that this transcript draws, so there is no message of
+        it to select.
+
+        The writer comes from :func:`~meshterm.core.mutes.writer_of_chat`, which is the one
+        definition of who wrote a message. Thus the mute that this key writes is exactly the
+        mute that :func:`~meshterm.core.mutes.hidden` reads back, and a key mute cannot miss
+        the node that the user pressed the key on.
+
+        This is the one way to silence a channel sender that MeshTerm cannot place. Such a
+        sender has no node page, so ^O is dead on it and no row can carry the verb (JP,
+        2026-12-03).
+        """
+        pages = self._pages
+        if pages is None or not pages.can_mute:
+            return None
+        if self._lock_target() is not None or self._unarchive_target() is not None:
+            return None
+        if self._selected is None or not self._messages:
+            return None
+        message = self._messages[max(0, min(self._selected, len(self._messages) - 1))]
+        writer = writer_of_chat(message, self._key_of)
+        return writer if writer.known else None
+
     def _press_lock_key(self) -> None:
-        """Do what ^K does to the author of the selected message: unarchive it, or lock it.
+        """Do what ^K does to the author of the selected message: unarchive, mute, or lock.
 
         An archived author has no lock to turn, so the key puts the contact back on the
-        device. Each other author gets the lock toggled.
+        device. An author that is no contact of this device can have neither a lock nor an
+        archive, so the key silences it. Each other author gets the lock toggled.
         """
         if self._unarchive_target() is not None:
             self._unarchive_author()
+        elif self._mute_target() is not None:
+            self._mute_author()
         else:
             self._toggle_lock()
+
+    def _mute_author(self) -> None:
+        """Silence the author of the selected message, wherever it writes (^K).
+
+        A mute needs no device and no confirm. It writes nothing that is lost: MeshTerm
+        records every message that it hears, so an unmute brings them all back.
+
+        The messages of the author go from the transcript at once, which is what a channel
+        and a room board do with a muted node. The list is filtered again instead of read
+        again, because a mute only ever **removes**: each message that the filter would keep
+        is already in the list. The selected message is one of the messages that go, so the
+        selection is cleared with them.
+
+        There is no reverse key here, since there is no message of a muted node to press it
+        on. Thus the status line says where the mute can be undone, and does not only say
+        what the key did.
+        """
+        writer = self._mute_target()
+        pages = self._pages
+        if writer is None or pages is None:
+            return
+        pages.set_muted(key=writer.key or "", name=writer.name or "", muted=True)
+        self._messages = shown(self._messages, self._mutes, self._key_of)
+        self._clear_selection()
+        self._stick = True
+        name = writer.name or writer.key or "that node"
+        self._status = f"Muted {name} — unmute it in Contacts"
+        self._session.invalidate()
 
     def _toggle_lock(self) -> None:
         """Lock the author of the selected message, or unlock it when it is locked (^K).

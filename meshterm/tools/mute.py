@@ -8,8 +8,10 @@ unmute brings all of them back. The rule itself is in :mod:`~meshterm.core.mutes
 list is in :class:`~meshterm.core.mute_store.MuteStore`.
 
 This tool has only a command-line face. In the menu, the mute is a row on the node page of
-the node (``Mute node``), next to Lock and Archive, and the Contacts list marks a muted row
-with ``🙊``. Thus the menu has no row for this tool.
+the node (``Mute node``), next to Lock and Archive, or ^K on a message of the node in a
+conversation. The Contacts list marks a muted row with ``🙊``, and its ``Muted nodes``
+row opens the whole list (refer to :mod:`~meshterm.ui.muted_screen`), where Enter unmutes.
+Thus the menu has no row for this tool.
 
 **A mute is addressed by key, and by name only when there is no key.** MeshTerm identifies
 a node by its key, so ``mute add`` resolves what you typed to a key and stores that. Some
@@ -36,6 +38,7 @@ import typer
 from ..context import AppContext
 from ..core import exitcodes
 from ..core.models import NODE_TYPE_LABELS, Contact
+from ..core.mutes import muted_entries
 from .base import Tool, ToolResult, register
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -93,23 +96,21 @@ class MuteTool(Tool):
     async def _cli_list(self, ctx: AppContext) -> ToolResult:
         """List every muted node: the name that MeshTerm has for it, its key, and the kind.
 
-        A key mute shows the name of the node when a contact or a stored advert gives one,
-        and nothing where no name was ever heard. A name mute shows the name itself and no
-        key, which is exactly what it holds.
+        A key mute shows the name of its contact, and nothing where this device holds no
+        contact for that key. A name mute shows the name itself and no key, which is
+        exactly what it holds.
         """
         store = ctx.mute_store
         contacts = await self._contacts(ctx)
-        name_of = _namer(contacts)
+        # The resolved list is shared with the muted list of the menu (refer to
+        # :func:`~meshterm.core.mutes.muted_entries`), so the two faces cannot disagree
+        # about which mutes the file holds, or about the order that they come in.
         records = [
             {
-                "node": _ref(name=name_of(key), key=key, contacts=contacts),
-                "kind": BY_KEY,
+                "node": _ref(name=entry.name or None, key=entry.key or None, contacts=contacts),
+                "kind": BY_NAME if entry.by_name else BY_KEY,
             }
-            for key in sorted(store.muted_nodes())
-        ]
-        records += [
-            {"node": _ref(name=name, key=None, contacts=contacts), "kind": BY_NAME}
-            for name in sorted(store.muted_names())
+            for entry in muted_entries(store, contacts)
         ]
         return ToolResult(
             summary={"muted": len(records)},

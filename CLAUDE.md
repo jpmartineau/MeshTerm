@@ -78,7 +78,7 @@ them instead of hand-rolling:
 | contact | a node your device knows: **discovered** (heard broadcasting, not yet added) or **added** (in the contact list, messageable). Every contact is a node; not every node is a contact |
 | archived | a contact a sweep took off the *device*, kept here in full with its key, history and transcripts (`contact_store`, the Archived contacts list). The radio cannot address it, so a chat marks its sender chip `💾` (`marks.ARCHIVED_ICON`, `⌂` on the PicoCalc) where a live contact wears its padlock — the two can never meet, since a lock exists to keep a contact *out* of the archive. The reverse move is **unarchive** (JP, 2026-11-25), never "restore": that word is MeshTerm's for settings, channels, device routes and the map viewport, and a word that names five things names none |
 | heard | received from ("last heard", "first heard") — never "seen" in UX text |
-| muted | a node the user silenced (`mute_store`, `core/mutes.py`, `mutes.json`). It makes no sound and adds nothing to the unread count **wherever** it writes, and a conversation it shares with others (a channel, a room board) leaves its messages out — a direct chat keeps its transcript, since there is nobody else in it to take a voice out of. The record never changes: an unmute brings every message back. Marked `🙊` (`marks.MUTED_ICON`, `—` on both handhelds) in the Contacts list and on the node page's row, never the channel's `🔕`, which is one notification switch and not this. Addressed **by key**, and by the name a channel sender writes only where no key can place it (JP, 2026-12-03): a name mute matches the sender position alone, never a mention of that name in somebody else's message. A muted contact can still be locked, and an unlocked one is the sweep's best candidate (`ScoreWeights.muted_penalty`, and it forfeits the newcomer grace) |
+| muted | a node the user silenced (`mute_store`, `core/mutes.py`, `mutes.json`). It makes no sound and adds nothing to the unread count **wherever** it writes, and a conversation it shares with others (a channel, a room board) leaves its messages out — a direct chat keeps its transcript, since there is nobody else in it to take a voice out of. The record never changes: an unmute brings every message back. Marked `🙊` (`marks.MUTED_ICON`, `·` on both handhelds, the dot `🔕` already folds to, since no surface mixes the two and an em dash is what a column lane draws for an absent value) in the Contacts list and on the node page's row, never the channel's `🔕`, which is one notification switch and not this. Set on the node page, or on a message whose writer *has* no page: the third verb of a chat's `^K`, and the only way to reach an unplaceable channel sender. Undone on **Muted nodes** (`ui/muted_screen.py`), the third maintenance row of Contacts, where Enter unmutes and the lane adds no chip, Enter being a key both handhelds have. It is the one screen that can show a mute on a non-contact or on a name, since neither has a row or a page anywhere else, and a mute nobody can find is a mute nobody can undo. `core.mutes.muted_entries` resolves the list for both faces, so the menu and `mute list` cannot drift. Addressed **by key**, and by the name a channel sender writes only where no key can place it (JP, 2026-12-03): a name mute matches the sender position alone, never a mention of that name in somebody else's message. A muted contact can still be locked, and an unlocked one is the sweep's best candidate (`ScoreWeights.muted_penalty`, and it forfeits the newcomer grace) |
 | key | the full fixed-length value — a node's public key, a channel secret |
 | hash | the short derived id — a key's first path-hash-mode bytes (the slice `highlighted_hash` lights), a channel hash, a path hop |
 | path | an ordered hop spec you compose or force (`a1,3d,…`) |
@@ -247,8 +247,8 @@ deliberately, one at a time, and say why in the code.
   list's **data** — the contacts, the settings, the channel slots, the queued messages, the
   records, the alerts, the regions, the paths — and a row that *acts on the page* is not
   data: the `✓ Apply`/`✗ Back` pair, a live page's Save pair, an **Actions** section, an Add
-  or New row, a bulk action, a maintenance row (Contacts' `Archive contacts…` and
-  `View archived contacts`), a way out of a result list. Those rows carry
+  or New row, a bulk action, a maintenance row (Contacts' `Archive contacts…`,
+  `View archived contacts` and `Muted nodes`), a way out of a result list. Those rows carry
   `Choice.always_shown` (`menus.menu_rows(…, always_shown=True)` for a whole section), and
   `SelectScreen._rows` keeps them exactly as it keeps a separator. A filter that hid them
   left Apply, which has no key of its own, reachable only by an Esc that nothing on the
@@ -924,7 +924,9 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   one of them goes on the Shift bank; one all three gain goes on the plain bank — and once
   that is full, on Shift+F3: `Author` (^O, the author's node page, `ContactPages`) rides
   there behind `Map`, its twin about the same author. `Lock` (^K, a toggle that reads
-  `Unlock` on a locked author) is the one exception, by JP's choice (2026-10-19): it sits on
+  `Unlock` on a locked author, `Unarch` on an archived one and `Mute` on an author this
+  device holds as no contact: three verbs, one key, no two of the states able to meet) is
+  the one exception, by JP's choice (2026-10-19): it sits on
   Shift+F2 where that is free (channel, DM), and in a room, where `Log in` holds it, the
   `Author` page carries it — a conversation opens that page with its lock row, its mute row
   and no other management verb. On an archived author that same chip reads `Unarch`, the six cells its

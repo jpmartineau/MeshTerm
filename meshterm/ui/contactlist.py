@@ -184,6 +184,17 @@ TRACE_LANES: tuple[ContactLane, ...] = (TRACED_LANE, HEARD_LANE, PKTS_LANE)
 #: our own packet count would be the one number on the row that is not its measurement.
 NEIGHBOUR_LANES: tuple[ContactLane, ...] = (SNR_LANE, NEIGHBOUR_HEARD_LANE)
 
+#: How long ago MeshTerm last heard the node, on the Muted list. It draws ``—`` and not
+#: ``never`` where it has no age, because a *name* mute names no node: MeshTerm cannot say
+#: that it never heard a node that it cannot find. ``never`` is a fact about one node, and
+#: that row has none.
+MUTED_HEARD_LANE = ContactLane("heard", "HEARD", 5, "last_seen", absent="—")
+
+#: The middle lanes of the Muted list: ``NAME · HEARD · PKTS · KEY``, the usual two with the
+#: heard lane above. The question of the screen is *who did I silence, and are they still
+#: talking*, so the traffic of the node is what the lanes answer.
+MUTED_LANES: tuple[ContactLane, ...] = (MUTED_HEARD_LANE, PKTS_LANE)
+
 #: The middle lanes of the Archived list: ``NAME · PLACE · ARCHIVED · KEY``. There is no
 #: ``HEARD`` and no ``PKTS``. An archived contact is not on the device, so this screen is not
 #: about what the contact still transmits. It is about where the contact is, and when it

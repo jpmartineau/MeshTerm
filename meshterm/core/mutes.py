@@ -35,6 +35,11 @@ whenever it has one. A name is the fallback for a node that never advertised, wh
 can place.
 
 Our own messages are never muted. The user cannot silence the user.
+
+The last thing here is the mute **list** itself (:func:`muted_entries`), which names each
+mute against the contacts of the device. It is in this module and not in either face,
+because the muted list of the menu and ``meshterm mute list`` must say the same thing about
+the same file.
 """
 
 from __future__ import annotations
@@ -44,7 +49,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .channels import split_channel_sender
-from .models import ChatMessage, Message
+from .models import ChatMessage, Contact, Message
 
 #: Finds the key of a node from the display name of a sender, or ``None`` when no single
 #: node has that name (refer to
@@ -69,6 +74,23 @@ class Mutes(Protocol):
 
     def is_name_muted(self, name: str | None) -> bool:
         """Whether a sender that writes this name is muted."""
+        ...
+
+
+class MuteList(Protocol):
+    """The part of the store that a *listing* reads: what is muted, and not who.
+
+    It is apart from :class:`Mutes` because the two are asked at opposite times. The rule
+    asks :class:`Mutes` about one message, on the hot path, thousands of times. A listing
+    asks this one time, when the user opens the muted list or types ``mute list``.
+    """
+
+    def muted_nodes(self) -> set[str]:
+        """Each muted node key, as the store holds it."""
+        ...
+
+    def muted_names(self) -> set[str]:
+        """Each muted sender name, as the user gave it."""
         ...
 
 
@@ -259,3 +281,83 @@ def shown(
         A new list with each message of a muted node left out.
     """
     return [message for message in messages if not hidden(message, store, key_of)]
+
+
+@dataclass(frozen=True, slots=True)
+class MuteEntry:
+    """One entry of the mute list, resolved against the contacts that MeshTerm knows.
+
+    The two faces of MeshTerm both show the mute list, and both must say the same thing
+    about each entry: which node it silences, and how it is addressed. The resolution is
+    here, so neither face has its own idea of what ``mutes.json`` holds.
+
+    Attributes:
+        key: The key that the mute is stored under, or ``""`` for a name mute.
+        name: What names the node: the name of its contact, or the muted name itself when
+            the mute is a name mute. It is ``""`` when a key is muted and nothing on this
+            machine has ever named that node.
+        contact: The contact that the key found, or ``None``. A name mute never has one,
+            because a name that a contact could be found for would have been stored as a
+            key (refer to :mod:`~meshterm.core.mute_store`).
+    """
+
+    key: str = ""
+    name: str = ""
+    contact: Contact | None = None
+
+    @property
+    def by_name(self) -> bool:
+        """Whether the *name* is what holds this mute, because no key could place the node.
+
+        It is the weaker of the two kinds, and each face says so: the node escapes the mute
+        when it writes another name, and another node that writes this name is caught by it.
+        """
+        return not self.key
+
+
+def _contact_for(key: str, contacts: Iterable[Contact]) -> Contact | None:
+    """The contact that this key or key prefix names, or ``None``.
+
+    A stored key and the key of a contact match when either one starts with the other, the
+    same as in :meth:`~meshterm.core.mute_store.MuteStore.is_node_muted`. Thus a mute that
+    the user set from a six-byte prefix finds the contact that holds the full key.
+    """
+    folded = (key or "").lower().removeprefix("0x")
+    if not folded:
+        return None
+    for contact in contacts:
+        for held in (contact.public_key or "", contact.key_prefix or ""):
+            held = held.lower().removeprefix("0x")
+            if held and (held.startswith(folded) or folded.startswith(held)):
+                return contact
+    return None
+
+
+def muted_entries(store: MuteList | None, contacts: Iterable[Contact] = ()) -> list[MuteEntry]:
+    """Each mute that the store holds, named where MeshTerm can name it.
+
+    The key mutes come first, in the order of their keys, and then the name mutes in the
+    order of their names. The two groups are apart because they are two kinds of thing, and
+    a list that mixed them would put the strong mutes and the weak ones in one run.
+
+    Args:
+        store: The mute list, or ``None``. Then there are no entries.
+        contacts: The contacts to name the key mutes from. With none, a key mute has no
+            name, which is the honest answer where no device answered.
+
+    Returns:
+        One :class:`MuteEntry` for each mute.
+    """
+    if store is None:
+        return []
+    held = list(contacts)
+    entries = []
+    for key in sorted(store.muted_nodes()):
+        contact = _contact_for(key, held)
+        entries.append(
+            MuteEntry(
+                key=key, name=(contact.name if contact is not None else "") or "", contact=contact
+            )
+        )
+    entries += [MuteEntry(name=name) for name in sorted(store.muted_names(), key=str.casefold)]
+    return entries
