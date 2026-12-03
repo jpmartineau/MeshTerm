@@ -30,6 +30,11 @@ channel text is about its channel. A direct message or a request is about the tw
 between which it travels. A trace is about its tag. Only a class that says nothing about
 itself leaves the lane empty.
 
+The subject lane is also the one lane that **grows**. It is as wide as the widest subject
+of the rows on the screen, up to the cells that the screen has left after each other lane
+(refer to :func:`_lanes_for`). Thus a wide terminal shows each subject fully, and a
+subject is cut only where the screen cannot hold it.
+
 The screen starts with rows from the stored history, so it is full when it opens. Then
 it gets new rows live from the event hub. ``↑``/``↓`` move through the rows, and
 PgUp/PgDn/Home/End page and jump through them. On a terminal that is too narrow for all
@@ -138,13 +143,18 @@ _FEED_CAP = 500
 #: 2 h".
 _FEED_SEED_FLOOR = datetime.min.replace(tzinfo=timezone.utc)
 
-#: The fixed width of the subject lane of the feed. A longer subject ellipsizes, so that
-#: the columns stay aligned. The width is sufficient for a node name, which is what most
-#: classes put here. It is also sufficient for the two endpoints of an addressed packet to
-#: show as ``a1 → Hilltop-Repe…``, instead of only bare hashes. The lanes were sized for a
-#: 72-cell screen, and a wider subject lane pushes the row further past it. Thus the cells
-#: that the lane cannot hold are for the viewer to use.
-_FEED_SUBJECT_WIDTH = 18
+#: The least width of the subject lane of the feed, which is also its width on a 72-cell
+#: screen. The width is sufficient for a node name, which is what most classes put here.
+#: It is also sufficient for the two endpoints of an addressed packet to show as
+#: ``a1 → Hilltop-Repe…``, instead of only bare hashes.
+#:
+#: The lane does not stop here. It grows to the widest subject of the rows on the screen,
+#: up to the cells that the screen has left after each other lane (:func:`_lanes_for`).
+#: Thus the lane cuts a subject only where the screen cannot hold it, and a wide terminal
+#: spends its extra cells on the one lane whose text has a length of its own. The least
+#: width keeps the lane steady: a screen of short subjects does not pull the readings to
+#: the left, and the lane is never narrower than the ``SUBJECT`` heading over it.
+_FEED_SUBJECT_LEAST = 18
 
 #: The fixed width of the class lane. It is sufficient for the longest class of a packet
 #: in the app (``telemetry``, ``chan text``, ``multipart``), so each label shows fully.
@@ -212,14 +222,56 @@ def _feed_scope(scope: Scope | None) -> Text:
     return scope_text(scope, bare=True)
 
 
+def _other_lanes() -> int:
+    """The cells that each lane other than the subject takes on a row.
+
+    The pointer, the time, the class (with its icon where the platform draws one), the
+    scope, and the two readings, each with the gap that follows it. :func:`_lanes_for`
+    takes this from the width of the screen to know how many cells are left for the
+    subject. It is a function, not a constant, because the icon lane changes with the
+    platform (:func:`_bind_class_icon`).
+
+    The detail at the end of a row (:meth:`LiveFeedScreen._feed_note`) is not counted.
+    Only some rows have one, so counting it would make the subject lane of all the rows
+    narrower because of the conversation of one message. It is the last thing on the row,
+    and it is the first thing that goes past the edge, which is where it was before.
+    """
+    return (
+        2  # the pointer lane
+        + _TIME_LANE
+        + _ICON_LANE
+        + _FEED_CLASS_WIDTH
+        + _LANE_GAP
+        + _LANE_GAP  # the gap after the subject
+        + _SCOPE_LANE
+        + _SNR_LANE
+        + _RSSI_LANE
+    )
+
+
 class _Lanes(NamedTuple):
     """The lane widths in which one paint lays out its rows.
 
     Attributes:
-        subject: The width of the subject lane (:data:`_FEED_SUBJECT_WIDTH`).
+        subject: The cells in which the subject lane draws in this paint.
+        most: The most that the subject lane may take at this width. A subject that is
+            wider than this is cut, and nothing else is.
     """
 
     subject: int
+    most: int
+
+    def widened(self, wanted: int) -> _Lanes:
+        """These lanes with a subject lane of ``wanted`` cells, held inside its limits.
+
+        Args:
+            wanted: The cells that the widest subject on the screen asks for.
+
+        Returns:
+            The lanes to draw: the width asked for, but never under
+            :data:`_FEED_SUBJECT_LEAST` and never over :attr:`most`.
+        """
+        return self._replace(subject=min(max(self.subject, wanted), self.most))
 
 
 def _lanes_for(width: int) -> _Lanes:
@@ -231,8 +283,17 @@ def _lanes_for(width: int) -> _Lanes:
     way as in all of the app: the highlighted row moves sideways with ``←→``. On a
     72-cell terminal, this scroll gets to the readings at the end of the row. On the 53
     cells of the PicoCalc, it gets to all of the row after the subject.
+
+    The subject lane is the one lane that grows (JP, 2026-12-03: do not cut the subject
+    unless you must). Its limit is the cells that the screen has left after each other
+    lane, so the lane takes the free width of a wide terminal and cuts a subject only
+    where the row cannot hold it at all. The limit never goes under
+    :data:`_FEED_SUBJECT_LEAST`: on a 72-cell screen the fixed lanes already use more
+    than the screen, and a lane that gave up its cells there would cut a plain node name.
+    This function gives the limit and the least width. The paint then measures the rows
+    that are on the screen and widens the lane to them (:meth:`_Lanes.widened`).
     """
-    return _Lanes(_FEED_SUBJECT_WIDTH)
+    return _Lanes(_FEED_SUBJECT_LEAST, max(_FEED_SUBJECT_LEAST, width - _other_lanes()))
 
 
 #: The cells by which one press of ←/→ moves the highlighted row. This is the step of the
@@ -384,8 +445,10 @@ class LiveFeedScreen(Screen):
         self._scope_of: ScopeOf = scope_of or unnamed_scope
         self._message_scope = message_scope
         #: The lanes of the last paint (refer to :func:`_lanes_for`). The subject builders
-        #: read them, because their fallbacks for a full lane measure against the lane
-        #: that was drawn.
+        #: read :attr:`_Lanes.most` from them, because their fallbacks for a full lane
+        #: measure against the most that the lane can take at this width. They cannot
+        #: measure against the width that is drawn, because that width is the answer to
+        #: what they build.
         self._lanes = _lanes_for(0)
         #: The feed: the latest events of each class as data, with the newest first. The
         #: screen renders it again at each paint (the rows change with the width), and
@@ -658,18 +721,26 @@ class LiveFeedScreen(Screen):
         header line from the viewport, and the list window of the feed is in the lines that
         remain (refer to :meth:`_feed_lines`). Thus the body never scrolls: the header
         cannot move off its top, and the oldest packet cannot go below its bottom.
+
+        The rows are built before the header, although the header is drawn over them. The
+        subject lane is as wide as the widest subject on the screen, so its width is known
+        only after the rows that are on the screen are built (:meth:`_feed_lines` sets
+        :attr:`_lanes`). The header then takes the lane widths that the rows used, which
+        is what keeps each label over the values that it names.
         """
         if self._selected is not None:
             self._selected = min(self._selected, len(self._feed) - 1) if self._feed else None
         if self._selected is None:
             self._hmax = 0  # no highlighted row scrolls, so the hint does not show ←→
             self._pinned = False  # a feed with no rows has nothing to pin to
-        lanes = self._lanes = _lanes_for(width)
+        # A header over no rows is noise, and the empty note is sufficient. The line is
+        # counted here, because the list window must know its lines before it fits.
+        header = 1 if self._feed else 0
+        rows = self._feed_lines(width, max(1, self._scroll_viewport - header))
         lines: list[str] = []
-        if self._feed:  # a header over no rows is noise, and the empty note is sufficient
-            lines.append(render_to_ansi(self._column_header(lanes), width, no_wrap=True))
-        win = max(1, self._scroll_viewport - len(lines))
-        lines.extend(self._feed_lines(width, win, lanes))
+        if header:
+            lines.append(render_to_ansi(self._column_header(self._lanes), width, no_wrap=True))
+        lines.extend(rows)
         self._scroll_total = max(1, len(lines))
         return lines
 
@@ -703,24 +774,46 @@ class LiveFeedScreen(Screen):
         header.append(fit_cells("RSSI", _RSSI_LANE - _LANE_GAP))
         return header
 
-    def _feed_lines(self, width: int, win: int, lanes: _Lanes) -> list[str]:
-        """The visible feed rows: the newest first, with ``↑/↓ n more`` at the edges."""
+    def _feed_lines(self, width: int, win: int) -> list[str]:
+        """The visible feed rows: the newest first, with ``↑/↓ n more`` at the edges.
+
+        This method also settles the lane widths of the paint and puts them in
+        :attr:`_lanes`, where the header reads them. It builds the subject of each visible
+        row first, measures them, and widens the subject lane to the widest of them
+        (:meth:`_Lanes.widened`). Only the rows that are on the screen are measured. The
+        feed holds hundreds of rows, and one long name deep in the history must not spend
+        the cells of the rows that the user can see.
+
+        The width of the lane changes as the user moves through the feed, and when a
+        packet with a long subject arrives. That is the cost of a lane that does not cut:
+        the readings move sideways. In return, each subject that the screen can hold is
+        shown fully, and the user does not go to the viewer to read a name.
+        """
         if not self._feed:
+            self._lanes = _lanes_for(width)
             return [render_to_ansi(Text("nothing heard yet", style="muted"), width)]
         entries = list(self._feed)
         top, count = self._feed_window.fit(len(entries), win, self._selected)
+        shown = entries[top : top + count]
+        self._lanes = _lanes_for(width)  # the subject builders measure against its limit
+        subjects = [self._feed_subject(entry) for entry in shown]
+        lanes = self._lanes = self._lanes.widened(
+            max((subject.cell_len for subject in subjects), default=0)
+        )
         out: list[str] = []
         if top > 0:
             out.append(render_to_ansi(ListWindow.marker(top, "above"), width))
-        for i in range(top, top + count):
-            row = self._feed_row(entries[i], i == self._selected, lanes, width)
+        for offset, (entry, subject) in enumerate(zip(shown, subjects, strict=True)):
+            row = self._feed_row(entry, subject, top + offset == self._selected, lanes, width)
             out.append(render_to_ansi(row, width, no_wrap=True))
         below = len(entries) - top - count
         if below > 0:
             out.append(render_to_ansi(ListWindow.marker(below, "below"), width))
         return out
 
-    def _feed_row(self, entry: PacketEntry, selected: bool, lanes: _Lanes, width: int) -> Text:
+    def _feed_row(
+        self, entry: PacketEntry, subject: Text, selected: bool, lanes: _Lanes, width: int
+    ) -> Text:
         """Lay out one feed row in fixed lanes: time, class, subject, scope, reception, detail.
 
         The class lane tells what the packet is, directly from
@@ -729,9 +822,11 @@ class LiveFeedScreen(Screen):
         the ``📦 packet`` event family in which it arrived. The name always shows. The
         icon next to it shows only where the platform draws icons
         (:func:`_bind_class_icon`). The subject lane next to the class lane then tells
-        what the packet is about, in the terms of its class (:meth:`_feed_subject`). The
-        row has no relay path. The lanes already use more than a 72-cell screen without
-        one, and the packet viewer draws the route correctly, one key press away.
+        what the packet is about, in the terms of its class. The caller builds that text
+        (:meth:`_feed_subject`), because the width of the lane comes from the widest
+        subject on the screen, and this method draws one row. The row has no relay path.
+        The lanes already use more than a 72-cell screen without one, and the packet
+        viewer draws the route correctly, one key press away.
 
         The highlight is the usual highlight of the app: the ``❯`` pointer, and a
         ``cursor`` base style under all of the row, as each select list draws its
@@ -769,10 +864,10 @@ class LiveFeedScreen(Screen):
             style=KIND_STYLES.get(entry.kind, "brand"),
         )
         body.append(" " * _LANE_GAP)  # the gutter of the lane, which the longest class fills
-        subject = self._feed_subject(entry)
         # This lane fits as each other lane does: in cells, not characters, with an
         # ellipsis on overflow. But it is a Text, so a subject made of several styled
-        # pieces keeps them.
+        # pieces keeps them. The lane is as wide as the widest subject on the screen, so
+        # the ellipsis is only for a subject that the screen itself cannot hold.
         subject.truncate(lanes.subject, overflow="ellipsis", pad=True)
         body.append_text(subject)
         body.append(" " * _LANE_GAP)
@@ -931,31 +1026,36 @@ class LiveFeedScreen(Screen):
         key does not resolve, the lane shows it cut to the same one byte as all other
         text in the lane, instead of 64 hex digits that nobody can read quickly.
 
-        If the two names do not fit in the lane, the recipient keeps its name and the
-        sender changes to its hash. The packet is addressed, so the recipient is the half
-        that gets the cells. A recipient that is still too wide is cut at the lane
+        If the two names cannot fit the lane at its widest, the recipient keeps its name
+        and the sender changes to its hash. The packet is addressed, so the recipient is
+        the half that gets the cells. A recipient that is still too wide is cut at the lane
         (:func:`~meshterm.ui.pathline.cut_to`). A chip breaks off in its own colour, and an
         arrow line ends on ``…``.
+
+        The test is against :attr:`_Lanes.most`, the widest that the lane can be at this
+        width, and not against the lane that the paint draws. The drawn width is the widest
+        subject on the screen, so this subject is one of the answers to it. A pair of names
+        that the screen can hold is therefore kept whole, and the lane grows to it.
         """
         dest = raw.get("dest_hash") or ""
         src = raw.get("src_key") or raw.get("src_hash") or ""
         if not src:
             return self._token("to", dest)
         named = route_ends(self._hop(src), self._hop(dest))
-        if named.cell_len <= self._lanes.subject:
+        if named.cell_len <= self._lanes.most:
             return named
         # Too wide: the sender changes to its hash, so the recipient keeps all of its name
         # (or as much of it as the lane holds), and is not the half that gets cut.
         hashed = route_ends(self._hop(src, named=False), self._hop(dest))
-        return cut_to(hashed, self._lanes.subject)
+        return cut_to(hashed, self._lanes.most)
 
     def _hop(self, value: str, *, named: bool = True) -> PathHop:
         """One endpoint as a path hop: its contact name, or its one-byte hash in its hue.
 
         Our node resolves to :data:`~meshterm.ui.pathline.SELF_GLYPH`, which all of the
         app uses, instead of to its name. It is the one endpoint that the user always
-        knows. In an 18-cell lane, the cells that it does not use let the name at the
-        other end show fully, and not cut.
+        knows. In a narrow lane, the cells that it does not use let the name at the other
+        end show fully, and not cut.
 
         Args:
             value: The key hash of the endpoint. For the sender of an anonymous request,

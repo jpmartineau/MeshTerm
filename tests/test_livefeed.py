@@ -227,8 +227,10 @@ def test_livefeed_addressed_frame_is_about_its_two_ends() -> None:
     # for the name of the other end.
     assert "Alice → ★" in row
 
-    # If a pair is too wide for the lane, the cells go to the addressee. The sender changes
-    # to the hash that named it, so that the recipient is not the half that is cut off.
+    # If a pair cannot fit the lane at its widest, the cells go to the addressee. The
+    # sender changes to the hash that named it, so that the recipient is not the half that
+    # is cut off. A 72-cell screen has no cells left for the subject, so the lane is at its
+    # least width there, and the pair of names cannot fit it.
     wide = _screen()
     wide._resolve = lambda h: {"a1": "Alice-With-A-Long-Name", "3d": "Hilltop-Repeater"}.get(h, "")
     wide.on_event(
@@ -240,7 +242,9 @@ def test_livefeed_addressed_frame_is_about_its_two_ends() -> None:
             )
         )
     )
-    assert "a1 → Hilltop-Repe" in _rows(wide, 100)[0]
+    assert "a1 → Hilltop-Repe" in _rows(wide, 72)[0]
+    # The same pair on a screen that has the cells for it: both names, and nothing cut.
+    assert "Alice-With-A-Long-Name → Hilltop-Repeater" in _rows(wide, 110)[0]
 
 
 def test_livefeed_addressed_frame_draws_its_two_ends_as_chips(powerline) -> None:
@@ -268,7 +272,10 @@ def test_livefeed_addressed_frame_draws_its_two_ends_as_chips(powerline) -> None
             )
         )
     )
-    row = _rows(wide, 100)[0]
+    # 76 cells: the width at which the other lanes leave nothing for the subject, so the
+    # lane is at its least width, and which still holds all of the row. Thus the ellipsis
+    # that the test looks for could only come from the lane.
+    row = _rows(wide, 76)[0]
     assert f" a1 {POWERLINE_SEP} {POWERLINE_SEP} Hilltop" in row
     assert CRACK_TAIL in row and "…" not in row
 
@@ -294,6 +301,40 @@ def test_livefeed_tokened_classes_are_about_their_token() -> None:
     acked, traced = _rows(screen, 100)[:2]
     assert "for 9b71e004" in acked
     assert "tag 5f3c2a10" in traced
+
+
+def test_livefeed_subject_lane_grows_to_the_widest_subject_on_the_screen() -> None:
+    """The subject lane takes the free cells of the screen, and cuts only what cannot fit.
+
+    The lane is as wide as the widest subject of the rows on the screen. Thus a wide
+    terminal shows a long name fully, and the readings after the lane move right by
+    exactly the cells that the name needed. A narrow terminal has no cells to give, so
+    there the lane stays at its least width and the name is cut.
+    """
+    long_name = "Observatory-Hilltop-Repeater"
+    screen = _screen(
+        seed=[_obs(node="aa", kind="advert"), _obs(node="bb", kind="advert")],
+    )
+    screen._resolve = lambda h: {"aa": long_name, "bb": "Hub"}.get(h, "")
+
+    # A 72-cell screen: the other lanes already use more than all of it, so the lane is at
+    # its least width (18 cells) and the name is cut.
+    cut = " ".join(_rows(screen, 72))
+    assert long_name not in cut and "Observatory-Hillt…" in cut
+
+    # A wide screen: the whole name, and the readings sit after it.
+    whole = " ".join(_rows(screen, 110))
+    assert long_name in whole
+    assert "…" not in whole
+
+    # One lane, not one for each row: the short subject pads to the same width, so the
+    # readings of each row start in the same column, under their own heading.
+    header, first, second = _stripped(screen.render_body(110))[:3]
+    # The reading right-aligns in a five-cell field, so a four-cell value starts one cell
+    # after the label of its lane.
+    assert _col(first, "+5.0") == _col(second, "+5.0") == _col(header, "SNR") + 1
+    # And the lane is only as wide as it must be: the widest subject, plus its gap.
+    assert _col(header, "SCOPE") - _col(header, "SUBJECT") == cell_len(long_name) + 2
 
 
 def test_livefeed_column_header_sits_over_the_lanes_it_names() -> None:
