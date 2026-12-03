@@ -39,6 +39,7 @@ from ..core.models import (
     clock_tolerance_s,
     utcnow,
 )
+from ..core.mutes import Mutes, hidden, shown
 from ..core.regions import WILDCARD
 from ..platforms import Platform, on_platform
 from ..services.heard_by import HEARD, UNHEARD, WAITING, HeardBy, HeardTracker
@@ -333,6 +334,7 @@ class ChatScreen(Screen):
         resend_flood: Callable[[ChatMessage], Awaitable[ChatMessage]] | None = None,
         heard: HeardTracker | None = None,
         hop_name: Callable[[str], str] | None = None,
+        mutes: Mutes | None = None,
     ) -> None:
         """Build the chat screen.
 
@@ -382,6 +384,13 @@ class ChatScreen(Screen):
                 messages show no mark.
             hop_name: Gives the name of a relay from its hash, for the note under a
                 selected message. With ``None``, the note shows the hashes.
+            mutes: The nodes that the user silenced (refer to
+                :class:`~meshterm.core.mute_store.MuteStore`). In a channel and on the
+                board of a room, the transcript leaves out each message that a muted node
+                wrote, and so does every message that arrives while the screen is open
+                (refer to :func:`~meshterm.core.mutes.hidden`). A direct chat keeps all of
+                its messages: there is nobody else in it to take a voice out of. With
+                ``None``, nothing is hidden.
         """
         super().__init__()
         self._heard_by = heard
@@ -412,7 +421,11 @@ class ChatScreen(Screen):
             if conversation.is_channel or contact is None
             else (contact.public_key or contact.key_prefix or "")
         )
-        self._messages = list(messages)
+        self._mutes = mutes
+        # The transcript holds only what the conversation draws. A muted node is taken out
+        # here, once, so that nothing downstream (the grouping, the day dividers, the
+        # selection, the reaction targets) has to know about mutes at all.
+        self._messages = shown(messages, mutes, self._key_of)
         self._send = send
         self._resend = resend
         self._resend_flood = resend_flood if not conversation.is_channel else None
@@ -584,7 +597,14 @@ class ChatScreen(Screen):
     # --- live updates --------------------------------------------------------
 
     def append(self, message: ChatMessage) -> None:
-        """Append an inbound message to the transcript and paint."""
+        """Append an inbound message to the transcript and paint.
+
+        A message that a muted node wrote never enters the transcript (refer to
+        :func:`~meshterm.core.mutes.hidden`). It is already in history, so an unmute and a
+        new open of the conversation show it.
+        """
+        if hidden(message, self._mutes, self._key_of):
+            return
         self._messages.append(message)
         # Do not pull the viewport to the tail while the user selects a message to reply to.
         if self._selected is None:
@@ -2487,6 +2507,7 @@ async def open_chat(ctx: AppContext, conversation: Conversation) -> int:
         resend_flood=resend_flood,
         heard=heard,
         hop_name=hop_name,
+        mutes=ctx.mute_store,
     )
     ctx.chat.set_active(conversation.key)
     screen.start_heard()

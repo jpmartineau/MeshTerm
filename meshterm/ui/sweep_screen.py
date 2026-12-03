@@ -80,6 +80,7 @@ from ..core.contact_score import (
     sweep_candidates,
 )
 from ..core.models import Contact
+from ..core.mutes import node_muted
 from .menus import (
     Lane,
     column_header,
@@ -369,7 +370,8 @@ async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list
     (:meth:`~meshterm.persistence.repository.Repository.contact_signals`) and one pass over
     the channel transcript to attribute names. It also reads the three stores that hold the
     explicit protections: the contacts that you locked, the stars of the Watchtower, and the
-    remembered admin logins. The position of our node comes from the self-info of the
+    remembered admin logins. It also reads the mutes, which are the one signal that lowers a
+    score instead of raising it. The position of our node comes from the self-info of the
     device. On a device that advertises no position, the position is absent, and the
     distance term reads it as unknown for all contacts.
 
@@ -403,6 +405,10 @@ async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list
     locked = store.locked_keys(self_key) if store is not None and self_key else frozenset()
     watch = getattr(ctx, "watch_store", None)
     admin = getattr(ctx, "admin_store", None)
+    # A mute is the one signal that takes points off a score (refer to
+    # ``ScoreWeights.muted_penalty``). It is read by key, so a mute that the user set on a
+    # key prefix still answers for the full key of the contact.
+    mutes = getattr(ctx, "mute_store", None)
     for contact, node in zip(contacts, nodes, strict=True):
         found = signals.get(node)
         if found is None:
@@ -416,6 +422,7 @@ async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list
             watched=bool(watch is not None and watch.is_watched(node)),
             has_admin=bool(admin is not None and admin.get(contact)),
             locked=(contact.public_key or "").lower().removeprefix("0x") in locked,
+            muted=node_muted(mutes, contact.public_key or contact.key_prefix, contact.name),
         )
 
     self_lat = self_lon = None

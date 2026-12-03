@@ -47,6 +47,7 @@ from ..core.models import (
     RoomAccess,
     RoomLogin,
 )
+from ..core.mutes import Mutes
 from .chat import (
     ChatScreen,
     _belongs,
@@ -150,6 +151,7 @@ class RoomScreen(ChatScreen):
         pages: ContactPages | None = None,
         self_name: str | None = None,
         self_key: str | None = None,
+        mutes: Mutes | None = None,
     ) -> None:
         """Build the room screen.
 
@@ -180,6 +182,10 @@ class RoomScreen(ChatScreen):
             pages: The contacts, for ^O: the node page of the author of a post.
             self_name: The name of our node, on our posts and on the mentions of us.
             self_key: Our public key, which gives the hue of that chip.
+            mutes: The nodes that the user silenced. A board has many voices, so it leaves
+                out each post of a muted member (refer to
+                :func:`~meshterm.core.mutes.hidden`). The other traffic of the room, which
+                is not a post, never reaches the board at all.
         """
         super().__init__(
             conversation,
@@ -194,6 +200,7 @@ class RoomScreen(ChatScreen):
             pages=pages,
             self_name=self_name,
             self_key=self_key,
+            mutes=mutes,
         )
         self._label = conversation.label
         self._resolve = resolve
@@ -457,6 +464,7 @@ async def open_room(ctx: AppContext, conversation: Conversation) -> int:
         pages=ContactPages(ctx, list(contacts), self_key=self_key or ""),
         self_name=self_name,
         self_key=self_key,
+        mutes=ctx.mute_store,
     )
     ctx.chat.set_active(conversation.key)
 

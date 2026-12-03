@@ -46,6 +46,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..core.mutes import Mutes, node_muted
 from .archived_screen import open_archived
 from .contactlist import CONTACTS_LANES, ContactListScreen, ContactRow
 from .menus import icon_lane, marked_label, splice_if_room
@@ -125,6 +126,7 @@ class ContactsScreen(ContactListScreen):
         can_lock: bool = False,
         managed: frozenset[str] = frozenset(),
         places: PlaceService | None = None,
+        mutes: Mutes | None = None,
     ) -> None:
         """Create the contacts screen over contact data that MeshTerm already got.
 
@@ -158,12 +160,19 @@ class ContactsScreen(ContactListScreen):
                 ``None``, the lane shows a faint ``—`` in each row. The list draws the
                 rows again when a place changes (refer to
                 :meth:`~meshterm.ui.contactlist.ContactListScreen.render_body`).
+            mutes: The nodes that the user silenced (refer to
+                :class:`~meshterm.core.mute_store.MuteStore`). Each muted row has the
+                ``🙊`` in its mark column, next to the padlock (refer to
+                :data:`~meshterm.ui.marks.MUTED_ICON`). The screen reads the store at each
+                rebuild of its rows, so a mute set on a node page shows as soon as the page
+                closes. With ``None``, no row is marked.
         """
         self._self_name, self._self_key = self_name, self_key
         self._locator = locator
         self._can_lock = can_lock
         self._locked = locked
         self._managed = managed
+        self._mutes = mutes
         self._contacts, self._counts = contacts, counts
         rows = self._contact_rows_for(locked)
         # The maintenance actions close the list, after each contact, for each sort. A typed
@@ -232,6 +241,9 @@ class ContactsScreen(ContactListScreen):
                     count=contact_packets(c, self._counts),
                     locked=(c.public_key or "").lower().removeprefix("0x") in locked,
                     managed=(c.public_key or "").lower().removeprefix("0x") in self._managed,
+                    # Read live from the store, and not from a set given at build time, so
+                    # that a mute set on a node page shows when that page closes.
+                    muted=node_muted(self._mutes, c.public_key or c.key_prefix, c.name),
                 )
             )
         return rows
@@ -292,13 +304,14 @@ class ContactsScreen(ContactListScreen):
             return
         super().handle(action, data)
 
-    def refresh_locks(self, locked: frozenset[str]) -> None:
-        """Draw the padlocks again in place, after a detail page can lock or unlock a contact.
+    def refresh_marks(self, locked: frozenset[str]) -> None:
+        """Draw the mark column again in place: the padlocks, and the muted nodes.
 
-        A lock changes a lane, but it does not change which contacts exist. Thus this is the
-        case for :meth:`~meshterm.ui.contactlist.ContactListScreen.update_rows`, not for a
-        new screen. The highlight, the sort, the scroll, and a typed filter all stay where
-        they were.
+        A lock or a mute changes a lane, but neither changes which contacts exist. Thus this
+        is the case for :meth:`~meshterm.ui.contactlist.ContactListScreen.update_rows`, not
+        for a new screen. The highlight, the sort, the scroll, and a typed filter all stay
+        where they were. The locks are given, because the caller read them for this call. The
+        mutes are read from the store here, because the store answers from memory.
         """
         self._locked = locked
         self.update_rows(self._contact_rows_for(locked))
@@ -394,6 +407,7 @@ async def open_contacts(
             can_lock=_can_lock(ctx, self_key),
             managed=managed_keys(ctx, contacts),
             places=getattr(ctx, "places", None),
+            mutes=getattr(ctx, "mute_store", None),
         )
 
     screen = build()
@@ -409,7 +423,7 @@ async def open_contacts(
                     # reverses it, and the padlock that the row gains or loses is the
                     # acknowledgement. The highlight, the sort, and the filter stay.
                     _toggle_lock(ctx, self_key, chosen.value)
-                    screen.refresh_locks(_locked_keys(ctx, self_key))
+                    screen.refresh_marks(_locked_keys(ctx, self_key))
                     continue
                 if isinstance(chosen, KeyRequest):
                     # ^L: the map goes on the stack above the list, and Esc on the map comes
@@ -428,7 +442,7 @@ async def open_contacts(
                         break
                     # A sweep can lock contacts and archive none. Then the rows stay, and
                     # only their padlocks are drawn again.
-                    screen.refresh_locks(_locked_keys(ctx, self_key))
+                    screen.refresh_marks(_locked_keys(ctx, self_key))
                     continue
                 if chosen == _ARCHIVED:
                     # The archived list is a screen and not a section. It nests above this
@@ -460,9 +474,10 @@ async def open_contacts(
                         self_key = str(info.get("public_key") or "")
                         screen.refresh_self(self_name, self_key)
                     continue
-                # The page can lock or unlock the contact without an end to the visit. The
-                # store answers from memory, so MeshTerm only draws the padlocks again.
-                screen.refresh_locks(_locked_keys(ctx, self_key))
+                # The page can lock, unlock, mute, or unmute the contact without an end to
+                # the visit. Both stores answer from memory, so MeshTerm only draws the
+                # mark column again.
+                screen.refresh_marks(_locked_keys(ctx, self_key))
         if not rebuild:
             return
         contacts = await ctx.devstate.contacts()

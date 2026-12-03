@@ -2939,6 +2939,39 @@ async def test_sound_an_always_mention_passes_every_rule(tmp_path: Path, repo: R
         await device.disconnect()
 
 
+async def test_sound_a_muted_node_is_silent_even_for_an_always_mention(
+    tmp_path: Path, repo: Repository
+) -> None:
+    """A muted node plays nothing, a mention included. This is what ``always`` cannot pass.
+
+    A muted node is also taken out of a channel transcript, so a sound would send the user
+    to look for a message that is not drawn. A muted *channel* is different: it keeps every
+    message, so a mention sound there still points at something to read.
+    """
+    from meshterm.core.mute_store import MuteStore
+    from meshterm.services.sound import SoundEvent
+
+    device, ctx, chat, events = await _sound_chat(repo, tmp_path)
+    try:
+        ctx.mute_store = MuteStore(tmp_path / "mutes.json")
+        ctx.mute_store.set_name_muted("Ann", True)
+        await _record(
+            chat, ctx, Message(text="Ann: @[MockCompanion] look", channel=0, is_channel=True)
+        )
+        assert events == []
+        assert chat.unread(_public_key()) == 0
+
+        # The control: anybody else on the same channel still plays, and still counts.
+        await _record(
+            chat, ctx, Message(text="Bo: @[MockCompanion] look", channel=0, is_channel=True)
+        )
+        assert events == [SoundEvent.MENTION]
+        assert chat.unread(_public_key()) == 1
+    finally:
+        await chat.stop()
+        await device.disconnect()
+
+
 async def test_sound_an_on_mention_follows_the_rules(tmp_path: Path, repo: Repository) -> None:
     """``on`` plays the mention sound, but a muted channel stays silent."""
     from meshterm.services.sound import SoundEvent

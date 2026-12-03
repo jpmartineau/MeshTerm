@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, Any
 from rich.cells import cell_len
 from rich.text import Text
 
-from .marks import LOCK_ICON, MANAGED_ICON, SELF_MARK, UNKNOWN_MARK
+from .marks import LOCK_ICON, MANAGED_ICON, MUTED_ICON, SELF_MARK, UNKNOWN_MARK
 from .menus import fit_cells
 from .theme import glyph, name_style, snr_style
 from .tui.select import Choice, SelectScreen, Separator
@@ -192,17 +192,27 @@ ARCHIVED_LANES: tuple[ContactLane, ...] = (PLACE_LANE, ARCHIVED_LANE)
 
 
 def _row_marks(row: ContactRow) -> str:
-    """The marks of a row before its type glyph: the padlock, then the key of a managed node."""
-    return (glyph(LOCK_ICON) if row.locked else "") + (glyph(MANAGED_ICON) if row.managed else "")
+    """The marks of a row before its type glyph, in one fixed order.
+
+    The padlock of a locked contact, the key of a managed node, then the ``🙊`` of a muted
+    node. The order never changes with the row, so the marks of a list stand in columns that
+    the eye can read down. A muted contact can also be locked (JP, 2026-12-03): the two say
+    different things about the same node, and both marks are drawn.
+    """
+    return (
+        (glyph(LOCK_ICON) if row.locked else "")
+        + (glyph(MANAGED_ICON) if row.managed else "")
+        + (glyph(MUTED_ICON) if row.muted else "")
+    )
 
 
 def _lock_lane_width(rows: list[ContactRow]) -> int:
     """The width of the mark column in cells: the widest marks of a row and a gap, or ``0``.
 
-    The column is on the left of the type glyph. It holds the padlock of a locked contact
-    and the key of a managed node (:func:`_row_marks`). It is there only while a row has a
-    mark, so a list with no marks uses no cells for it. On the 53 cells of the PicoCalc,
-    those cells are for a name.
+    The column is on the left of the type glyph. It holds the padlock of a locked contact,
+    the key of a managed node, and the ``🙊`` of a muted node (:func:`_row_marks`). It is
+    there only while a row has a mark, so a list with no marks uses no cells for it. On the
+    53 cells of the PicoCalc, those cells are for a name.
     """
     widest = max((cell_len(_row_marks(row)) for row in rows), default=0)
     return widest + 1 if widest else 0
@@ -338,6 +348,10 @@ class ContactRow:
             there.
         managed: Whether the contact is a managed node: MeshTerm stores its admin
             password. The ``🔑`` then goes in the same column, after a padlock.
+        muted: Whether the user silenced the node (refer to
+            :class:`~meshterm.core.mute_store.MuteStore`). The ``🙊`` then goes in the same
+            column, after the two marks above. A muted node can be locked as well, so the
+            row can carry both.
         unknown: Whether nothing can place this node: it is not a contact of the device,
             and no stored advert names it. The row then starts with the ``○`` unknown mark
             in place of a type mark, because a type mark would be a claim about a node
@@ -361,6 +375,7 @@ class ContactRow:
     place: str | None = None
     locked: bool = False
     managed: bool = False
+    muted: bool = False
     unknown: bool = False
     you: bool = False
 

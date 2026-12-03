@@ -19,6 +19,7 @@ MeshTerm always stores them while a device listens.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import OrderedDict
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -34,6 +35,7 @@ from ..core.models import (
     is_direct_messageable,
     utcnow,
 )
+from ..core.mutes import NameKeyResolver, silenced
 from ..core.regions import WILDCARD, normalize
 from .arrival_backfill import backfill_arrivals
 from .sound import SoundEvent
@@ -47,6 +49,14 @@ if TYPE_CHECKING:
 #: and it pushes no ack for an older send. Thus a few more than eight covers each ack that
 #: is still possible.
 _AWAITING_CAP = 16
+
+#: How long the name-to-key resolver of the mute check is kept before it is built again.
+#: A muted channel sender is named by text, so the check has to change that name into a key
+#: (refer to :mod:`~meshterm.core.mutes`), and that costs one scan of the stored node names.
+#: The service builds it at most this often, and only while somebody is actually muted. Ten
+#: seconds is far shorter than the time a new node takes to be worth resolving, and far
+#: longer than a burst of messages.
+_MUTE_RESOLVER_TTL_S = 10.0
 
 #: Called with a message when its ack arrives after the send stopped its wait for the ack.
 LateAck = Callable[[ChatMessage], None]
@@ -108,6 +118,11 @@ class ChatService:
         # that wants to know when its ack arrives (refer to :meth:`_settle_ack`).
         self._awaiting: OrderedDict[str, tuple[ChatMessage, LateAck | None]] = OrderedDict()
         self._ack_unsubscribe: Unsubscribe | None = None
+        # The name-to-key resolver that the mute check uses for a channel sender, and when
+        # it was built (refer to :meth:`_mute_resolver`). It is built only while the user
+        # has muted somebody, so an install with no mutes never pays for it.
+        self._mute_keys: NameKeyResolver | None = None
+        self._mute_keys_at = 0.0
 
     @property
     def active(self) -> bool:
@@ -382,10 +397,17 @@ class ChatService:
                     await self.channel_id_for(message.channel) if message.is_channel else None
                 )
                 listed = await self._is_listed(message, channel_id)
-                muted = self._is_muted(message, channel_id)
-                chat = self._store_inbound(run_id, message, channel_id, notify=listed and not muted)
+                channel_muted, writer_muted = await self._muting(message, channel_id)
+                chat = self._store_inbound(
+                    run_id,
+                    message,
+                    channel_id,
+                    notify=listed and not (channel_muted or writer_muted),
+                )
                 if listed:
-                    await self._play_sound(message, chat.key, muted=muted)
+                    await self._play_sound(
+                        message, chat.key, muted=channel_muted, writer_muted=writer_muted
+                    )
             except Exception as exc:  # noqa: BLE001 - one bad message must not stop the worker
                 self._ctx.log.debug("chat: failed to record message: %s", exc)
             finally:
@@ -460,16 +482,70 @@ class ChatService:
         Returns:
             ``True`` to increase the unread count of the conversation.
         """
-        if self._is_muted(message, channel_id):
+        if any(await self._muting(message, channel_id)):
             return False
         return await self._is_listed(message, channel_id)
 
-    def _is_muted(self, message: Message, channel_id: str | None) -> bool:
-        """Whether the message is on a channel that the user muted (refer to MuteStore)."""
-        if not message.is_channel:
-            return False
+    async def _muting(self, message: Message, channel_id: str | None) -> tuple[bool, bool]:
+        """The two mutes that can silence this message, kept apart.
+
+        A muted **channel** silences everything on it. A muted **node** silences that node
+        wherever it writes: a channel, a room board, or a direct message (refer to
+        :mod:`~meshterm.core.mutes`). Either one means no unread count. They are returned
+        separately because they differ in one place, the mention sound: refer to
+        :meth:`_play_sound`.
+
+        The node half costs nothing until the user mutes somebody. ``any_writer_muted``
+        answers from memory, and only a ``True`` makes the service find out who wrote the
+        message.
+
+        Args:
+            message: The inbound message.
+            channel_id: Its resolved channel identity, for a channel message.
+
+        Returns:
+            ``(the channel is muted, the node that wrote it is muted)``.
+        """
         store = getattr(self._ctx, "mute_store", None)
-        return store is not None and store.is_muted(channel_id)
+        if store is None:
+            return False, False
+        channel_muted = bool(message.is_channel and store.is_muted(channel_id))
+        if not store.any_writer_muted():
+            return channel_muted, False
+        return channel_muted, silenced(message, store, await self._mute_resolver())
+
+    async def _mute_resolver(self) -> NameKeyResolver | None:
+        """The name-to-key resolver of the mute check, built again when it is stale.
+
+        A channel packet has no sender field, so a muted sender is found by changing the
+        name that it wrote back into a key, with the app-wide rule (refer to
+        :func:`~meshterm.services.trace_runner.make_name_key_resolver`). Building that
+        resolver reads the contacts and one scan of the stored node names, which is far too
+        much for each message that arrives. Thus it is kept for
+        :data:`_MUTE_RESOLVER_TTL_S`, and it is built only from
+        :meth:`_is_muted`, which asks for it only while somebody is muted.
+
+        Returns:
+            The resolver, or ``None`` when MeshTerm cannot read the names now. A mute by
+            key still works then, because it needs no name at all.
+        """
+        now = time.monotonic()
+        if self._mute_keys is not None and now - self._mute_keys_at < _MUTE_RESOLVER_TTL_S:
+            return self._mute_keys
+        devstate = getattr(self._ctx, "devstate", None)
+        if devstate is None:
+            return None
+        try:
+            contacts = await devstate.contacts()
+            stored_names, named_at = self._ctx.repo.node_names_with_times()
+        except Exception as exc:  # noqa: BLE001 - a mute by key must survive a read failure
+            self._ctx.log.debug("chat: cannot resolve names for the mute check: %s", exc)
+            return self._mute_keys
+        from .trace_runner import make_name_key_resolver
+
+        self._mute_keys = make_name_key_resolver(contacts, stored_names, heard=named_at)
+        self._mute_keys_at = now
+        return self._mute_keys
 
     async def _is_listed(self, message: Message, channel_id: str | None) -> bool:
         """Whether the Chat picker lists the conversation of the message (refer to _notifies).
@@ -481,7 +557,9 @@ class ChatService:
             return await self._is_listed_channel(channel_id)
         return await self._is_listed_contact(message.sender, post=message.is_post)
 
-    async def _play_sound(self, message: Message, key: str, *, muted: bool = False) -> None:
+    async def _play_sound(
+        self, message: Message, key: str, *, muted: bool = False, writer_muted: bool = False
+    ) -> None:
         """Play the sound of a received message.
 
         The rule (JP, 2026-11-21):
@@ -495,8 +573,15 @@ class ChatService:
         * A mention of our node in a channel or a room follows ``sound_mention``. A
           mention in a DM is not a mention here: the message is already for us, so it plays
           the DM sound.
+        * A **muted node** (``writer_muted``) plays nothing at all, a mention included. This
+          is the one thing that ``always`` does not get past, because a muted node is also
+          taken out of a channel and a room board (refer to
+          :func:`~meshterm.core.mutes.hidden`). A sound for a message that the transcript
+          does not draw would send the user to look for something that is not there.
         * ``always`` plays the mention sound whatever the rules below say: on a muted
-          channel, with the switch of its kind off, and in the open conversation.
+          channel, with the switch of its kind off, and in the open conversation. A muted
+          *channel* keeps its whole transcript, so a sound there still points at a message
+          that the user can go and read.
         * The open conversation plays nothing when ``sound_on_screen`` is off.
         * A muted channel (``muted``, refer to MuteStore) plays nothing. A mute turns off the
           notifications of the channel, and a sound is one.
@@ -509,7 +594,7 @@ class ChatService:
         A failure here must never stop the recording of messages, so it only goes to the log.
         """
         sound = getattr(self._ctx, "sound", None)
-        if sound is None or message.waited:
+        if sound is None or message.waited or writer_muted:
             return
         rooms = getattr(self._ctx, "rooms", None)
         if message.is_post and rooms is not None and rooms.catching_up(message.sender):

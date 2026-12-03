@@ -79,6 +79,20 @@ MANAGED_ICON = "🔑"
 #: place" on the PicoCalc. A live contact draws nothing, as for the padlock.
 ARCHIVED_ICON = "💾"
 
+#: The mark of a **muted node**: a node that the user silenced (JP, 2026-12-03). It is the
+#: ``🙊`` of "this one says nothing here", and not the ``🔔``/``🔕`` pair of a channel. Those two
+#: are a notification switch, and a mute on a node does more: the node makes no sound, it
+#: adds nothing to the unread count, and a conversation that it shares with others leaves
+#: its messages out (refer to :mod:`~meshterm.core.mutes`). It is in the same column as the
+#: padlock in the Contacts list, and next to the type on the node page.
+#: :func:`~meshterm.ui.theme.glyph` gives the ``·`` mute dot of the handhelds, which is the
+#: same stand-in as the ``🔕`` of a channel, the way the padlock serves both the lock and the
+#: unlock. No surface mixes the two: a Contacts row holds no channel, and a channel list holds
+#: no node. An em dash was tried there first and dropped, because a column lane already uses
+#: that character for a value that is absent. A node that is not muted draws nothing, as
+#: for the padlock.
+MUTED_ICON = "🙊"
+
 #: Sentinels that name the endpoints of a path on the route graph. ``\x00`` never occurs
 #: in a node hash, so the sentinels can share the namespace of node ids and not collide
 #: with an id.

@@ -19,6 +19,7 @@ This page lists each interactive screen with its scripted equivalent, where one 
 | **📻 Channels** | Create, join, reorder, mute, and share mesh channels. You can share a channel with a QR code or a `meshcore://` link. If you give a channel a **send scope**, its messages are flooded into one region. Only the repeaters that carry that region relay them. When you change to a new device, export all the channels to a file, then import the file on the new device. The **channel guide** lists the public channels that MeshTerm heard, also the channels that are not on your device, and adds one with Enter. | `meshterm channels list / add / join / import / share / clear / scope / export / guide` |
 | **📌 Rooms** | Each room server that your radio knows. A room server is a message board on a radio. It keeps the latest posts and sends you the posts that you missed. Join a room with its password. If a room does not answer, MeshTerm tells you what it knows and offers the next step to try. For example, it can send again by flood when the route that your radio learned is no longer good. When the clock of a room goes back (often after a reboot), the room sends you no new post, because each new post looks older than the ones that you have. The node page of the room then says so and offers to ask for all its posts again. | `meshterm rooms list / join / forget` |
 | **📨 Courier** | A store-and-forward outbox for contacts that you cannot reach yet. Queue a message. MeshTerm sends it when the contact is next heard, or at a time that you set. It tracks the acks, and it waits longer between each try (exponential backoff). | `meshterm courier queue / list / send / cancel / clear` |
+| **🙊 Mute** | Silence one node wherever it writes. A muted node makes no sound and adds nothing to your unread count, and a channel or a room board stops showing its messages. A direct chat keeps its whole transcript, because there is nobody else in it. MeshTerm still records every message that it hears, so an unmute brings all of them back. Mute a node from its node page, which the Contacts list opens with Enter and a conversation opens with ^O. | `meshterm mute list / add / remove` |
 | **👥 Contacts** | This node and its known contacts. The screen shows a heat map of how recently each contact was heard, the counts of overheard packets, and the full public keys. The hash of each key is highlighted. The scripted listing shows only the contacts. For this node, run `meshterm info`, which gives much more detail. | `meshterm contacts` |
 
 ## 📊 Watch: what the mesh is doing, and what it did
@@ -92,8 +93,9 @@ has its own sound, and its own switch on the Preferences page:
 | Packet tick | A very short tick for each packet heard that plays no other sound, at most four times each second | off |
 
 A channel that you muted (🔕) is silent, because the mute turns off all of its
-notifications. The **On-screen chat** switch (on by default) decides whether the
-conversation that is open on the screen plays its sounds too.
+notifications. A node that you muted (🙊) is silent in the same way, wherever it writes.
+The **On-screen chat** switch (on by default) decides whether the conversation that is open
+on the screen plays its sounds too.
 
 **Mention** has three values:
 

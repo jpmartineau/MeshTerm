@@ -2066,7 +2066,7 @@ def test_a_locked_contact_leads_its_row_with_a_padlock_left_of_its_type_glyph() 
 
     # If the user unlocks a contact, the list paints again in place. A list with no locks does
     # not use cells for the column.
-    screen.refresh_locks(frozenset())
+    screen.refresh_marks(frozenset())
     screen.render_body(72)
     al = next(c for c in screen._choices() if getattr(c.value, "name", None) == "Al")
     assert al.title.plain.startswith("● Al ")
@@ -2208,7 +2208,7 @@ def test_k_on_the_contacts_list_asks_to_toggle_the_lock_of_the_highlighted_conta
     assert cell_len(screen.footer_hint) <= 72
 
     # A lock that the list learns of changes the chip in place.
-    screen.refresh_locks(frozenset({"dd" * 32}))
+    screen.refresh_marks(frozenset({"dd" * 32}))
     assert screen.picocalc_lyra_lane[1].opp_label == "Unlock"
 
     # Where MeshTerm cannot store a lock, the Shift half of F2 is empty, and ^K does nothing.

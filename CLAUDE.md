@@ -78,6 +78,7 @@ them instead of hand-rolling:
 | contact | a node your device knows: **discovered** (heard broadcasting, not yet added) or **added** (in the contact list, messageable). Every contact is a node; not every node is a contact |
 | archived | a contact a sweep took off the *device*, kept here in full with its key, history and transcripts (`contact_store`, the Archived contacts list). The radio cannot address it, so a chat marks its sender chip `💾` (`marks.ARCHIVED_ICON`, `⌂` on the PicoCalc) where a live contact wears its padlock — the two can never meet, since a lock exists to keep a contact *out* of the archive. The reverse move is **unarchive** (JP, 2026-11-25), never "restore": that word is MeshTerm's for settings, channels, device routes and the map viewport, and a word that names five things names none |
 | heard | received from ("last heard", "first heard") — never "seen" in UX text |
+| muted | a node the user silenced (`mute_store`, `core/mutes.py`, `mutes.json`). It makes no sound and adds nothing to the unread count **wherever** it writes, and a conversation it shares with others (a channel, a room board) leaves its messages out — a direct chat keeps its transcript, since there is nobody else in it to take a voice out of. The record never changes: an unmute brings every message back. Marked `🙊` (`marks.MUTED_ICON`, `—` on both handhelds) in the Contacts list and on the node page's row, never the channel's `🔕`, which is one notification switch and not this. Addressed **by key**, and by the name a channel sender writes only where no key can place it (JP, 2026-12-03): a name mute matches the sender position alone, never a mention of that name in somebody else's message. A muted contact can still be locked, and an unlocked one is the sweep's best candidate (`ScoreWeights.muted_penalty`, and it forfeits the newcomer grace) |
 | key | the full fixed-length value — a node's public key, a channel secret |
 | hash | the short derived id — a key's first path-hash-mode bytes (the slice `highlighted_hash` lights), a channel hash, a path hop |
 | path | an ordered hop spec you compose or force (`a1,3d,…`) |
@@ -578,7 +579,8 @@ as a grouped list does. Filling a page in is editing its `.md`; no Python follow
   🔑 channel/credential key · 🔐 identity/auth secret ·
   🔒 lock (a locked contact, a private channel) · 🔓 unlock · 🗑 clear/delete · ✎ compose/edit ·
   ⚙ parameter · `#` count · ▶ run · ⚡ explore/probe · ★ best/winner · ⭐ watch ·
-  📤 send now · 📨 courier/queue · 💬 chat · 🔔 notify · 🔕 mute (notifications off) ·
+  📤 send now · 📨 courier/queue · 💬 chat · 🔔 notify · 🔕 mute (a *channel's*
+  notifications off) · 🙊 a muted *node* (Contacts mark, node page row) ·
   🔊 sounds on · 🔇 sounds muted (header, menu row) ·
   📱 QR · 🔗 link · ↻ re-read · ↕ reorder · ⇄ reverse (flip a path's direction) ·
   🔖 region/scope · 📌 rooms · 🏆 trophy case/record · ⌨ command line · 📖 read/about · 💰 support/donate ·
@@ -924,8 +926,8 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   there behind `Map`, its twin about the same author. `Lock` (^K, a toggle that reads
   `Unlock` on a locked author) is the one exception, by JP's choice (2026-10-19): it sits on
   Shift+F2 where that is free (channel, DM), and in a room, where `Log in` holds it, the
-  `Author` page carries it — a conversation opens that page with its lock row and no other
-  management verb. On an archived author that same chip reads `Unarch`, the six cells its
+  `Author` page carries it — a conversation opens that page with its lock row, its mute row
+  and no other management verb. On an archived author that same chip reads `Unarch`, the six cells its
   key has (`Unarchive` does not fit a chip, and the hint says the whole word). Its hint
   atom goes in only where the hint has room without dropping another atom.
 - **Each handheld deals its own lane.** Everything about the lane that belongs to one

@@ -862,6 +862,8 @@ _GLYPH_MAP: dict[str, str] = {
     "🔕": "·",   # mute: the hollowed-out dot
     "🔊": "◄",   # sounds on: the cone of a speaker
     "🔇": "⌫",   # sounds off: the speaker with a cross in it
+    "🙊": "·",   # a muted node: the same mute dot. No surface mixes the two, and
+                #   an em dash would read as the absent value a column lane draws
     "📱": "▓",   # QR: a dense block
     "🎨": "░",   # pixel image (MCOimg): a fine grid of dots
     "🔗": "&",   # link: the joining glyph

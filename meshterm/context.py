@@ -86,9 +86,10 @@ class AppContext:
             ``<config_dir>/watchtower.json``).
         courier_store: The store for the outbox of the Courier: queued, delivered, and
             given-up messages (the default is ``<config_dir>/courier.json``).
-        mute_store: The store for muted channel notifications. These are the channels whose
-            new messages do not raise the unread badge (if the caller does not inject it, the
-            default is ``<config_dir>/mutes.json``).
+        mute_store: The store for what the user silenced: the channels whose new messages do
+            not raise the unread badge, and the nodes that are muted wherever they write
+            (refer to :mod:`~meshterm.core.mutes`). If the caller does not inject it, the
+            default is ``<config_dir>/mutes.json``.
         region_store: The store for the regions that have a name, and for the send scope of
             each channel. MeshTerm resolves a scoped flood against it (if the caller does not
             inject it, the default is ``<config_dir>/regions.json``).

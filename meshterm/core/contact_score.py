@@ -40,6 +40,14 @@ history started) has no arrival time from which to decay. Thus it is protected c
 instead of punished because MeshTerm does not know it (refer to
 :data:`PROTECT_UNOBSERVED`).
 
+**One signal takes points off: a mute.** Each term above rewards evidence that the node
+collected, and a mute is the opposite kind of fact. It is the user saying that this node is
+not wanted (JP, 2026-12-03), so an unlocked muted contact should be near the front of the
+sweep. :attr:`ScoreWeights.muted_penalty` subtracts enough to cancel the three traffic
+terms, because the traffic of a chatty bot is exactly what got it muted, and the muted
+contact also loses its newcomer grace. This is still only a score: the protections below
+come first, so a muted contact that the user locked is never swept.
+
 **Some contacts are never candidates.** A score is a heuristic, and a heuristic must not
 overrule an explicit choice. Thus :func:`protection_for` short-circuits five cases before
 any arithmetic: a contact that you locked, a watched node, each contact that you sent a
@@ -152,6 +160,15 @@ class ScoreWeights:
             ``1.0``.
         channel_saturation: The post count at which the channel term reaches ``1.0``.
         hops_midpoint: The hop count at which the hops term falls to ``0.5``.
+        muted_penalty: The points taken off the score of a node that the user **muted**
+            (JP, 2026-12-03). A mute says that the user does not want to hear this node,
+            so an unlocked muted contact is a good candidate for the archive. The number is
+            the sum of the three traffic terms (recency 25, volume 15, channel 12), because
+            that traffic is exactly why a node gets muted: a bot that posts all day would
+            otherwise earn a high score from the behaviour that the user silenced. A muted
+            contact also loses the newcomer grace (refer to :func:`term_grace`). The
+            protections still win over all of it: a muted contact that is locked, watched,
+            messaged, or managed is never swept.
     """
 
     dm: float = 30.0
@@ -170,6 +187,8 @@ class ScoreWeights:
     dm_saturation: float = 50.0
     channel_saturation: float = 30.0
     hops_midpoint: float = 2.0
+
+    muted_penalty: float = 52.0
 
 
 #: The default weights. All the code uses them, unless a caller gives its own.
@@ -217,6 +236,12 @@ class ContactSignals:
         has_admin: Whether admin credentials are stored for it.
         locked: Whether the user locked the contact, so that the sweep cannot archive it
             (refer to :meth:`~meshterm.core.contact_store.ContactStore.set_locked`).
+        muted: Whether the user silenced the node (refer to
+            :class:`~meshterm.core.mute_store.MuteStore`). This is the one signal that
+            takes points *off* a score, because it is the user saying that this node is not
+            wanted (refer to :attr:`ScoreWeights.muted_penalty`). It is not a protection in
+            reverse: a locked contact stays protected although it is muted, because a lock
+            is the stronger statement about the same node.
     """
 
     node: str
@@ -233,6 +258,7 @@ class ContactSignals:
     watched: bool = False
     has_admin: bool = False
     locked: bool = False
+    muted: bool = False
 
 
 @dataclass(frozen=True)
@@ -395,8 +421,13 @@ def term_grace(signals: ContactSignals, weights: ScoreWeights) -> float:
 
     Returns ``0.0`` for a contact with no arrival time. That case is protected completely
     (:data:`PROTECT_UNOBSERVED`), instead of getting a bonus that it can keep forever.
+
+    Returns ``0.0`` for a **muted** contact as well. The bonus exists because a new node
+    has shown nothing yet, and a mute is the user showing something about it. A node that
+    the user silenced on the day it arrived must not be held above the field for two weeks
+    by a bonus that stands in for the evidence that the mute already gave.
     """
-    if signals.known_days is None:
+    if signals.known_days is None or signals.muted:
         return 0.0
     remaining = 1.0 - (max(0.0, signals.known_days) / weights.grace_days)
     return weights.grace * max(0.0, remaining)
@@ -506,9 +537,10 @@ def rank_contacts(
 
     One pass calculates each term (and leaves the unknowns as ``None``). One pass fills the
     gaps of each term with the population median of that term. Then the function adds the
-    weighted sum and the grace. The percentile uses the **whole** population, protected
-    contacts included. The reason: they are real contacts, and a rank that silently
-    excludes them is not a rank against your contacts at all.
+    weighted sum and the grace, and takes off the penalty of a muted node. The percentile
+    uses the **whole** population, protected contacts included. The reason: they are real
+    contacts, and a rank that silently excludes them is not a rank against your contacts at
+    all.
 
     Args:
         contacts: The contacts to rank (our node is not one of them).
@@ -558,6 +590,7 @@ def rank_contacts(
             + terms["hops"] * weights.hops
             + terms["distance"] * weights.distance
             + term_grace(sig, weights)
+            - (weights.muted_penalty if sig.muted else 0.0)
         )
         scores.append(total)
 

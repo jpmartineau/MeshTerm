@@ -122,7 +122,7 @@ from .device_route_screen import ICON as DEVICE_ROUTE_ICON
 from .device_route_screen import RouteEnv, open_device_route
 from .device_route_screen import row_label as device_route_label
 from .mapcanvas import RGB
-from .marks import MANAGED_ICON, SELF_MARK
+from .marks import MANAGED_ICON, MUTED_ICON, SELF_MARK
 from .minimap import MiniMap
 from .pathgraph import (
     DST_NODE,
@@ -1971,16 +1971,28 @@ async def open_node_detail(
     lockable = (
         may_lock and keyed and not archived and whole_key and store is not None and bool(dev_pub)
     )
+    # A mute is a statement that MeshTerm makes about a node, stored by its key, so any node
+    # that the page can address can be muted: a contact, or a node that only ever advertised.
+    # It needs no full key, no contact row, and no device write. Our own node cannot be muted.
+    mutes = getattr(ctx, "mute_store", None)
+    mute_key = "" if you else _mute_key(contact, node_id)
+    mutable = bool(mutes is not None and mute_key)
     base_actions = list(info_actions)
 
     def management(locked: bool) -> list[_Action]:
-        """The action rows of the page, with the management group for this lock state last."""
+        """The action rows of the page, with the management group for this lock state last.
+
+        The mute state is read here and not given, so that the rows after a toggle say what
+        the store now holds. The store answers from memory, so the read costs nothing.
+        """
         return base_actions + _management_rows(
             locked=locked,
             lockable=lockable,
             manageable=manageable,
             archived=archived,
             whole_key=whole_key,
+            mutable=mutable,
+            muted=bool(mutable and mutes.is_node_muted(mute_key)),
         )
 
     locked = bool(lockable and store.is_locked(dev_pub, contact.public_key))
@@ -2174,6 +2186,13 @@ async def open_node_detail(
                 if await _unarchive_contact(ctx, contact, self_key, label):
                     contact_removed = True
                     break
+            elif action in ("mute", "unmute"):
+                # No confirm and no notice, for the same reason as the lock below: the row
+                # turns into its opposite, and that is the acknowledgement. A mute writes
+                # nothing to the device and loses nothing, so it is always reversible.
+                assert mutes is not None and mute_key  # offered only when mutable
+                mutes.set_node_muted(mute_key, action == "mute")
+                screen.replace_info_actions(management(locked))
             elif action in ("lock", "unlock"):
                 # No confirm and no notice. The same row that set the lock can reverse it,
                 # and the change of the row into its opposite is the acknowledgement.
@@ -2260,7 +2279,14 @@ def _shown_self(info: dict) -> tuple:
 
 
 def _management_rows(
-    *, locked: bool, lockable: bool, manageable: bool, archived: bool, whole_key: bool
+    *,
+    locked: bool,
+    lockable: bool,
+    manageable: bool,
+    archived: bool,
+    whole_key: bool,
+    mutable: bool = False,
+    muted: bool = False,
 ) -> list[_Action]:
     """The contact-management group of the node page, for one lock state.
 
@@ -2274,8 +2300,14 @@ def _management_rows(
     leaves it with no way back. A locked contact never gets the archive at all, and that
     is the purpose of the lock.
 
-    A page that may lock but not manage (a page that a conversation opens) has only the
-    lock row.
+    The mute goes with the lock, and after it. Both are statements that MeshTerm makes about
+    the node, neither writes to the device, and neither loses anything (JP, 2026-12-03). The
+    mute is second because a lock is the more common verb of the two. Its row says which way
+    it turns, and keeps the one ``🙊``, the same way that the unlock row keeps the padlock.
+    A mute needs only a key, so it is offered for a node that is not a contact at all, and
+    on a page that may lock but not manage (a page that a conversation opens through ^O).
+
+    A page that may lock but not manage has only the lock and the mute.
 
     Args:
         locked: Whether the contact is locked now.
@@ -2283,6 +2315,9 @@ def _management_rows(
         manageable: Whether the page shows archive, unarchive, and delete.
         archived: Whether the contact is archived. Then unarchive takes the place of archive.
         whole_key: Whether the full key of the contact is known, which an archive must have.
+        mutable: Whether the page shows the mute row (it has a key to mute, and the node is
+            not ours).
+        muted: Whether the node is muted now.
     """
     rows: list[_Action] = []
     if lockable:
@@ -2290,6 +2325,11 @@ def _management_rows(
             rows.append(_Action("unlock", "🔓", "", "Unlock contact"))
         else:
             rows.append(_Action("lock", "🔒", "", "Lock contact"))
+    if mutable:
+        if muted:
+            rows.append(_Action("unmute", MUTED_ICON, "", "Unmute node"))
+        else:
+            rows.append(_Action("mute", MUTED_ICON, "", "Mute node — hide and silence it"))
     if not manageable:
         return rows
     if archived:
@@ -2298,6 +2338,22 @@ def _management_rows(
         rows.append(_Action("archive", "💾", "", "Archive contact"))
     rows.append(_Action("remove", "🗑", "err", "Delete contact…"))
     return rows
+
+
+def _mute_key(contact: Contact | None, node_id: str) -> str:
+    """The key that a mute is stored under for this node: the longest one that the page has.
+
+    A full public key is best, then the key prefix of a contact, then the 12-hex node id
+    that the reception history keys a node by. The store matches a key against a prefix in
+    either direction, so all three address the same node (refer to
+    :meth:`~meshterm.core.mute_store.MuteStore.is_node_muted`). The empty string means that
+    the page has nothing to address, and then no mute row is shown.
+    """
+    if contact is not None:
+        found = contact.public_key or contact.key_prefix or ""
+        if found:
+            return found
+    return node_id or ""
 
 
 def _is_archived(ctx: AppContext, contact: Contact | None, self_key: str) -> bool:

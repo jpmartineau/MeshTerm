@@ -1438,6 +1438,35 @@ def test_toggling_the_lock_rewrites_the_rows_and_keeps_the_cursor_on_it() -> Non
     assert [a.key for a in screen._info_actions] == ["timemachine", "unlock", "remove"]
 
 
+def test_the_mute_row_draws_and_resolves_beside_the_lock() -> None:
+    """The mute row is a row like the lock: it draws, it commits, and it turns over in place."""
+    from meshterm.ui.marks import MUTED_ICON
+
+    rows = [
+        _Action("lock", "🔒", "", "Lock contact"),
+        _Action("mute", MUTED_ICON, "", "Mute node — hide and silence it"),
+        _Action("remove", "🗑", "err", "Delete contact…"),
+    ]
+    screen = _screen(info_actions=rows)
+    resolved: list = []
+    screen.resolve = lambda value: resolved.append(value)  # type: ignore[method-assign]
+    screen.note_viewport(30)
+    drawn = _plain(screen.render_body(72))
+    assert "Mute node" in drawn
+    assert MUTED_ICON in drawn
+
+    screen.handle("down")  # off the lock, onto the mute
+    screen.handle("enter")
+    assert resolved == ["mute"]
+
+    # Muting turns the row over in place, the way the lock does.
+    screen.replace_info_actions(
+        [rows[0], _Action("unmute", MUTED_ICON, "", "Unmute node"), rows[2]]
+    )
+    turned = _plain(screen.render_body(72))
+    assert "Unmute node" in turned and "Mute node" not in turned
+
+
 def test_routes_legend_steps_aside_on_a_short_frame() -> None:
     """The legend is under the fan, except on a short frame such as the frame of the Cardputer.
 

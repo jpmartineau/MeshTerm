@@ -108,7 +108,7 @@ radios from two directories in the same shell.
 | `devices.json` | The default companion that MeshTerm remembers, and each device that spoke the protocol correctly. |
 | `contacts.json`, `channels.json`, `settings.json` | The caches of each device. They hold what the radio last told MeshTerm, so a screen opens without a round trip to the radio. |
 | `adverts.json` | The clock of the weekly flood advert: when the advert was switched on, and when the week of each device began. |
-| `mutes.json`, `watchtower.json`, `remote.json` | The muted channels. The watched nodes and their alerts. The remote-admin cache of each node, and the CLI history. |
+| `mutes.json`, `watchtower.json`, `remote.json` | The muted channels, the muted nodes, and the muted sender names. The watched nodes and their alerts. The remote-admin cache of each node, and the CLI history. |
 | `regions.json` | The regions that MeshTerm knows by name, and the repeaters that carry each region. Also the send scope of each channel, and the last answer of each repeater to "which regions do you carry?". MeshTerm uses this file to name the region of a scoped packet. |
 | `radio/<spidev>/` | The node of an SPI radio. There is one folder for each device file (`radio/spidev1.0/`). It holds the identity key, the settings, the channels, the contacts, and the log (`node.log`). It is what the firmware keeps in flash. |
 | `tilecache/` | The basemap tiles that MeshTerm downloaded. |
@@ -1493,6 +1493,62 @@ NAME      HASH  MSGS  LAST  DEVICE
 its name to `add` (`channels add 2 "#harbour"`). When MeshTerm heard no public channel,
 `guide` exits with `5`. Under `--json`, each record is
 `{"name":"#news","hash":"03","messages":2,"last_heard":"2026-10-07T05:23:09Z","on_device":true}`.
+
+#### `meshterm mute`
+
+Silence one node wherever it writes. A muted node makes no sound and adds nothing to your
+unread count, and a conversation that it shares with others (a channel, the board of a
+room) stops showing its messages. A direct chat keeps its whole transcript, because there
+is nobody else in it to take a voice out of.
+
+MeshTerm still records every message that it hears. A mute changes what you see, never the
+record, so a `remove` brings back every message, including the ones that arrived while the
+node was muted. The node is not told, and the radio goes on receiving it.
+
+| Subcommand | What it does |
+| --- | --- |
+| `list` | Each node that you silenced, and how it is addressed. |
+| `add NODE` | Silence a node. `NODE` is its name, its key, or a prefix of its key. |
+| `remove NODE` | Let it speak again. It clears a mute of either kind. |
+
+**A mute is addressed by key, and by name only where no key can place the node.** MeshTerm
+identifies a node by its key, so `add` resolves what you give it to a key and stores that.
+A channel packet carries no sender field, so a sender writes its own name in front of its
+text, and a node that never advertised is only that name. MeshTerm then stores the name,
+and the `BY` column says which of the two it did.
+
+A name mute is the weaker of the two: the node leaves it behind when it writes another
+name, and another node that writes the same name is caught by it. In both cases the name is
+matched where the **sender** writes it and nowhere else, so a message that only mentions a
+muted node is never silenced.
+
+A muted contact that you have not locked is also the first contact that the sweep offers to
+archive (`meshterm contacts`, and the Contacts screen in the menu), because a node that you
+silenced is a poor use of a slot in the contact table of the radio. A locked contact is
+never swept, muted or not.
+
+```console
+$ meshterm mute add "Weather Bot"
+node     Weather Bot
+by       key
+muted    yes
+changed  yes
+
+$ meshterm mute list
+NAME         HASH          BY
+Weather Bot  c3d4e5f60000  key
+Sky-Relay    -             name
+
+$ meshterm mute remove "Weather Bot"
+node     Weather Bot
+by       key
+muted    no
+changed  yes
+```
+
+The exit status: `0` when the list holds what you asked for, `5` for `list` with nothing
+muted and for `remove` of a node that was not muted, and `2` for a value that addresses
+nothing.
 
 #### `meshterm courier`
 

@@ -13,6 +13,45 @@ version.
 
 ### Added
 
+- **You can mute a node, and not only a channel.** A mesh has automatic nodes on it, and
+  one of them can fill a public channel on its own. Until now the only switch was on the
+  channel, which quietened everybody on it. Now the switch is on the node.
+
+  Open the node from your Contacts list and choose **Mute node**. From a conversation, pick
+  one of its messages and press `^O` to open the writer's page, which has the same row.
+  On the command line:
+
+  ```
+  meshterm mute add "Weather Bot"    # silence it
+  meshterm mute list                 # who is silenced
+  meshterm mute remove "Weather Bot" # let it speak again
+  ```
+
+  A muted node makes no sound and adds nothing to your unread count, wherever it writes.
+  A channel and a room board also stop showing its messages, because there are other
+  people in those conversations and you asked for this one voice to go. A direct chat
+  keeps its whole transcript: there is nobody else in it, and an empty screen is no
+  answer. Your Contacts list marks a muted node with `🙊`.
+
+  **Nothing is lost.** MeshTerm still writes down every message that it hears. An unmute
+  brings all of them back, in their places, including the ones that arrived while the node
+  was muted. The node is never told, and your radio goes on receiving it.
+
+  A mute follows the node and not its name, so a node that renames itself stays muted. The
+  one exception is a channel sender that MeshTerm cannot place. A channel packet carries no
+  sender field, so a sender writes its own name in front of its text, and a node that never
+  advertised is only that name. MeshTerm then mutes the name, and says so when you set it.
+  That mute is the weaker of the two: the node leaves it behind by writing another name,
+  and another node that writes the same name is caught by it. Either way, a message that
+  only *mentions* a muted node is never silenced, because the name is matched where the
+  sender writes it and nowhere else.
+
+  A muted contact that you have not locked is also the first thing the contact sweep offers
+  to archive, since a node you silenced is a poor use of a slot in your radio's contact
+  table. A lock still wins: a locked contact is never swept, muted or not.
+
+  Thank you to **Dxa** on Discord, who asked for this.
+
 - **A reaction from another app shows under the message that it answers.** When somebody
   taps a heart or a thumbs up on one of your messages, their app does not send a special
   kind of packet, because MeshCore has none. It sends an ordinary message with a code in
