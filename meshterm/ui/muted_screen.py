@@ -2,21 +2,22 @@
 """The Muted nodes list: who you silenced, and the one way to let them speak again.
 
 A mute on a node is set where the node is: the ``Mute node`` row of its Node detail page,
-or ^K on a message whose writer this device holds as no contact, which has no such page.
+which ^O opens in a conversation for **each** author, contact of this device or not (refer
+to :meth:`~meshterm.ui.node_detail_screen.ContactPages.show_writer`).
 **This screen is where a mute is seen and undone**, and it is the only place in the menu
 that shows the whole list. Two kinds of mute are in no other list:
 
-* A mute on a node that is **not a contact of this device**. It has a node page, which a
-  map marker or a route row can open. But no list of this device names it, so a user who
-  wants to know what is muted has nowhere to look.
+* A mute on a node that is **not a contact of this device**. Its page opens from the
+  message that it wrote, but no *list* of this device names it, so a user who wants to know
+  what is muted has nowhere to look.
 * A mute on a **name**, which is what MeshTerm must store for a channel sender that never
-  advertised (refer to :mod:`~meshterm.core.mute_store`). There is no node to open a page
-  for at all.
+  advertised (refer to :mod:`~meshterm.core.mute_store`). Such a node is in no list of the
+  device at all.
 
 Without this screen, a mute of either kind was a door that only closed. The messages of a
-muted node are left out of a channel, so there was no message left to press a key on, and
-``meshterm mute list`` on the command line was the one thing that could say what was muted.
-A mute that the user cannot find is a mute that the user cannot undo.
+muted node are left out of a channel, so there is no message left to open its page from,
+and ``meshterm mute list`` on the command line was the one thing that could say what was
+muted. A mute that the user cannot find is a mute that the user cannot undo.
 
 The list has the same sortable and filterable lane layout as its two siblings, the Contacts
 list and the Archived list, with its own lane set (``NAME · HEARD · PKTS · KEY``,

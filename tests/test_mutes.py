@@ -64,9 +64,9 @@ class _MuteList:
 class _PagesCtx:
     """The parts of the context that :class:`~meshterm.ui.node_detail_screen.ContactPages` reads.
 
-    Both stores are real, so each of the three verbs of ^K is reachable: a contact of the
-    device can be locked, an archived one can be put back, and an author that is neither can
-    be muted.
+    Both stores are real, so both verbs of ^K are reachable: a contact of the device can be
+    locked, and an archived one can be put back. The mute is not one of them. It is a row of
+    the node page that ^O opens.
     """
 
     def __init__(self, mute_store: MuteStore, contact_store: ContactStore | None = None) -> None:
@@ -309,13 +309,13 @@ def test_the_transcript_opens_without_a_muted_node_and_never_takes_another_line(
     assert [m.text for m in screen._messages] == ["Alice: heading out", "Alice: see you"]
 
 
-def test_the_chat_key_mutes_an_author_that_has_no_lock_and_no_archive(tmp_path: Path) -> None:
-    """^K has three verbs, and it silences an author that this device holds as no contact.
+def test_the_chat_key_opens_a_page_for_each_author_and_never_mutes(tmp_path: Path) -> None:
+    """^K keeps its one concept, and ^O reaches the author that has no contact record.
 
-    It is the only way to reach a channel sender that MeshTerm cannot place: such a sender
-    has no node page, so no row can carry the verb. The messages of the author go from the
-    transcript at once, and the status line says where the mute can be undone, because
-    there is no message of a muted node left to press the key on.
+    ^K locks a contact and unarchives an archived one, which are two states that can never
+    meet. It does not mute (JP, 2026-12-03: one key, one concept). The mute is a row of the
+    node page, and ^O opens that page for **each** author that MeshTerm can name, so a
+    channel bot that is no contact of the device is still reachable from the transcript.
     """
     from meshterm.ui.chat import ChatScreen
     from meshterm.ui.node_detail_screen import ContactPages
@@ -340,65 +340,123 @@ def test_the_chat_key_mutes_an_author_that_has_no_lock_and_no_archive(tmp_path: 
         pages=pages,
     )
 
-    # Alice is a contact of the device, so ^K is still her lock and never a mute.
+    # Alice is a contact of the device, so ^K is her lock, and ^O opens her contact page.
     screen._selected = 0
-    assert screen._mute_target() is None
     assert "^K lock" in screen.footer_hint
+    assert screen._author_page() is not None
 
-    # The bot named itself in its own text and no key places it. There is no lock and no
-    # archive, so the key silences it, by the name that it writes.
+    # The bot named itself in its own text and no key places it. ^K has nothing to do to
+    # it, and the hint says so by naming no ^K atom at all.
     screen._selected = 1
-    writer = screen._mute_target()
-    assert writer is not None and writer.key is None and writer.name == "weatherbot"
-    assert "^K mute" in screen.footer_hint
+    assert "^K" not in screen.footer_hint
+    # ^O still acts: the page of a stranger is what carries the mute.
+    assert screen._author_page() is not None
 
+    # The key writes nothing, whichever message is selected.
     screen._press_lock_key()
-    assert store.muted_names() == {"weatherbot"}
-    assert store.muted_nodes() == set()  # a name mute, because no key could place it
-    assert [m.text for m in screen._messages] == ["Alice: morning"]
-    assert screen._selected is None  # the selected message went with the mute
-    assert "unmute it in Contacts" in screen._status
+    assert store.muted_names() == set()
+    assert store.muted_nodes() == set()
+    assert len(screen._messages) == 2
 
 
-def test_the_chat_key_mutes_a_placed_author_by_its_key(tmp_path: Path) -> None:
-    """An author that a key places, and that this device holds as no contact, is muted by key.
+@pytest.mark.asyncio
+async def test_the_author_page_of_a_stranger_mutes_it_by_the_name_it_writes(
+    tmp_path: Path,
+) -> None:
+    """^O on a channel sender that no key places opens a page whose one row is the mute.
 
-    A key is the identity of a node, so the store keeps that and not the name. The verb is
-    offered because there is no contact record to lock and none to unarchive.
+    Such a sender is the hardest node in the app to address: a MeshCore channel packet
+    carries no sender field, so the name that the writer puts in front of its own text is
+    everything that MeshTerm has. The page says it is not a contact, it offers no lock, no
+    archive, and no delete, and the mute that it writes is a name mute.
     """
-    from meshterm.ui.chat import ChatScreen
-    from meshterm.ui.node_detail_screen import ContactPages
+    from meshterm.ui.node_detail_screen import ContactPages, Stranger, _management_rows
 
     store = MuteStore(tmp_path / "mutes.json")
     ctx = _PagesCtx(store, ContactStore(tmp_path / "contacts.json"))
     pages = ContactPages(ctx, [], self_key="ff" * 32)
+    writer = writer_of_chat(_channel("weatherbot: rain 4mm"))
+    assert writer.key is None and writer.name == "weatherbot"
 
-    class _Session:
-        def invalidate(self) -> None:
-            """The screen asks for a paint."""
+    opened: list[object] = []
 
-    screen = ChatScreen(
-        Conversation(label="#Public", is_channel=True, channel_idx=0, channel_id="chan-1"),
-        [_channel("Observer-Bot: rain 4mm")],
-        send=None,
-        names={},
-        session=_Session(),
-        key_of=_keys(**{"Observer-Bot": BOT_KEY}),
-        mutes=store,
-        pages=pages,
+    async def record(subject: object) -> None:
+        """Take the subject that show_writer resolved, in place of opening a screen."""
+        opened.append(subject)
+
+    pages.show = record  # type: ignore[method-assign]
+    await pages.show_writer(writer)
+    assert len(opened) == 1
+    stranger = opened[0]
+    assert isinstance(stranger, Stranger)
+    assert stranger.key == "" and stranger.name == "weatherbot"
+
+    # The page of that stranger offers the mute, and nothing else of the management group.
+    rows = _management_rows(
+        locked=False,
+        lockable=False,
+        manageable=False,
+        archived=False,
+        whole_key=False,
+        mutable=True,
+        muted=False,
     )
-    screen._selected = 0
-    screen._press_lock_key()
-    assert store.muted_nodes() == {BOT_KEY}
-    assert store.muted_names() == set()
-    assert screen._messages == []
+    assert [row.key for row in rows] == ["mute"]
+
+
+def test_the_author_page_of_a_stranger_with_a_key_is_addressed_by_that_key(
+    tmp_path: Path,
+) -> None:
+    """A room author that no contact matches still has a key, so its page mutes by key.
+
+    A key is the identity of a node and a name is a claim that anybody can make, so the
+    page writes the better of the two wherever it has it.
+    """
+    from meshterm.ui.node_detail_screen import Stranger, _mute_key
+
+    stranger = Stranger(key=BOT_KEY, name="Observer-Bot")
+    node_id = stranger.key.lower()[:12]
+    assert _mute_key(None, node_id) == node_id
+
+    store = MuteStore(tmp_path / "mutes.json")
+    store.set_node_muted(node_id, True)
+    assert store.is_node_muted(BOT_KEY)  # the prefix and the full key name the same node
+
+
+@pytest.mark.asyncio
+async def test_a_contact_author_keeps_its_own_page_and_never_becomes_a_stranger(
+    tmp_path: Path,
+) -> None:
+    """``show_writer`` prefers the contact, because a contact page has everything.
+
+    A stranger page is the fallback and never the first answer. An **archived** contact
+    counts as well: the radio cannot address it, but MeshTerm keeps the whole record, so
+    the page has as much to show as it does for a live contact.
+    """
+    from meshterm.core.mutes import Writer
+    from meshterm.ui.node_detail_screen import ContactPages
+
+    store = MuteStore(tmp_path / "mutes.json")
+    friend = Contact(name="Alice", public_key=FRIEND_KEY, key_prefix=FRIEND_KEY[:12])
+    ctx = _PagesCtx(store, ContactStore(tmp_path / "contacts.json"))
+    pages = ContactPages(ctx, [friend], self_key="ff" * 32)
+
+    opened: list[object] = []
+
+    async def record(subject: object) -> None:
+        """Take the subject that show_writer resolved."""
+        opened.append(subject)
+
+    pages.show = record  # type: ignore[method-assign]
+    await pages.show_writer(Writer(key=FRIEND_KEY, name="Alice"))
+    assert opened == [friend]
 
 
 def test_the_chat_lane_chip_names_the_verb_that_the_key_has(tmp_path: Path) -> None:
-    """The Shift chip of the lane reads ``Mute`` where ^K silences, and ``Lock`` where it locks.
+    """The Shift chip of the lane reads ``Lock`` where ^K locks, and is empty where it does not.
 
-    The lane is the only advertisement of a key on the handhelds, so a chip that named the
-    wrong verb would be the whole of what the user was told.
+    The lane is the only advertisement of a key on the handhelds, so a chip that named a
+    verb the key does not have would be the whole of what the user was told.
     """
     from meshterm.ui.chat import ChatScreen
     from meshterm.ui.node_detail_screen import ContactPages
@@ -422,10 +480,11 @@ def test_the_chat_lane_chip_names_the_verb_that_the_key_has(tmp_path: Path) -> N
         mutes=store,
         pages=pages,
     )
-    screen._selected = 1
-    assert screen.picocalc_lyra_lane[1].opp_label == "Mute"
     screen._selected = 0
     assert screen.picocalc_lyra_lane[1].opp_label == "Lock"
+    # The bot can have no lock, so the Shift half is dim, and it never reads "Mute".
+    screen._selected = 1
+    assert screen.picocalc_lyra_lane[1].opp_enabled is False
 
 
 # -- the muted list -------------------------------------------------------------------

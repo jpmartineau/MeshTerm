@@ -18,12 +18,14 @@ version.
   channel, which quietened everybody on it. Now the switch is on the node.
 
   Open the node from your Contacts list and choose **Mute node**. From a conversation, press
-  `^O` on one of its messages to reach the same page. A writer that your radio does not hold
-  as a contact has no page to open, and there `^K` on its message mutes it instead.
+  `^O` on one of its messages to reach the same page. That works for **everybody who
+  writes**, and not only for the nodes your radio added: a bot you never added gets a page
+  of what MeshTerm overheard, with the mute on it. A channel writer that nothing can
+  identify gets a page too, with the mute as its only row.
 
   **To see what you muted, and to undo it, open Muted nodes** at the end of your Contacts
   list. Enter on a row lets that node speak again. This list is the only place that can show
-  everything: a node you never added, and a name, have no row and no page anywhere else. On
+  everything: a node you never added, and a name, are in no other list. On
   the command line:
 
   ```

@@ -423,6 +423,41 @@ def _node_detail_header() -> Text:
     return header
 
 
+def _node_detail_stranger(cols: int, rows: int) -> Screen:
+    """The node page of a writer that the device holds as no contact, with nothing to place it.
+
+    It is the smallest page that MeshTerm draws, and the gallery holds it because its whole
+    content is the three things that say *why* it is small: the ``○`` of an unidentified
+    node, the ``not a contact`` note where the type goes, and a ``?`` where the key goes.
+    The mute is the only row, which is the one thing that the page exists to offer. A
+    channel packet carries no sender field, so a sender that never advertised is addressed
+    by the name that it writes and by nothing else.
+    """
+    from meshterm.ui.marks import MUTED_ICON, UNKNOWN_MARK
+
+    glyph, glyph_style = UNKNOWN_MARK
+    mark = Text(f"{glyph} ", style=glyph_style)
+    mark.append("weatherbot", style=name_style("weatherbot", None))
+    header = mark.copy()
+    header.append("   not a contact", style="muted")
+    return NodeDetailScreen(
+        title="Node — weatherbot",
+        header=header,
+        info_rows=[
+            ("key", Text("?", style="muted")),
+            ("heard", Text("5m ago")),
+            ("packets", Text("17")),
+        ],
+        tabs=[_Tab("Info", "info"), _Tab("Routes", "routes")],
+        minimap=None,
+        map_caption=None,
+        routes=_RoutesView(note="no key to route to"),
+        info_actions=[_Action("mute", MUTED_ICON, "", "Mute node — hide and silence it")],
+        trace_action=None,
+        mark=mark,
+    )
+
+
 def _node_detail(cols: int, rows: int, *, with_minimap: bool = False) -> Screen:
     minimap = None
     if with_minimap:
@@ -2208,6 +2243,7 @@ _ENTRIES: list[_Entry] = [
     _Entry("archived", _archived),
     _Entry("muted", _muted),
     _Entry("node_detail", _node_detail),
+    _Entry("node_detail_stranger", _node_detail_stranger),
     _Entry("node_detail_map", _node_detail_map),
     _Entry("node_detail_regions", _node_detail_regions),
     _Entry("map", _map),

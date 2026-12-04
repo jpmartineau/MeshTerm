@@ -8,9 +8,11 @@ unmute brings all of them back. The rule itself is in :mod:`~meshterm.core.mutes
 list is in :class:`~meshterm.core.mute_store.MuteStore`.
 
 This tool has only a command-line face. In the menu, the mute is a row on the node page of
-the node (``Mute node``), next to Lock and Archive, or ^K on a message of the node in a
-conversation. The Contacts list marks a muted row with ``🙊``, and its ``Muted nodes``
-row opens the whole list (refer to :mod:`~meshterm.ui.muted_screen`), where Enter unmutes.
+the node (``Mute node``), next to Lock and Archive. A conversation opens that page with ^O,
+for each author and not only for the contacts of the device (refer to
+:class:`~meshterm.ui.node_detail_screen.Stranger`). The Contacts list marks a muted row with
+``🙊``, and its ``Muted nodes`` row opens the whole list (refer to
+:mod:`~meshterm.ui.muted_screen`), where Enter unmutes.
 Thus the menu has no row for this tool.
 
 **A mute is addressed by key, and by name only when there is no key.** MeshTerm identifies

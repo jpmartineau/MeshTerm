@@ -903,7 +903,14 @@ def test_the_handheld_lane_puts_log_in_behind_f2() -> None:
 
 
 async def test_o_opens_the_node_page_of_the_author_of_a_post() -> None:
-    """^O opens the page of the contact that signed the selected post, by its key prefix."""
+    """^O opens the page of whoever signed the selected post, contact of this device or not.
+
+    A room signs each post with the key prefix of its author, and a board is full of people
+    that this device never added. So ^O answers for each of them: a contact gets its own
+    page, and every other author gets a stranger page, which is what carries the mute
+    (JP, 2026-12-03).
+    """
+    from meshterm.ui.node_detail_screen import Stranger
     from tests.conftest import recording_pages
 
     alice = Contact(name="Alice", public_key=ALICE_KEY + "0" * 56, key_prefix=ALICE_KEY + "0000")
@@ -915,12 +922,13 @@ async def test_o_opens_the_node_page_of_the_author_of_a_post() -> None:
     screen.handle("author_page")
     await asyncio.sleep(0)
     assert pages.shown == [alice]
-    # No contact has the key of the stranger, so ^O does nothing, and the hint does not name it.
+    # No contact has the key of the stranger. ^O opens its page all the same, on the key
+    # that the room signed the post with, which is the only thing that names it.
     screen.handle("down")
-    assert "^O" not in screen.footer_hint
+    assert "^O author" in screen.footer_hint
     screen.handle("author_page")
     await asyncio.sleep(0)
-    assert pages.shown == [alice]
+    assert pages.shown == [alice, Stranger(key=STRANGER_KEY)]
     assert screen.picocalc_lyra_lane[2].opp_label == "Author"
 
 

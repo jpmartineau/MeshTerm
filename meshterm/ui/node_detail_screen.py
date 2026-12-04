@@ -113,7 +113,7 @@ from rich.text import Text
 from ..core.connection import ContactNotOnDeviceError, DeviceCommandError
 from ..core.geo import haversine_km, usable_fix
 from ..core.models import NODE_TYPE_LABELS, NODE_TYPE_REPEATER, NODE_TYPE_ROOM, Contact, utcnow
-from ..core.mutes import node_muted
+from ..core.mutes import Writer, node_muted
 from ..core.places import SOURCE_USER
 from ..platforms import Platform, on_platform
 from ..services.clock_offsets import node_offset, room_posts_blocked
@@ -123,7 +123,7 @@ from .device_route_screen import ICON as DEVICE_ROUTE_ICON
 from .device_route_screen import RouteEnv, open_device_route
 from .device_route_screen import row_label as device_route_label
 from .mapcanvas import RGB
-from .marks import MANAGED_ICON, MUTED_ICON, SELF_MARK
+from .marks import MANAGED_ICON, MUTED_ICON, SELF_MARK, UNKNOWN_MARK
 from .minimap import MiniMap
 from .pathgraph import (
     DST_NODE,
@@ -293,6 +293,32 @@ _HSHIFT_RESET_ACTIONS = frozenset(
         "ctrl_end",
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class Stranger:
+    """A node that wrote something, and that this device holds as no contact.
+
+    It is the third subject that the node page can open on, beside a contact and our own
+    node. A conversation makes one for the writer of a message when no contact matches it
+    (refer to :func:`~meshterm.core.mutes.writer_of_chat`), so that ^O opens a page for
+    **each** author and not only for the authors that the device added.
+
+    A stranger has no record of its own. Everything that its page shows comes from what
+    MeshTerm overheard and stored, which the page already reads by node id for a contact
+    too: how often the node was heard, its signal, where it is, and the routes to it. So a
+    stranger with a key gets most of a contact page. What it does not get is every row that
+    needs a contact record: the lock, the archive, and the delete.
+
+    Attributes:
+        key: The public key of the node, or any prefix of it. The empty string is a writer
+            that nothing can place, which is a channel sender that never advertised. Such a
+            page can show only the name and the mute.
+        name: The name that the node wrote, or ``""`` where it wrote none.
+    """
+
+    key: str = ""
+    name: str = ""
 
 
 @dataclass(slots=True)
@@ -1380,20 +1406,20 @@ class ContactPages:
 
     The contacts come from the device one time, when the screen opens.
 
-    It is also the ^K key of a conversation, which has **three verbs on one key**, because
-    no two of the states can ever meet. On a live author ^K is the lock, which
-    :meth:`lock_state` reads and :meth:`set_locked` writes. On an **archived** author there
-    is no lock to toggle (a lock exists to keep a contact out of the archive), so ^K
-    unarchives it instead: :meth:`archived_author` finds it and :meth:`unarchive` writes it
-    back to the device. On an author that this device holds as **no contact at all** there
-    is neither a lock nor an archive, so ^K silences it: :meth:`set_muted` writes that
-    (JP, 2026-12-03). The third verb is the only way to silence a channel sender that
-    MeshTerm cannot place, because such a sender has no node page to carry the row.
+    It is also the ^K key of a conversation, which has **two verbs on one key**, because the
+    two states can never meet. On a live author ^K is the lock, which :meth:`lock_state`
+    reads and :meth:`set_locked` writes. On an **archived** author there is no lock to
+    toggle (a lock exists to keep a contact out of the archive), so ^K unarchives it
+    instead: :meth:`archived_author` finds it and :meth:`unarchive` writes it back to the
+    device.
+
+    ^K does **not** mute. A mute is a row of the node page, as it is for a contact, and ^O
+    reaches that page for each author (JP, 2026-12-03: one key, one concept). A conversation
+    needs no key of its own for it.
 
     The contact store keeps the lock and the archive under the key of the device, so the
-    pages hold that key too. A mute needs no key of the device: it is a statement about the
-    node itself. Each state is read from its store at each paint and never kept here,
-    because the node page can change it too.
+    pages hold that key too. Each state is read from its store at each paint and never kept
+    here, because the node page can change it too.
 
     The archived contacts are *not* in :meth:`find`, which answers for the contacts of the
     device alone. A screen that wants one asks :meth:`archived_author` for it by name. Thus
@@ -1491,36 +1517,6 @@ class ContactPages:
         if self.can_lock:
             self._ctx.contact_store.set_locked(self._dev_pub, contact, locked)
 
-    @property
-    def can_mute(self) -> bool:
-        """Whether a mute can be written from here: the app holds a mute store.
-
-        A mute needs no device and no key of the device, unlike a lock and the archive. It
-        is a statement that MeshTerm makes about a node, in a file of this machine.
-        """
-        return getattr(self._ctx, "mute_store", None) is not None
-
-    def set_muted(self, *, key: str = "", name: str = "", muted: bool = True) -> None:
-        """Silence an author, or let it speak again, by its key or by the name that it writes.
-
-        The **key wins** wherever there is one, because a key is the identity of a node and
-        a name is a claim that anybody can make (refer to :mod:`~meshterm.core.mute_store`).
-        The caller gives both and does not choose between them.
-
-        Args:
-            key: The public key of the author, or a prefix of it.
-            name: The name that the author writes, for a channel sender that no key can
-                place.
-            muted: ``True`` to silence it, ``False`` to let it speak again.
-        """
-        store = getattr(self._ctx, "mute_store", None)
-        if store is None:
-            return
-        if key:
-            store.set_node_muted(key, muted)
-        elif name:
-            store.set_name_muted(name, muted)
-
     def archived_keys(self) -> frozenset[str]:
         """The full keys of the contacts archived off this device, or none with no store.
 
@@ -1592,15 +1588,44 @@ class ContactPages:
         self._found.clear()
         return True
 
-    async def show(self, contact: Contact | None) -> None:
-        """Open the node page of ``contact``, or of our node when it is ``None``.
+    async def show(self, subject: Contact | Stranger | None) -> None:
+        """Open the node page of ``subject``, or of our node when it is ``None``.
 
         The page opens to look, not to manage (``manage=False``). The verbs that remove a
         contact (archive, unarchive, delete) belong to the list that the contact is in, and a
         conversation is not that list. The lock is the exception (``lock=True``): it removes
         nothing, and a conversation can already toggle it with ^K (JP, 2026-10-19).
+
+        A :class:`Stranger` opens the page of an author that this device holds as no
+        contact. That page carries the mute, and for an author that nothing can place it
+        carries nothing else. It is how a conversation silences a channel bot.
         """
-        await open_node_detail(self._ctx, contact, manage=False, lock=True)
+        await open_node_detail(self._ctx, subject, manage=False, lock=True)
+
+    async def show_writer(self, writer: Writer) -> None:
+        """Open the node page of whoever wrote a message, contact of this device or not.
+
+        This is what ^O does in a conversation. The contact comes first, because a contact
+        page has everything: its routes, its management rows, and its lock. An author that
+        no contact matches gets a :class:`Stranger` page instead, which is the same page
+        less each row that needs a contact record, and which carries the mute.
+
+        The writer comes from :func:`~meshterm.core.mutes.writer_of_chat`, so the page
+        addresses the node exactly as the transcript filter does.
+
+        Args:
+            writer: Who wrote the message. A writer that MeshTerm cannot name at all
+                (:data:`~meshterm.core.mutes.NOBODY`) opens the page of our node, which is
+                what a message of ours resolves to.
+        """
+        contact = self.find(writer.key or "") or self.archived_author(writer.key or "")
+        if contact is not None:
+            await self.show(contact)
+            return
+        if not writer.known:
+            await self.show(None)
+            return
+        await self.show(Stranger(key=writer.key or "", name=writer.name or ""))
 
 
 def _same_key(contact_key: str | None, needle: str) -> bool:
@@ -1610,9 +1635,19 @@ def _same_key(contact_key: str | None, needle: str) -> bool:
 
 
 async def open_node_detail(
-    ctx: AppContext, contact: Contact | None, *, manage: bool = True, lock: bool | None = None
+    ctx: AppContext,
+    subject: Contact | Stranger | None,
+    *,
+    manage: bool = True,
+    lock: bool | None = None,
 ) -> bool:
-    """Open the Node detail page for a contact (or our node) and run its action loop.
+    """Open the Node detail page for one node and run its action loop.
+
+    The page opens on one of three subjects: a **contact** of the device, **our node**
+    (``None``), or a **stranger**, which is a node that wrote something and that this
+    device holds as no contact (refer to :class:`Stranger`). The three differ only in where
+    the identity comes from. Everything else that the page shows comes from what MeshTerm
+    overheard and stored, which is keyed by the node id and not by a contact record.
 
     The function assembles the page from the stored history, the contacts of the device,
     and the observed topology: the identity, the reception statistics, a location preview,
@@ -1649,12 +1684,14 @@ async def open_node_detail(
 
     Args:
         ctx: The shared application context (the interactive TUI must be running).
-        contact: The contact to show, or ``None`` for our node (a page of identity and
-            ledger only, because our node never overhears itself, so there is no reception
-            history to show). The page of our node also offers the tools of the ``This
-            node`` section of the main menu. If one of them changes what the page shows
-            (Device config can change the name or the location), the page opens again with
-            the new values.
+        subject: The node to show. A :class:`~meshterm.core.models.Contact` is a contact of
+            the device. ``None`` is our node (a page of identity and ledger only, because
+            our node never overhears itself, so there is no reception history to show). The
+            page of our node also offers the tools of the ``This node`` section of the main
+            menu. If one of them changes what the page shows (Device config can change the
+            name or the location), the page opens again with the new values. A
+            :class:`Stranger` is a node that this device holds as no contact: it gets the
+            same page, less each row that needs a contact record.
         manage: Whether to show the contact-management actions (lock, archive, unarchive,
             delete). ``False`` draws none of them, and then the page can only return
             ``False``.
@@ -1688,7 +1725,12 @@ async def open_node_detail(
         raise RuntimeError("the node detail screen is only available in the menu")
     session = ctx.ui.session
 
-    you = contact is None
+    # The three subjects of the page, each of them the source of the identity alone. A
+    # stranger is a node with no contact record, so each row that reads such a record is
+    # already off for it: the guards below ask `contact is not None`, which it is not.
+    you = subject is None
+    contact = subject if isinstance(subject, Contact) else None
+    stranger = subject if isinstance(subject, Stranger) else None
 
     # -- our node, for the "us" label, the centre of the location preview, and the range
     # and bearing.
@@ -1723,6 +1765,16 @@ async def open_node_detail(
         key = self_key
         node_type = info.get("adv_type")
         lat, lon = self_lat, self_lon
+    elif stranger is not None:
+        key = stranger.key
+        node_id = key.lower().removeprefix("0x")[:12]
+        name = stranger.name or None
+        # A stranger wears the `○` of an unidentified node, as it does in the Muted nodes
+        # list. Nothing here identified it, so a type mark would be a claim about a node
+        # that this device cannot place. Its location comes from the reception history
+        # below, the same way that it does for a contact that never gave one.
+        node_type = None
+        lat = lon = None
     else:
         assert contact is not None
         key = contact.public_key or contact.key_prefix or ""
@@ -1751,6 +1803,13 @@ async def open_node_detail(
     if you:
         glyph, glyph_style = SELF_MARK
         name_hue = "you"
+    elif stranger is not None:
+        # The `○` of an unidentified node, as the Muted nodes list draws it. The default
+        # glyph is the `●` of a companion, which would be a claim about a node that nothing
+        # on this machine identified. The name is grey for the same reason, which
+        # `name_style` already gives it where there is no key to colour it by.
+        glyph, glyph_style = UNKNOWN_MARK
+        name_hue = name_style(name or "", key)
     else:
         glyph, glyph_style = NODE_GLYPHS.get(node_type, DEFAULT_GLYPH)
         name_hue = name_style(name, key) if name else "muted"
@@ -1764,6 +1823,11 @@ async def open_node_detail(
         header.append("   your node", style="muted")
     elif type_label:
         header.append(f"   {type_label}", style="muted")
+    elif stranger is not None:
+        # The page says what it cannot do before the user looks for it. A stranger has no
+        # lock, no archive, and no delete, and this line is the reason. It takes the place
+        # of the type, which a node with no contact record never has.
+        header.append("   not a contact", style="muted")
     # A managed node: MeshTerm stores its admin password. The key says so next to the type,
     # the same mark as in the Contacts list.
     admin_store = getattr(ctx, "admin_store", None)
@@ -2017,7 +2081,10 @@ async def open_node_detail(
     # stored under the name that it wrote (refer to :mod:`~meshterm.core.mute_store`). Only
     # the key is ever written from here: the page has one, so it uses the better identity.
     mute_name = "" if you else (name or "")
-    mutable = bool(mutes is not None and mute_key)
+    # A name with no key is still an address, and for a channel sender that never
+    # advertised it is the only one that MeshTerm can store. So the page of such a writer
+    # offers the mute on the strength of its name alone, and it is the one row that it has.
+    mutable = bool(mutes is not None and (mute_key or mute_name))
     base_actions = list(info_actions)
 
     def management(locked: bool) -> list[_Action]:
@@ -2231,9 +2298,15 @@ async def open_node_detail(
                 # No confirm and no notice, for the same reason as the lock below: the row
                 # turns into its opposite, and that is the acknowledgement. A mute writes
                 # nothing to the device and loses nothing, so it is always reversible.
-                assert mutes is not None and mute_key  # offered only when mutable
-                mutes.set_node_muted(mute_key, action == "mute")
-                if action == "unmute" and mute_name:
+                assert mutes is not None  # offered only when mutable
+                on = action == "mute"
+                if mute_key:
+                    # The key is the better identity, so the page writes it wherever it has
+                    # one. The name is written only by a page that has no key at all.
+                    mutes.set_node_muted(mute_key, on)
+                else:
+                    mutes.set_name_muted(mute_name, on)
+                if not on and mute_key and mute_name:
                     # An unmute clears **both** kinds for this node, because the user who
                     # asks a node to speak again must not have to know which kind of mute
                     # silenced it. The row says one thing, so it must undo everything that
@@ -2279,7 +2352,7 @@ async def open_node_detail(
     if reopen:
         # The old page closed, and a new page opens in its place, one level above the same
         # screen. Thus Esc from the new page still goes back to where the user came from.
-        return await open_node_detail(ctx, contact, manage=manage, lock=lock)
+        return await open_node_detail(ctx, subject, manage=manage, lock=lock)
     return contact_removed
 
 
@@ -2351,8 +2424,9 @@ def _management_rows(
     the node, neither writes to the device, and neither loses anything (JP, 2026-12-03). The
     mute is second because a lock is the more common verb of the two. Its row says which way
     it turns, and keeps the one ``🙊``, the same way that the unlock row keeps the padlock.
-    A mute needs only a key, so it is offered for a node that is not a contact at all, and
-    on a page that may lock but not manage (a page that a conversation opens through ^O).
+    A mute needs only an address, so it is offered for a node that is not a contact at all,
+    and on a page that may lock but not manage (a page that a conversation opens through
+    ^O). A page whose node has no key at all is the one page where the mute is the only row.
 
     A page that may lock but not manage has only the lock and the mute.
 
@@ -2362,8 +2436,8 @@ def _management_rows(
         manageable: Whether the page shows archive, unarchive, and delete.
         archived: Whether the contact is archived. Then unarchive takes the place of archive.
         whole_key: Whether the full key of the contact is known, which an archive must have.
-        mutable: Whether the page shows the mute row (it has a key to mute, and the node is
-            not ours).
+        mutable: Whether the page shows the mute row (it has a key or a name to mute, and
+            the node is not ours).
         muted: Whether the node is muted now.
     """
     rows: list[_Action] = []

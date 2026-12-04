@@ -3640,8 +3640,10 @@ async def test_chat_author_page_opens_the_node_page_of_the_author_of_the_selecti
     """^O opens the node page of the author of the selected message, named only where it acts.
 
     It is the twin of ^L: the same author, found by the same key. Its chip is ``Author``,
-    on the Shift half of F3, behind ``Map``.
+    on the Shift half of F3, behind ``Map``. Each author that MeshTerm can name has a page:
+    a contact gets its own, and every other author gets a stranger page.
     """
+    from meshterm.ui.node_detail_screen import Stranger
     from tests.conftest import recording_pages
 
     alice = Contact(name="Alice", public_key="a1" * 32, key_prefix="a1" * 6)
@@ -3677,22 +3679,24 @@ async def test_chat_author_page_opens_the_node_page_of_the_author_of_the_selecti
     await asyncio.sleep(0)
     assert pages.shown == [None]
 
-    # Bob has a key but he is not a contact, so there is no page to open.
+    # Bob has a key but he is not a contact. ^O still opens a page for him, on a stranger,
+    # because that page is what carries the mute (JP, 2026-12-03).
     screen.handle("up")
-    assert "^O" not in screen.footer_hint
-    assert screen.picocalc_lyra_lane[2].opp_enabled is False
+    assert "^O author" in screen.footer_hint
+    assert screen.picocalc_lyra_lane[2].opp_enabled is True
     screen.handle("author_page")
     await asyncio.sleep(0)
-    assert pages.shown == [None]
+    assert pages.shown == [None, Stranger(key="b2" * 32, name="Bob")]
 
-    # Alice is a contact. The chip is lit, and Shift+F3 sends the same action as ^O.
+    # Alice is a contact. The chip is lit, and Shift+F3 sends the same action as ^O. A
+    # contact is never a stranger: her own page has everything that a stranger page lacks.
     screen.handle("up")
     assert "^O author" in screen.footer_hint
     assert screen.picocalc_lyra_lane[2].opp_enabled is True
     assert fkeys.PICOCALC_LYRA_DECK.action_for(screen.picocalc_lyra_lane, 8) == "author_page"
     screen.handle("author_page")
     await asyncio.sleep(0)
-    assert pages.shown == [None, alice]
+    assert pages.shown == [None, Stranger(key="b2" * 32, name="Bob"), alice]
 
 
 def test_a_direct_chat_finds_the_page_of_its_peer() -> None:

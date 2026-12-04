@@ -73,16 +73,18 @@ def recording_pages(contacts: list, *, store: object = None, self_key: str = "")
     """A real :class:`~meshterm.ui.node_detail_screen.ContactPages` whose pages are a list.
 
     It finds contacts with the rule of the app. Instead of a node page, :meth:`show` appends
-    the contact that the page would open on to ``shown`` (``None`` is our node). With a
-    contact ``store`` and the key of the device, ^K can lock the contacts too.
+    the subject that the page would open on to ``shown``: a contact, ``None`` for our node,
+    or a :class:`~meshterm.ui.node_detail_screen.Stranger` for an author that the device
+    holds as no contact. With a contact ``store`` and the key of the device, ^K can lock the
+    contacts too.
     """
     from types import SimpleNamespace
 
     from meshterm.ui.node_detail_screen import ContactPages
 
     class _Recording(ContactPages):
-        async def show(self, contact) -> None:  # noqa: ANN001 - a Contact, or None for us
-            self.shown.append(contact)
+        async def show(self, subject) -> None:  # noqa: ANN001 - Contact, Stranger, or None
+            self.shown.append(subject)
 
     ctx = None if store is None else SimpleNamespace(contact_store=store)
     pages = _Recording(ctx, contacts, self_key=self_key)  # type: ignore[arg-type]
