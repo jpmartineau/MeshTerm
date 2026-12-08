@@ -11,6 +11,20 @@ version.
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-08
+
+### Fixed
+
+- **MeshTerm starts again on Python 3.10.** Every command stopped at once, `--help`
+  included, with a message about a name that it could not import. The cause was one line of
+  the new reactions code, which asked for a part of the Python library that only Python 3.11
+  and later versions have. MeshTerm says that it needs Python 3.10 or later, so that line
+  made the two disagree.
+
+  This touched you only if you installed MeshTerm with `pip`, or if you run it from the
+  source, on Python 3.10. Each download on the release page carries its own Python, so none
+  of them was affected, and the Cardputer Zero package was not either.
+
 ## [1.0.3] - 2026-12-07
 
 ### Added
@@ -1202,7 +1216,8 @@ commands.
 MeshTerm is free and open source, under the Apache 2.0 licence. The licence does not cover
 the name and the logo (refer to `NOTICE`). A fork is welcome under its own name.
 
-[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.4...HEAD
+[1.0.4]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.4
 [1.0.3]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.3
 [1.0.2]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.2
 [1.0.1]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.1
