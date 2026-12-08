@@ -4622,7 +4622,10 @@ async def test_a_sent_message_carries_the_time_that_it_went_out(repo: Repository
     chat = ChatService(ctx)
 
     async def slow_send(contact, text):  # noqa: ANN001, ARG001 - a stand-in for the device
-        await asyncio.sleep(0.4)  # the wait for the acknowledgement
+        # Longer than the gap that the test looks for below, because Windows can end a
+        # sleep some milliseconds early: its event loop compares the clock at a step of
+        # about 16 ms, so a sleep of exactly the gap made this test fail now and then.
+        await asyncio.sleep(0.6)  # the wait for the acknowledgement
         return Delivery(code=None)
 
     device.send_direct_message = slow_send  # type: ignore[method-assign]
