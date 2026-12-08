@@ -238,8 +238,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # A token of jpmartineau with the public_repo scope: it uploads to the fork of
-      # CardputerZero/packages and opens the pull request as its author.
+      # A token of jpmartineau with the public_repo and workflow scopes: it uploads to
+      # the fork of CardputerZero/packages and opens the pull request as its author. The
+      # workflow scope is what lets it bring that fork up to a store commit that touched
+      # .github/workflows/; without it the publish stops on HTTP 422 (store-publish.py).
       CARDPUTER_STORE_TOKEN: ${{ secrets.CARDPUTER_STORE_TOKEN }}
       # The czdev that store-publish.py corrects. Change the two together.
       APPBUILDER_COMMIT: 64edc2292628b436d3e624b150faeed2d60c31af

@@ -41,7 +41,11 @@ publishes the version.
         --deb dist/meshterm_0.10.4-1_arm64.deb
 
 The token comes from ``$CARDPUTER_STORE_TOKEN`` (the release workflow), or from the
-credentials of ``czdev login`` (a Cardputer). It must have the ``public_repo`` scope.
+credentials of ``czdev login`` (a Cardputer). It must have the ``public_repo`` **and**
+``workflow`` scopes. The second one is for :func:`_sync_fork`: the store keeps workflow
+files of its own, and GitHub refuses to bring a fork up to a parent whose new commits
+touch ``.github/workflows/`` unless the token may write a workflow. Without it, each
+release that follows such a commit stops on ``HTTP 422`` and publishes nothing.
 """
 
 from __future__ import annotations
