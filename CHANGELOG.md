@@ -93,6 +93,21 @@ version.
   A reaction to one of your own messages is matched by that time, so the old stamp made
   those reactions hard to place.
 
+- **`db_path` in your config file now understands `~`.** A line such as
+  `db_path = "~/.meshterm/meshterm.db"` made a folder *named* `~` and put the database in
+  it. That is more than untidy: the person who wrote the line then clears what they believe
+  is that folder, with a command that removes their real home directory instead. A `~` at
+  the start of the path now means your home directory, as it does everywhere else.
+
+  A **relative** `db_path` is also read against your MeshTerm folder now, and no longer
+  against the folder you happen to start MeshTerm from. One install was writing a database
+  under each folder it was started from, and each one held a different history. If you were
+  relying on the old behaviour, write the path out in full. An absolute path is untouched,
+  and `--db` on the command line still means the folder you are in, because that is where
+  you typed it.
+
+  Thank you to **daouda40**, who reported it.
+
 ## [1.0.2] - 2026-11-28
 
 ### Added

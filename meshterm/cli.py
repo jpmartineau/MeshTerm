@@ -289,7 +289,11 @@ def main_callback(
             except InstanceBusy as exc:
                 raise typer.BadParameter(str(exc), param_hint="--demo") from None
     elif db_path is not None:
-        settings.db_path = db_path
+        # ``~`` from the command line, which a shell does not always open out: PowerShell
+        # gives a native command the character itself. A relative path stays relative to
+        # the working directory, because that is where the person typed it, which is not
+        # true of the same key in ``config.toml`` (refer to :func:`core.config.configured_path`).
+        settings.db_path = db_path.expanduser()
     elif mock:
         # The simulator is a fake radio, but it is not a fake MeshTerm. MeshTerm stored all
         # that the simulator sent as adverts to the real history, in the same way as

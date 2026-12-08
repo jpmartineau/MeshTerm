@@ -40,7 +40,7 @@ Copy [`config.example.toml`](../../config.example.toml) to `~/.meshterm/config.t
 ```toml
 # default_profile = "s3"   # uncomment and name your own profile to make it the default
 connect_on_start = true   # false opens the radio link lazily instead of at launch
-# db_path = "C:/Users/you/meshterm/meshterm.db"   # the history lives elsewhere
+# db_path = "~/meshterm/meshterm.db"   # the history lives elsewhere
 
 [profiles.s3]
 port = "COM5"

@@ -68,6 +68,36 @@ def default_config_dir() -> Path:
     return Path.home() / ".meshterm"
 
 
+def configured_path(value: str, base: Path) -> Path:
+    """Read a path out of ``config.toml``, as the person who typed it means it.
+
+    A TOML file holds text, so ``~/.meshterm/meshterm.db`` arrives as those characters and
+    not as a path the shell already opened out. Two things are done with it here, and both
+    are what the writer of the line expects.
+
+    ``~`` becomes the home directory. Without this, MeshTerm made a directory *named* ``~``
+    and put the database in it, which is a trap: the person later removes their own home
+    directory with the command they believe clears that folder.
+
+    A relative path is read against ``base``, the config directory, and not against the
+    working directory. The config file is a statement about this machine, so its answer
+    must not change with the folder that MeshTerm starts in. Before this, one install wrote
+    a database under each folder it was started from, and each one held a different history.
+
+    A path on the command line is a different thing, and :mod:`meshterm.cli` keeps it
+    relative to the working directory, because that is where the person typed it.
+
+    Args:
+        value: The text of the key, as the TOML file gives it.
+        base: The directory that a relative path is read against.
+
+    Returns:
+        The absolute path that the value names.
+    """
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else base / path
+
+
 @dataclass(frozen=True, slots=True)
 class SpiWiring:
     """How a LoRa chip on the SPI bus of the host is wired, for a ``transport = "spi"`` profile.
@@ -385,7 +415,7 @@ class Settings:
 
         return cls(
             config_dir=config_dir,
-            db_path=Path(data["db_path"]) if data.get("db_path") else None,
+            db_path=configured_path(data["db_path"], config_dir) if data.get("db_path") else None,
             default_profile=data.get("default_profile"),
             profiles=profiles,
             connect_on_start=bool(data.get("connect_on_start", True)),

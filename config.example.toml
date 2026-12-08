@@ -24,7 +24,10 @@
 # Open the radio link when the menu appears. When the value is false, MeshTerm opens the
 # link later: when you turn on monitoring, or when a tool first needs the radio.
 connect_on_start = true
-# db_path = "C:/Users/you/meshterm/meshterm.db"
+# Where the history is kept. The default is meshterm.db in this folder. A "~" at the
+# start means your home directory, and a relative path is read against this folder,
+# so the database stays in one place wherever you start MeshTerm from.
+# db_path = "~/meshterm/meshterm.db"
 
 # Make one [profiles.<name>] block for each physical companion device.
 [profiles.s3]
