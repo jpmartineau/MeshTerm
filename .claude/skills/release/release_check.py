@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Preflight for a MeshTerm release, and the answer to "what's in the next one?".
 
-Reports the seven things worth knowing before a version number is written down, and says
+Reports the things worth knowing before a version number is written down, and says
 nothing else: the current version and the tag it belongs to, the commits since, whether
 there is an `[Unreleased]` section to rename, which changelog link refs are missing,
-whether the working tree is clean and level with `origin/main`, and the same for the site
-checkout beside it, where the release's demo video goes (the `website-media` skill).
+whether the working tree is clean and level with `origin/main`, whether CI is green on
+what `origin/main` holds, and the state of the site checkout beside it, where the
+release's demo video goes (the `website-media` skill).
 
 It changes nothing. Every finding is a line a person acts on, not a gate that blocks.
 """
@@ -24,10 +25,30 @@ SITE = ROOT.parent / "meshterm.net"
 
 OK, WARN, INFO = "ok  ", "warn", "    "
 
+#: The CI run for one commit, and the jobs of a run that failed. jq, not Python.
+JQ_RUN = r'.workflow_runs[] | select(.name == "CI") | "\(.id)|\(.status)|\(.conclusion)"'
+JQ_JOBS = r'.jobs[] | select(.conclusion == "failure") | .name'
+
 
 def git(*args: str, repo: Path = ROOT) -> str:
     """Run a git command in ``repo``, returning stripped stdout ('' on failure)."""
     done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def gh(*args: str) -> str:
+    """Ask GitHub through the `gh` CLI, returning stripped stdout ('' on any failure).
+
+    An empty answer covers every way this can be unavailable: no `gh` on the PATH, no
+    login, no network, a repository GitHub does not know. The caller says so and moves
+    on, because a preflight reports and never blocks.
+    """
+    try:
+        done = subprocess.run(
+            ["gh", *args], capture_output=True, text=True, cwd=str(ROOT), timeout=30
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
@@ -56,6 +77,53 @@ def next_patch(version: str) -> str:
     if len(parts) != 3 or not parts[2].isdigit():
         return "?"
     return f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1}"
+
+
+def report_ci() -> None:
+    """Say whether CI passed on what `origin/main` holds, and on the commits to be tagged.
+
+    1.0.3 was tagged on a `main` whose CI was already red, and the break it carried (a
+    name that only Python 3.11 and later versions have) stopped MeshTerm on every
+    Python 3.10 install. A red CI is the one finding here that is worth stopping for.
+
+    The run is found by the commit and not by the branch, so a run from an earlier push
+    is never read as this one's answer.
+    """
+    remote = git("rev-parse", "origin/main")
+    if not remote:
+        say(WARN, "no origin/main to read a run from")
+        return
+
+    runs = gh(
+        "api",
+        f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={remote}&per_page=20",
+        "--jq",
+        JQ_RUN,
+    )
+    if not runs:
+        say(INFO, "gh gave no answer - is it installed, logged in, and online?")
+    else:
+        run_id, status, conclusion = runs.splitlines()[0].split("|")
+        if status != "completed":
+            say(WARN, f"CI is {status} on {remote[:8]} - wait for it")
+        elif conclusion == "success":
+            say(OK, f"CI passed on {remote[:8]}")
+        else:
+            say(WARN, f"CI {conclusion} on {remote[:8]} - do not tag on this")
+            failed = gh(
+                "api",
+                f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?per_page=50",
+                "--jq",
+                JQ_JOBS,
+            )
+            for name in failed.splitlines():
+                say(INFO, f"failed: {name}")
+
+    # The tag goes on the local commit, and CI only ever saw what was pushed. Being
+    # *behind* is the Tree section's news, not this one's, so only count what is ahead.
+    unseen = [ln for ln in git("log", "--oneline", "origin/main..HEAD").splitlines() if ln]
+    if unseen:
+        say(WARN, f"{len(unseen)} commit(s) here that CI has not run - push, or run the gates")
 
 
 def main() -> int:
@@ -116,6 +184,9 @@ def main() -> int:
     if counts:
         behind, ahead = counts.split()
         say(OK if behind == "0" else WARN, f"{ahead} ahead / {behind} behind origin/main")
+
+    print("\nCI (what origin/main holds)")
+    report_ci()
 
     print(f"\nSite ({SITE.name}, where the demo video goes)")
     if not (SITE / ".git").exists():

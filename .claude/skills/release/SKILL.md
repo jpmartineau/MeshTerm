@@ -35,9 +35,16 @@ python .claude/skills/release/release_check.py
 ```
 
 It prints the current version, the last tag, every commit since it, the state of the
-`[Unreleased]` section, any changelog link refs that are missing, and whether the tree is
-clean and in sync with `origin/main`. Read it before touching anything — it is also the
-answer to "what would go into the next release?" on its own.
+`[Unreleased]` section, any changelog link refs that are missing, whether the tree is
+clean and in sync with `origin/main`, and **whether CI is green on what `origin/main`
+holds**. Read it before touching anything — it is also the answer to "what would go into
+the next release?" on its own.
+
+**A red CI stops the release.** The preflight names the run's failing jobs; read them and
+fix them first. It also says when the commits you are about to tag have never been pushed,
+because CI can only have run on what origin holds. 1.0.3 went out on a `main` whose CI was
+already red, and it carried a break that stopped MeshTerm on every Python 3.10 install. The
+local gates below would not have caught it either, because they run on one Python.
 
 Then the gates `CONTRIBUTING.md` asks contributors to pass:
 
