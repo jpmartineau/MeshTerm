@@ -61,6 +61,7 @@ version.
   table. A lock still wins: a locked contact is never swept, muted or not.
 
   Thank you to **Dxa** on Discord, who asked for this.
+  ([#45](https://github.com/jpmartineau/MeshTerm/issues/45))
 
 - **A reaction from another app shows under the message that it answers.** When somebody
   taps a heart or a thumbs up on one of your messages, their app does not send a special
@@ -118,6 +119,7 @@ version.
   you typed it.
 
   Thank you to **daouda40**, who reported it.
+  ([#40](https://github.com/jpmartineau/MeshTerm/issues/40))
 
 ## [1.0.2] - 2026-11-28
 

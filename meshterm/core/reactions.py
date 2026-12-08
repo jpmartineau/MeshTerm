@@ -41,7 +41,7 @@ import re
 import struct
 import unicodedata
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import timezone
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -649,7 +649,7 @@ def _seconds_to_try(message: ChatMessage) -> tuple[int, ...]:
     """The times in whole seconds to hash for ``message`` (refer to :data:`_OWN_OFFSETS_S`)."""
     stamp = message.created_at
     if stamp.tzinfo is None:  # every stored time is UTC (refer to the writing standard)
-        stamp = stamp.replace(tzinfo=UTC)
+        stamp = stamp.replace(tzinfo=timezone.utc)
     base = int(stamp.timestamp())
     offsets = _OWN_OFFSETS_S if message.outbound else (0,)
     return tuple(base + offset for offset in offsets if 0 <= base + offset <= _MAX_TIMESTAMP)

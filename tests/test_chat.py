@@ -11,7 +11,7 @@ import asyncio
 import logging
 import re
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -4434,7 +4434,7 @@ async def test_sound_a_room_catch_up_is_silent(tmp_path: Path, repo: Repository)
 # -- reactions from other apps ---------------------------------------------------------
 
 #: The time of the one target message that the tests below react to.
-_TARGET_AT = datetime(2026, 11, 28, 15, 4, tzinfo=UTC)
+_TARGET_AT = datetime(2026, 11, 28, 15, 4, tzinfo=timezone.utc)
 
 #: The body of that target message, and the name of the node that sent it.
 _TARGET_BODY = "the relay is back up"

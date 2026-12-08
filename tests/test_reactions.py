@@ -15,7 +15,7 @@ joiner are invisible in an editor.
 from __future__ import annotations
 
 import hashlib
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -459,7 +459,7 @@ def test_a_reaction_folds_the_hash_that_it_carries(token: str, digest: str) -> N
 
 def _at(timestamp: int) -> datetime:
     """The moment of a time in whole seconds, in UTC, as a stored message carries it."""
-    return datetime.fromtimestamp(timestamp, UTC)
+    return datetime.fromtimestamp(timestamp, timezone.utc)
 
 
 def _received(text: str, timestamp: int, *, is_channel: bool = False) -> ChatMessage:
