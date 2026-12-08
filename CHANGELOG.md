@@ -11,6 +11,8 @@ version.
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-07
+
 ### Added
 
 - **You can mute a node, and not only a channel.** A mesh has automatic nodes on it, and
@@ -85,6 +87,15 @@ version.
   On the PicoCalc and the Cardputer Zero, whose small fonts hold no emoji, a reaction
   shows in ASCII instead: a heart is `<3`, a thumbs up is `+1`, and a trophy is
   `(trophy)`. MeshTerm does not send reactions.
+
+### Changed
+
+- The subject of a row in the live feed is cut only where the screen cannot hold it.
+  The lane had one fixed width of 18 cells, so a longer node name was cut on every
+  screen, and a wide terminal left the cells beside it empty.
+
+- MeshTerm says **Goodbye** when it closes. It said `bye 73!`, and `73` is ham radio's
+  way to send best regards. Only some of the people on a mesh are ham operators.
 
 ### Fixed
 
@@ -1189,7 +1200,8 @@ commands.
 MeshTerm is free and open source, under the Apache 2.0 licence. The licence does not cover
 the name and the logo (refer to `NOTICE`). A fork is welcome under its own name.
 
-[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.3
 [1.0.2]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.2
 [1.0.1]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.1
 [1.0.0]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.0
