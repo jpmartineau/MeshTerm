@@ -25,9 +25,11 @@ ignores the other files in the checkout, and these files are not ours to examine
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import subprocess
+import time
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
@@ -50,6 +52,20 @@ def plain(rendered: str | Iterable[str]) -> str:
     if not isinstance(rendered, str):
         rendered = "\n".join(rendered)
     return _ANSI.sub("", rendered)
+
+
+async def wait_until(condition: Callable[[], object], timeout: float = 5.0) -> None:
+    """Wait for ``condition`` to be true, and fail the test when it never is.
+
+    A test that drives the app must wait for the app to do the work. A sleep of a fixed
+    length is a guess about the speed of the machine, and a slow runner makes the guess
+    wrong: two tests failed this way on the Windows runner on the day of 1.0.4, each one
+    waiting a tenth of a second less than the machine needed. Wait for the thing itself.
+    """
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, f"nothing happened in {timeout} s"
+        await asyncio.sleep(0.01)
 
 
 def recording_locator(markers: list) -> object:

@@ -46,6 +46,7 @@ from meshterm.services.chat_service import ChatService
 from meshterm.services.event_hub import EventHub
 from meshterm.ui.chat import ChatScreen, _sent_scope_line
 from meshterm.ui.tui import Choice, fkeys
+from tests.conftest import wait_until
 
 # -- a device that records each command that it gets, in order -----------------------------
 
@@ -766,9 +767,13 @@ async def test_a_channel_chat_sends_under_its_scope_end_to_end(tmp_path: Path) -
             ctx.ui = TuiUi(session)
 
             async def main() -> None:
-                inp.send_text("hi\r")
+                # Each step waits for the one before it. Text typed before the chat
+                # reads its input is lost, and Esc closes the chat, so it must not
+                # arrive before the message goes out.
                 task = asyncio.ensure_future(open_chat(ctx, conv))
-                await asyncio.sleep(0.3)
+                await wait_until(lambda: isinstance(session.top, ChatScreen))
+                inp.send_text("hi\r")
+                await wait_until(lambda: device.sent_channel)
                 inp.send_text("\x1b")
                 await task
 
