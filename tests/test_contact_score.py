@@ -12,12 +12,15 @@ the rules on which the safety of the sweep depends:
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from meshterm.core.contact_score import (
     PROTECT_ADMIN,
     PROTECT_LOCKED,
     PROTECT_MESSAGED,
     PROTECT_UNOBSERVED,
     PROTECT_WATCHED,
+    PROTECT_WROTE_TO_US,
     ContactSignals,
     percentile_rank,
     protection_for,
@@ -29,7 +32,12 @@ from meshterm.core.contact_score import (
     term_hops,
     term_relay,
 )
-from meshterm.core.models import Contact
+from meshterm.core.models import (
+    NODE_TYPE_REPEATER,
+    NODE_TYPE_ROOM,
+    NODE_TYPE_SENSOR,
+    Contact,
+)
 
 #: The evidence of a contact. Each test changes one axis of it.
 _BASE = dict(heard_age_days=30.0, packets=10, known_days=200.0)
@@ -42,6 +50,11 @@ def _contact(name: str, *, lat=None, lon=None) -> Contact:  # noqa: ANN001
     """
     byte = f"{(sum(map(ord, name)) % 256):02x}"
     return Contact(name=name, public_key=byte * 32, key_prefix=byte * 6, lat=lat, lon=lon)
+
+
+def _typed(name: str, node_type: int | None) -> Contact:
+    """A contact of one advert type. Thus a test can ask what the node **is**."""
+    return replace(_contact(name), node_type=node_type)
 
 
 def _rank(*specs) -> list:  # noqa: ANN001
@@ -166,24 +179,42 @@ def test_protections_outrank_the_arithmetic() -> None:
     A heuristic must not overrule an explicit choice. It must also not punish a contact
     because MeshTerm does not have the information.
     """
-    assert protection_for(ContactSignals(node="a" * 12, **_BASE, locked=True)) == PROTECT_LOCKED
-    assert protection_for(ContactSignals(node="a" * 12, **_BASE, watched=True)) == PROTECT_WATCHED
-    assert protection_for(ContactSignals(node="a" * 12, **_BASE, dm_outbound=1)) == PROTECT_MESSAGED
-    assert protection_for(ContactSignals(node="a" * 12, **_BASE, has_admin=True)) == PROTECT_ADMIN
+    who = _contact("Somebody")
+
+    def why(**overrides) -> str | None:  # noqa: ANN003
+        return protection_for(who, ContactSignals(node="a" * 12, **overrides))
+
+    assert why(**_BASE, locked=True) == PROTECT_LOCKED
+    assert why(**_BASE, watched=True) == PROTECT_WATCHED
+    assert why(**_BASE, dm_outbound=1) == PROTECT_MESSAGED
+    assert why(**_BASE, has_admin=True) == PROTECT_ADMIN
+    assert why(**_BASE, dm_total=1) == PROTECT_WROTE_TO_US
     # There is no arrival time. The contact is older than this history (or a user added it
     # by hand). Thus each evidence term is empty, and the reason shows nothing about the node.
-    assert protection_for(ContactSignals(node="a" * 12)) == PROTECT_UNOBSERVED
+    assert why() == PROTECT_UNOBSERVED
     # Normal evidence and no claims: the score decides.
-    assert protection_for(ContactSignals(node="a" * 12, **_BASE)) is None
+    assert why(**_BASE) is None
 
 
-def test_inbound_messages_alone_do_not_protect() -> None:
-    """Messages that a contact sent to us do not protect it.
+def test_a_companion_that_wrote_to_us_is_protected_and_a_repeater_is_not() -> None:
+    """An inbound direct message protects a companion, and only a companion.
 
-    Each node on the mesh can send us a message.
+    The reason is the firmware, not a choice of the user: it decrypts an inbound direct
+    message through the shared secret of a contact row, so an archived companion cannot
+    write to us and nothing says that it tried. A repeater answers a command of ours with
+    the same kind of packet, and that is not somebody writing.
     """
     inbound_only = ContactSignals(node="a" * 12, **_BASE, dm_total=20, dm_outbound=0)
-    assert protection_for(inbound_only) is None
+    assert inbound_only.dm_inbound == 20
+    assert protection_for(_contact("Friend"), inbound_only) == PROTECT_WROTE_TO_US
+    # A contact that advertised no type gets the benefit of the doubt, as it does in each
+    # other place that asks whether a node takes a direct message.
+    assert protection_for(_typed("Mystery", None), inbound_only) == PROTECT_WROTE_TO_US
+    for node_type in (NODE_TYPE_REPEATER, NODE_TYPE_ROOM, NODE_TYPE_SENSOR):
+        assert protection_for(_typed("Machine", node_type), inbound_only) is None
+    # Our own outbound message is a separate and stronger claim, and it protects each type.
+    talked = ContactSignals(node="a" * 12, **_BASE, dm_total=20, dm_outbound=4)
+    assert protection_for(_typed("Machine", NODE_TYPE_REPEATER), talked) == PROTECT_MESSAGED
 
 
 def test_a_protected_contact_still_ranks_but_is_never_swept() -> None:
@@ -370,7 +401,7 @@ def test_a_stronger_contact_never_scores_below_a_weaker_one_on_every_axis() -> N
 def test_a_lock_explains_a_contact_before_any_other_claim_on_it() -> None:
     """A lock means only "keep this one". Thus the preview gives it as the reason."""
     both = ContactSignals(node="a" * 12, **_BASE, locked=True, watched=True, dm_outbound=3)
-    assert protection_for(both) == PROTECT_LOCKED
+    assert protection_for(_contact("Pinned"), both) == PROTECT_LOCKED
 
 
 def test_a_relay_that_carries_our_own_traffic_keeps_its_place() -> None:

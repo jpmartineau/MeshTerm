@@ -66,11 +66,13 @@ contact also loses its newcomer grace. This is still only a score: the protectio
 come first, so a muted contact that the user locked is never swept.
 
 **Some contacts are never candidates.** A score is a heuristic, and a heuristic must not
-overrule an explicit choice. Thus :func:`protection_for` short-circuits five cases before
+overrule an explicit choice. Thus :func:`protection_for` short-circuits six cases before
 any arithmetic: a contact that you locked, a watched node, each contact that you sent a
-direct message to, a repeater whose admin credentials are stored, and the unobserved
-contact above. These contacts still get a score and a rank, because they are real
-contacts and the percentile scale is the whole population. But the sweep never takes them.
+direct message to, a repeater whose admin credentials are stored, a companion that wrote to
+us (:data:`PROTECT_WROTE_TO_US`, the one protection that is not a choice of the user but a
+fact about the radio), and the unobserved contact above. These contacts still get a score
+and a rank, because they are real contacts and the percentile scale is the whole
+population. But the sweep never takes them.
 
 **The score is never shown.** A raw ``47.3`` means nothing without the distribution that it
 came from. Instead, this module gives a screen a rank. The list comes back in order, and
@@ -90,7 +92,7 @@ from dataclasses import dataclass, replace
 from statistics import median
 
 from .geo import haversine_km
-from .models import Contact
+from .models import Contact, is_direct_messageable
 
 #: Protection reason: the user locked this contact on its page. This is the most explicit
 #: claim of all (a lock says only "never archive this one"), so the code checks it first.
@@ -103,14 +105,28 @@ PROTECT_WATCHED = "watched"
 
 #: Protection reason: you sent a direct message to this contact. A decision to talk to a
 #: person is the strongest statement of intent that the app can observe, and a score must
-#: not undo it. (Traffic that is only inbound does not protect a contact, because anyone
-#: can send you a message.)
+#: not undo it. Inbound traffic alone protects a **companion** only, and for another reason
+#: (refer to :data:`PROTECT_WROTE_TO_US`).
 PROTECT_MESSAGED = "messaged"
 
 #: Protection reason: a repeater or a room server whose admin password is stored. If the
 #: sweep archives it, the login is lost. That loss is much larger than the gain of one
 #: contact slot.
 PROTECT_ADMIN = "admin"
+
+#: Protection reason: a companion wrote to us. This is the one protection that the user did
+#: not set, and it is here because of what the radio does. The firmware decrypts an inbound
+#: direct message only through the shared secret of a **contact row**: it matches the sender
+#: by hash, and it drops the packet when nothing matches. Thus an archived companion cannot
+#: write to you, and nobody is told that it tried. A companion that wrote to us one time is
+#: likely to write again, so the sweep must not be the reason that the next message is lost.
+#:
+#: The rule holds for a companion only (:func:`~meshterm.core.models.is_direct_messageable`,
+#: the one place that the "a DM goes to a companion" rule lives, which also gives the benefit
+#: of the doubt to a contact that advertised no type). The inbound direct message of a
+#: repeater or of a room server is its answer to a command of ours, not somebody writing, and
+#: a repeater that we manage is protected by :data:`PROTECT_ADMIN` instead.
+PROTECT_WROTE_TO_US = "wrote"
 
 #: Protection reason: MeshTerm never heard this contact. Thus each evidence term is empty,
 #: for a reason that tells nothing about the node. The contact came from the table of the
@@ -125,6 +141,7 @@ PROTECTION_ORDER = (
     PROTECT_WATCHED,
     PROTECT_MESSAGED,
     PROTECT_ADMIN,
+    PROTECT_WROTE_TO_US,
     PROTECT_UNOBSERVED,
 )
 
@@ -134,6 +151,7 @@ PROTECTION_LABELS = {
     PROTECT_WATCHED: "watched",
     PROTECT_MESSAGED: "you messaged",
     PROTECT_ADMIN: "admin login",
+    PROTECT_WROTE_TO_US: "wrote to you",
     PROTECT_UNOBSERVED: "never heard here",
 }
 
@@ -245,7 +263,8 @@ class ContactSignals:
             before it acts.
         dm_total: The direct messages exchanged with this contact, in the two directions.
         dm_outbound: How many of those messages we sent. A value that is not zero
-            protects the contact completely.
+            protects the contact completely. The rest of :attr:`dm_total` is what the
+            contact wrote to us (refer to :attr:`dm_inbound`).
         dm_age_days: The age in days of the most recent direct message in either
             direction, or ``None``.
         channel_posts: The messages that this contact posted on a configured channel. The
@@ -298,6 +317,16 @@ class ContactSignals:
     has_admin: bool = False
     locked: bool = False
     muted: bool = False
+
+    @property
+    def dm_inbound(self) -> int:
+        """The direct messages that this contact sent to us.
+
+        The two stored counts are the total and our own share of it, because that is what
+        one grouped scan of the transcript gives. This is the remainder, and it is what
+        :data:`PROTECT_WROTE_TO_US` asks about.
+        """
+        return max(0, self.dm_total - self.dm_outbound)
 
 
 @dataclass(frozen=True)
@@ -496,13 +525,19 @@ def term_grace(signals: ContactSignals, weights: ScoreWeights) -> float:
 # -- protections ------------------------------------------------------------------------
 
 
-def protection_for(signals: ContactSignals) -> str | None:
+def protection_for(contact: Contact, signals: ContactSignals) -> str | None:
     """Why the sweep can never take this contact, or ``None`` if the score decides.
 
     The function checks in :data:`PROTECTION_ORDER` (the most deliberate claim first). Thus
     a contact that is watched and also messaged is explained by the star that the user set.
 
+    The contact itself is an argument, and not only its evidence, because one protection
+    asks what the node **is**: an inbound direct message protects a companion and not a
+    repeater (refer to :data:`PROTECT_WROTE_TO_US`). The type is read from the contact
+    record, which is the one place that holds it, so the two can never disagree.
+
     Args:
+        contact: The contact to explain. Only its advert type is read.
         signals: The collected evidence of the contact.
 
     Returns:
@@ -513,6 +548,7 @@ def protection_for(signals: ContactSignals) -> str | None:
         PROTECT_WATCHED: signals.watched,
         PROTECT_MESSAGED: signals.dm_outbound > 0,
         PROTECT_ADMIN: signals.has_admin,
+        PROTECT_WROTE_TO_US: (signals.dm_inbound > 0 and is_direct_messageable(contact.node_type)),
         PROTECT_UNOBSERVED: signals.known_days is None,
     }
     for reason in PROTECTION_ORDER:
@@ -661,7 +697,7 @@ def rank_contacts(
             signals=sig,
             score=score,
             percentile=percentile_rank(score, scores),
-            protection=protection_for(sig),
+            protection=protection_for(contact, sig),
         )
         for contact, sig, score in zip(contacts, gathered, scores, strict=True)
     ]

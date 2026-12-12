@@ -60,6 +60,16 @@ because it does not hold the recipient
 (:class:`~meshterm.core.connection.ContactNotOnDeviceError`). Thus, if you send a message
 to an archived contact, MeshTerm puts the contact back as part of the send, and the send
 does not fail.
+
+**The one loss that no write repairs is an inbound direct message.** The firmware decrypts
+one through the shared secret of a **contact row**: it matches the sender by hash, and it
+drops the packet when nothing matches. There is no error, and no record, because the radio
+cannot read a packet that it cannot decrypt. Thus an archived companion can write to you
+and you will never know. The outbound side repairs itself, as the paragraph above says, and
+this side cannot, so it is a protection instead of a repair: a companion that wrote to us is
+never a candidate (refer to :data:`~meshterm.core.contact_score.PROTECT_WROTE_TO_US`). A
+repeater and a room server are a different matter. Their inbound direct message is the
+answer to a command of ours, and losing it costs one command that we can send again.
 """
 
 from __future__ import annotations
@@ -372,10 +382,12 @@ async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list
     the nodes that a route of ours went through, which earn the relay bonus (refer to
     :func:`~meshterm.core.contact_score.term_relay`). It also reads the three stores that hold the
     explicit protections: the contacts that you locked, the stars of the Watchtower, and the
-    remembered admin logins. It also reads the mutes, which are the one signal that lowers a
-    score instead of raising it. The position of our node comes from the self-info of the
-    device. On a device that advertises no position, the position is absent, and the
-    distance term reads it as unknown for all contacts.
+    remembered admin logins. The sixth protection needs no store, because the transcript
+    already says it: a companion that wrote to us (refer to
+    :data:`~meshterm.core.contact_score.PROTECT_WROTE_TO_US`). It also reads the mutes,
+    which are the one signal that lowers a score instead of raising it. The position of our
+    node comes from the self-info of the device. On a device that advertises no position,
+    the position is absent, and the distance term reads it as unknown for all contacts.
 
     Args:
         ctx: The shared application context.
@@ -452,7 +464,7 @@ async def archive_contacts(ctx: AppContext, self_key: str) -> int:
     the user does not have to start again.
 
     The ranking is calculated **one time**, before the ladder is drawn. All the rungs, of the
-    two types, use it again. The ranking costs five scans of the history. Also, the count of
+    two types, use it again. The ranking costs six scans of the history. Also, the count of
     a rung would be false if it came from a different pass than the preview that the rung
     opens.
 
