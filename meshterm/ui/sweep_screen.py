@@ -384,8 +384,10 @@ async def rank_for_sweep(
     the nodes that a route of ours went through, which earn the relay bonus (refer to
     :func:`~meshterm.core.contact_score.term_relay`). It also reads the three stores that hold the
     explicit protections: the contacts that you locked, the stars of the Watchtower, and the
-    remembered admin logins. The sixth protection needs no store, because the transcript
-    already says it: a companion that wrote to us (refer to
+    remembered admin logins. It reads the outbox for a fourth, because a contact with a
+    message waiting is the subject of an instruction that is still running (refer to
+    :data:`~meshterm.core.contact_score.PROTECT_QUEUED`). The last protection needs no store,
+    because the transcript already says it: a companion that wrote to us (refer to
     :data:`~meshterm.core.contact_score.PROTECT_WROTE_TO_US`). It also reads the mutes,
     which are the one signal that lowers a score instead of raising it. The position of our
     node comes from the self-info of the device. On a device that advertises no position,
@@ -426,6 +428,11 @@ async def rank_for_sweep(
     # The locks hold for every device (refer to :mod:`meshterm.core.contact_store`), so a
     # contact that the user locked on another radio is protected here too.
     locked = store.locked_keys() if store is not None else frozenset()
+    # A contact with a message waiting in the outbox is the subject of an instruction that
+    # is still running (refer to :data:`~meshterm.core.contact_score.PROTECT_QUEUED`). The
+    # outbox is a small file that answers from memory, so this costs no query.
+    outbox = getattr(ctx, "courier_store", None)
+    waiting = {m.node_key for m in outbox.pending()} if outbox is not None else set()
     watch = getattr(ctx, "watch_store", None)
     admin = getattr(ctx, "admin_store", None)
     # A mute is the one signal that takes points off a score (refer to
@@ -445,6 +452,7 @@ async def rank_for_sweep(
             watched=bool(watch is not None and watch.is_watched(node)),
             has_admin=bool(admin is not None and admin.get(contact)),
             locked=(contact.public_key or "").lower().removeprefix("0x") in locked,
+            queued=node in waiting,
             muted=node_muted(mutes, contact.public_key or contact.key_prefix, contact.name),
         )
 

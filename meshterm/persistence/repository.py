@@ -1933,7 +1933,9 @@ class Repository:
         ).fetchall()
         return {row["node"]: datetime.fromisoformat(row["last"]) for row in rows}
 
-    def heard_nodes(self, *, since: datetime | None = None) -> list[HeardNode]:
+    def heard_nodes(
+        self, *, since: datetime | None = None, nodes: Sequence[str] | None = None
+    ) -> list[HeardNode]:
         """Aggregate the stored observations into reception statistics for each node.
 
         The result includes all the monitor runs (with an optional limit to recent
@@ -1946,6 +1948,11 @@ class Repository:
 
         Args:
             since: Include only the observations at or after this time, if given.
+            nodes: Include only these canonical node ids (12 hex digits), if given. The
+                index on ``node`` then answers the query, so a caller that asks about a
+                known set of nodes does not pay for a scan of all the history. An empty
+                sequence gives an empty result, and it reads no rows. ``None`` is every
+                node, which is the usual case and a full scan.
 
         Returns:
             One :class:`HeardNode` for each distinct node, most recently heard first.
@@ -1958,6 +1965,12 @@ class Repository:
         if since is not None:
             sql += " AND observed_at >= ?"
             params.append(since.isoformat())
+        if nodes is not None:
+            wanted = list(nodes)
+            if not wanted:
+                return []
+            sql += f" AND node IN ({','.join('?' * len(wanted))})"
+            params.extend(wanted)
 
         # One streaming pass, which aggregates in place. This scan of all the history is on
         # the open path of half the screens (Contacts, the map, the target list of a

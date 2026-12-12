@@ -25,6 +25,7 @@ from meshterm.core.contact_score import (
     PROTECT_ADMIN,
     PROTECT_LOCKED,
     PROTECT_MESSAGED,
+    PROTECT_QUEUED,
     PROTECT_UNOBSERVED,
     PROTECT_WATCHED,
     PROTECT_WROTE_TO_US,
@@ -120,12 +121,28 @@ def test_an_inbound_message_covers_a_companion_and_not_a_repeater() -> None:
 def test_every_protection_is_classified() -> None:
     """A new protection must say whether it covers a lock, and this test is the gate.
 
-    The two that do not cover a lock are the lock itself (the question) and "never heard
-    here" (temporary). Any protection that is added to the order and left out of both
-    fails here.
+    Three do not cover a lock: the lock itself, which is the question, and the two
+    temporary ones, "never heard here" and "a message waits". Any protection that is added
+    to the order and left out of both groups fails here.
     """
-    classified = set(COVERING_PROTECTIONS) | {PROTECT_LOCKED, PROTECT_UNOBSERVED}
+    temporary = {PROTECT_UNOBSERVED, PROTECT_QUEUED}
+    classified = set(COVERING_PROTECTIONS) | {PROTECT_LOCKED} | temporary
     assert classified == set(PROTECTION_ORDER)
+    assert not set(COVERING_PROTECTIONS) & temporary
+
+
+def test_a_waiting_message_does_not_cover_a_lock() -> None:
+    """It is the protection that MeshTerm can take back in the same hour.
+
+    The outbox empties, and then the lock is the only thing left. A review that called a
+    queued message a covering rule would ask the user to drop the lock exactly then.
+    """
+    alice = _contact("Alice", "aa")
+    waiting = ContactSignals(node="aa", queued=True, heard_age_days=1.0, known_days=9.0)
+    from meshterm.core.contact_score import protection_for
+
+    assert protection_for(alice, waiting) == PROTECT_QUEUED
+    assert covering_protection(alice, waiting) is None
 
 
 # -- the list ---------------------------------------------------------------------------

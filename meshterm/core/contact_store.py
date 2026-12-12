@@ -32,6 +32,14 @@ it is lost. :func:`merge_contacts` skips an archived contact. Without this, the 
 puts it back into each list immediately, the user cannot tell it from a live contact, and the
 sweep seems to do nothing.
 
+**An archived record goes on learning.** A device read reports only the contacts that the
+device holds, so an archived record was written one time and never again: its name and its
+position stayed as they were on the day of the sweep. MeshTerm keeps hearing the node
+itself, and :meth:`ContactStore.remember_heard` gives the record what it heard. Thus the
+Archived list can be searched by the name that the node uses now, and an unarchive writes
+the current name to the radio instead of a name from months ago. The archive stamp does not
+change, because hearing a node says nothing about the contact table of a device.
+
 An archive keeps all the data except the device row: the full reception history of the node
 (not changed, because it is in the SQLite database, not here), its direct-message transcript
 (stored under the key prefix, not under a contact row), and its full public key.
@@ -103,6 +111,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import ClassVar
@@ -390,6 +399,68 @@ class ContactStore:
             self._state[dev] = current
             self._save()
         return returned
+
+    def remember_heard(
+        self, device_pubkey: str, heard: Mapping[str, Contact]
+    ) -> list[RememberedContact]:
+        """Teach the **archived** records what MeshTerm heard about those nodes.
+
+        A device read is the authority on the contacts that a device holds, and
+        :meth:`remember_all` writes them. It can say nothing about an archived contact: the
+        device does not hold it, so it does not report it, and the record is frozen at the
+        time of the sweep. Our own receptions are the only evidence left, and this method is
+        how they reach the record.
+
+        Only an archived record changes. A live contact already gets each field from the
+        device read, and a device knows its own table better than we do.
+
+        The method takes the newer of the two values for each field, and it never replaces a
+        value with nothing: a node that advertised no position keeps the position that the
+        record has. The archive stamp and the return stamp do not change. Hearing a node is
+        not evidence about the contact table of a radio.
+
+        Args:
+            device_pubkey: The public key of the device itself.
+            heard: What MeshTerm heard, as one contact for each canonical node id (12 hex
+                digits). ``last_seen`` is the time of our own reception, which is
+                first-hand, so the method takes it when it is later than the stored advert
+                time.
+
+        Returns:
+            The records that changed, in the order of the store. Empty in the usual case,
+            because a node that renames or moves is rare.
+        """
+        dev = _norm(device_pubkey)
+        current = self._state.get(dev)
+        if not dev or not current or not heard:
+            return []
+        changed: list[RememberedContact] = []
+        updated = dict(current)
+        for key, record in current.items():
+            if not record.archived:
+                continue
+            fresh = heard.get(key[:12])
+            if fresh is None:
+                continue
+            fields: dict[str, object] = {}
+            if fresh.name and fresh.name != record.name:
+                fields["name"] = fresh.name
+            if fresh.node_type is not None and fresh.node_type != record.node_type:
+                fields["node_type"] = fresh.node_type
+            if fresh.lat is not None and fresh.lon is not None:
+                if (fresh.lat, fresh.lon) != (record.lat, record.lon):
+                    fields["lat"], fields["lon"] = fresh.lat, fresh.lon
+            when = int(fresh.last_seen.timestamp()) if fresh.last_seen else None
+            if when is not None and when > (record.last_advert or 0):
+                fields["last_advert"] = when
+            if not fields:
+                continue
+            updated[key] = replace(record, **fields)
+            changed.append(updated[key])
+        if changed:
+            self._state[dev] = updated
+            self._save()
+        return changed
 
     def returned(self, device_pubkey: str) -> list[RememberedContact]:
         """The archived contacts of this device that came back, the most recent return first.

@@ -2505,6 +2505,15 @@ def _is_archived(ctx: AppContext, contact: Contact | None, self_key: str) -> boo
     return any(c.public_key == key for c in store.archived(dev_pub))
 
 
+def _queued_for(ctx: AppContext, contact: Contact) -> bool:
+    """Whether a message to this contact waits in the outbox (refer to the courier)."""
+    store = getattr(ctx, "courier_store", None)
+    key = (contact.public_key or contact.key_prefix or "").lower().removeprefix("0x")[:12]
+    if store is None or not key:
+        return False
+    return any(message.node_key == key for message in store.pending())
+
+
 async def _archive_contact(ctx: AppContext, contact: Contact, self_key: str, label: str) -> bool:
     """Confirm and archive one contact off the device. ``True`` when it is off the device.
 
@@ -2561,6 +2570,17 @@ async def _archive_contact(ctx: AppContext, contact: Contact, self_key: str, lab
         "it at any time.",
         style="warn",
     )
+    # The sweep can never take a contact with a message in the outbox (refer to
+    # :data:`~meshterm.core.contact_score.PROTECT_QUEUED`), because nobody is watching it.
+    # Here somebody is, and the outbox is on another screen, so the dialog says it. The
+    # courier writes the contact back to the radio to deliver, and the archive then undoes
+    # itself. The user should hear that from MeshTerm and not from the log.
+    if _queued_for(ctx, contact):
+        prompt.append(
+            " A message to it waits in the outbox, and the courier will add it back to "
+            "this radio to deliver that message.",
+            style="warn",
+        )
     if not await ctx.ui.dialog(
         prompt,
         [("Cancel", False), ("Archive", True)],

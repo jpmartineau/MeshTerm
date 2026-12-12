@@ -17,6 +17,18 @@ with no benefit. The screen opens sorted by this lane, with the newest first. Th
 that this screen answers is *what did that sweep just take?*, and the answer belongs at
 the top.
 
+**The list reads the records again before it draws them.** A device read reports only the
+contacts that a device holds, so an archived record was written one time, on the day of the
+sweep, and nothing updated it after that. A node that renamed or moved since then was in
+this list under a name that nobody uses now, and an unarchive wrote that old name back to
+the radio. MeshTerm kept hearing the node all the while. Thus the list asks the history what
+it heard about exactly these nodes, and gives it to the store (refer to
+:meth:`~meshterm.core.contact_store.ContactStore.remember_heard`). The query is by node, so
+the index answers it and MeshTerm does not scan all the history for it. The refresh happens
+one time for each visit, and it is the reason why an archived record stops being frozen:
+each other surface (the node page, the unarchive write, the places of the nodes) reads the
+same record afterwards.
+
 **It has no actions.** It is not a select list with the verbs removed. It is a list with
 nothing to select, and Esc leaves it. Each action that you can do to an archived contact
 belongs to that one contact. The actions are on its Node detail page, which Enter opens:
@@ -30,6 +42,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from ..core.models import Contact
 from .contactlist import (
     ARCHIVED_LANES,
     ARCHIVED_SORT_COLUMNS,
@@ -42,7 +55,7 @@ from .widgets import ContactsSort
 
 if TYPE_CHECKING:
     from ..context import AppContext
-    from ..core.contact_store import RememberedContact
+    from ..core.contact_store import ContactStore, RememberedContact
     from ..services.places import PlaceService
 
 #: The footer of the list: navigation, the sort, the filter, then Esc last. The hint has
@@ -124,6 +137,46 @@ class ArchivedScreen(ContactListScreen):
         )
 
 
+def _relearn(ctx: AppContext, store: ContactStore | None, dev_pub: str) -> None:
+    """Give the archived records what MeshTerm heard about those nodes since the sweep.
+
+    This is best effort and it never stops the list from opening: a history read that fails
+    leaves each record as it was, and the list draws the names that it has.
+
+    Args:
+        ctx: The shared application context (its ``repo`` holds the receptions).
+        store: The contact store, or ``None`` when there is none.
+        dev_pub: The public key of this device (lowercase hex, no prefix).
+    """
+    if store is None or not dev_pub:
+        return
+    archived = store.archived(dev_pub)
+    if not archived:
+        return
+    try:
+        heard = ctx.repo.heard_nodes(nodes=[c.public_key[:12] for c in archived])
+    except Exception as exc:  # noqa: BLE001 - the list opens with the records that it has
+        ctx.log.debug("archived: the history read for a refresh failed: %s", exc)
+        return
+    facts = {
+        node.node: Contact(
+            name=node.name or "",
+            public_key=node.public_key or "",
+            key_prefix=(node.node or "")[:12],
+            last_seen=node.last_seen,
+            node_type=node.node_type,
+            lat=node.lat,
+            lon=node.lon,
+        )
+        for node in heard
+        if node.node
+    }
+    for record in store.remember_heard(dev_pub, facts):
+        # A record that changed is worth one line: the name in each list of this app changed
+        # with it, and the user did not do anything to it.
+        ctx.log.info("archived: %s is the name of %s now", record.public_key[:12], record.name)
+
+
 async def open_archived(ctx: AppContext, self_key: str, prefix_bytes: int) -> bool:
     """Open the archived list. Enter opens Node detail, and Esc leaves.
 
@@ -153,6 +206,7 @@ async def open_archived(ctx: AppContext, self_key: str, prefix_bytes: int) -> bo
     session = ctx.ui.session
     store = ctx.contact_store
     dev_pub = (self_key or "").lower().removeprefix("0x")
+    _relearn(ctx, store, dev_pub)
     sort = ContactsSort.from_name("archived", ARCHIVED_SORT_COLUMNS, ARCHIVED_SORT_OPENS_ASCENDING)
     changed = False
     while True:

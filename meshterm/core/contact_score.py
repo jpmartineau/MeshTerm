@@ -66,11 +66,12 @@ contact also loses its newcomer grace. This is still only a score: the protectio
 come first, so a muted contact that the user locked is never swept.
 
 **Some contacts are never candidates.** A score is a heuristic, and a heuristic must not
-overrule an explicit choice. Thus :func:`protection_for` short-circuits six cases before
-any arithmetic: a contact that you locked, a watched node, each contact that you sent a
-direct message to, a repeater whose admin credentials are stored, a companion that wrote to
-us (:data:`PROTECT_WROTE_TO_US`, the one protection that is not a choice of the user but a
-fact about the radio), and the unobserved contact above. These contacts still get a score
+overrule an explicit choice. Thus :func:`protection_for` short-circuits seven cases before
+any arithmetic: a contact that you locked, a watched node, a contact with a message waiting
+in the outbox (:data:`PROTECT_QUEUED`), each contact that you sent a direct message to, a
+repeater whose admin credentials are stored, a companion that wrote to us
+(:data:`PROTECT_WROTE_TO_US`, one of the two protections that are not a choice of the user
+but a fact about the radio), and the unobserved contact above. These contacts still get a score
 and a rank, because they are real contacts and the percentile scale is the whole
 population. But the sweep never takes them.
 
@@ -111,6 +112,19 @@ PROTECT_LOCKED = "locked"
 #: node is important.
 PROTECT_WATCHED = "watched"
 
+#: Protection reason: a message to this contact waits in the outbox (refer to
+#: :mod:`~meshterm.services.courier`). The user wrote it and MeshTerm has not delivered it
+#: yet, so the contact is the subject of an instruction that is still running. The radio
+#: addresses a direct message through a **contact row**, so an archive of this contact stops
+#: the delivery until something puts the row back.
+#:
+#: The courier does put it back: it cannot ask a user who is not there, so it writes the
+#: contact to the radio and delivers. Without this protection the two would undo each other
+#: at each connection, one archiving the contact and the other adding it back. The
+#: protection ends when the message is delivered or given up, which is also when the contact
+#: stops being the subject of an instruction.
+PROTECT_QUEUED = "queued"
+
 #: Protection reason: you sent a direct message to this contact. A decision to talk to a
 #: person is the strongest statement of intent that the app can observe, and a score must
 #: not undo it. Inbound traffic alone protects a **companion** only, and for another reason
@@ -147,6 +161,7 @@ PROTECT_UNOBSERVED = "unobserved"
 PROTECTION_ORDER = (
     PROTECT_LOCKED,
     PROTECT_WATCHED,
+    PROTECT_QUEUED,
     PROTECT_MESSAGED,
     PROTECT_ADMIN,
     PROTECT_WROTE_TO_US,
@@ -156,13 +171,16 @@ PROTECTION_ORDER = (
 #: The protections that make a lock unnecessary: another rule already keeps the contact,
 #: so the lock says what MeshTerm says on its own (refer to :func:`covering_protection`).
 #:
-#: Two protections are not here. :data:`PROTECT_LOCKED` is the lock itself, which is the
-#: question and not an answer to it. :data:`PROTECT_UNOBSERVED` is **temporary, and it ends
-#: at the moment that it starts to matter**: it keeps a contact that MeshTerm never heard,
-#: and the first transmission from that node takes it away. A lock that only "never heard
-#: here" stands beside becomes the one protection of the node as soon as the node speaks.
-#: Each other protection is a fact that stays: a sent message, a stored admin password, a
-#: star, and a direct message in the transcript are all still true tomorrow.
+#: Three protections are not here. :data:`PROTECT_LOCKED` is the lock itself, which is the
+#: question and not an answer to it. The other two are **temporary**, and a lock is not.
+#: :data:`PROTECT_UNOBSERVED` ends at the moment that it starts to matter: it keeps a
+#: contact that MeshTerm never heard, and the first transmission from that node takes it
+#: away, so a lock that only "never heard here" stands beside becomes the one protection of
+#: the node as soon as the node speaks. :data:`PROTECT_QUEUED` ends when the outbox entry
+#: is delivered or given up, which can be in the next minute.
+#:
+#: Each protection that is here is a fact that stays: a sent message, a stored admin
+#: password, a star, and a direct message in the transcript are all still true tomorrow.
 COVERING_PROTECTIONS = (
     PROTECT_WATCHED,
     PROTECT_MESSAGED,
@@ -174,6 +192,7 @@ COVERING_PROTECTIONS = (
 PROTECTION_LABELS = {
     PROTECT_LOCKED: "locked",
     PROTECT_WATCHED: "watched",
+    PROTECT_QUEUED: "a message waits",
     PROTECT_MESSAGED: "you messaged",
     PROTECT_ADMIN: "admin login",
     PROTECT_WROTE_TO_US: "wrote to you",
@@ -317,6 +336,9 @@ class ContactSignals:
         has_admin: Whether admin credentials are stored for it.
         locked: Whether the user locked the contact, so that the sweep cannot archive it
             (refer to :meth:`~meshterm.core.contact_store.ContactStore.set_locked`).
+        queued: Whether a message to this contact waits in the outbox (refer to
+            :data:`PROTECT_QUEUED`). It is the one protection that MeshTerm can give and
+            take back in the same hour.
         muted: Whether the user silenced the node (refer to
             :class:`~meshterm.core.mute_store.MuteStore`). This is the one signal that
             takes points *off* a score, because it is the user saying that this node is not
@@ -341,6 +363,7 @@ class ContactSignals:
     watched: bool = False
     has_admin: bool = False
     locked: bool = False
+    queued: bool = False
     muted: bool = False
 
     @property
@@ -571,6 +594,7 @@ def protection_for(contact: Contact, signals: ContactSignals) -> str | None:
     claims = {
         PROTECT_LOCKED: signals.locked,
         PROTECT_WATCHED: signals.watched,
+        PROTECT_QUEUED: signals.queued,
         PROTECT_MESSAGED: signals.dm_outbound > 0,
         PROTECT_ADMIN: signals.has_admin,
         PROTECT_WROTE_TO_US: (signals.dm_inbound > 0 and is_direct_messageable(contact.node_type)),

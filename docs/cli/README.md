@@ -952,9 +952,10 @@ state the whole policy at once, so three rules hold:
   usage error and nothing is swept. There is no default.
 - **It needs a decision.** `--dry-run` reports what it would take. `--yes` takes it. One of
   the two is needed, and both together are a usage error.
-- **A protection always holds.** A contact that you locked, starred in the Watchtower, sent
-  a message to, store an admin password for, that wrote to you (a companion), or that
-  MeshTerm never heard is never swept, whatever the flags say.
+- **A protection always holds.** A contact that you locked, starred in the Watchtower, have
+  a message waiting for in the outbox, sent a message to, store an admin password for, that
+  wrote to you (a companion), or that MeshTerm never heard is never swept, whatever the
+  flags say.
 
 | Option | What it does |
 | --- | --- |

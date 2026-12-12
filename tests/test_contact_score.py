@@ -18,6 +18,7 @@ from meshterm.core.contact_score import (
     PROTECT_ADMIN,
     PROTECT_LOCKED,
     PROTECT_MESSAGED,
+    PROTECT_QUEUED,
     PROTECT_UNOBSERVED,
     PROTECT_WATCHED,
     PROTECT_WROTE_TO_US,
@@ -186,6 +187,7 @@ def test_protections_outrank_the_arithmetic() -> None:
 
     assert why(**_BASE, locked=True) == PROTECT_LOCKED
     assert why(**_BASE, watched=True) == PROTECT_WATCHED
+    assert why(**_BASE, queued=True) == PROTECT_QUEUED
     assert why(**_BASE, dm_outbound=1) == PROTECT_MESSAGED
     assert why(**_BASE, has_admin=True) == PROTECT_ADMIN
     assert why(**_BASE, dm_total=1) == PROTECT_WROTE_TO_US
@@ -194,6 +196,20 @@ def test_protections_outrank_the_arithmetic() -> None:
     assert why() == PROTECT_UNOBSERVED
     # Normal evidence and no claims: the score decides.
     assert why(**_BASE) is None
+
+
+def test_a_message_in_the_outbox_protects_its_recipient() -> None:
+    """A radio addresses a direct message through a contact row, so an archive stops it.
+
+    The courier writes an archived recipient back to the radio, because it cannot ask a
+    user who is not there. Without this protection the sweep and the courier would take
+    turns, one archiving the contact and the other adding it back. The protection explains
+    the row before "you messaged" does, because a message that waits says why the contact
+    matters now.
+    """
+    who = _contact("Somebody")
+    waiting = ContactSignals(node="a" * 12, **_BASE, queued=True, dm_outbound=3)
+    assert protection_for(who, waiting) == PROTECT_QUEUED
 
 
 def test_a_companion_that_wrote_to_us_is_protected_and_a_repeater_is_not() -> None:

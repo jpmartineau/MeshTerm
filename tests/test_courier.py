@@ -18,6 +18,7 @@ from rich.cells import cell_len
 from rich.text import Text
 
 from meshterm.core import exitcodes
+from meshterm.core.contact_store import ContactStore
 from meshterm.core.courier_store import DONE_CAP, QUEUED, CourierStore
 from meshterm.core.models import ChatMessage, Contact, utcnow
 from meshterm.core.watch_store import WatchStore
@@ -50,28 +51,79 @@ class _StubChat:
         return chat
 
 
+#: The public key of the radio under test. An archive stamp is the fact of one radio, so
+#: the contact store keeps it under this key.
+SELF = "dd" * 32
+
+
 class _StubDevice:
+    """A radio that holds a contact table and can refuse a write to it."""
+
+    def __init__(self, contacts: list[Contact], *, refuses: bool = False) -> None:
+        self.contacts = list(contacts)
+        self.added: list[str] = []
+        self._refuses = refuses
+
     async def get_contacts(self) -> list[Contact]:
-        return [CONTACT]
+        return list(self.contacts)
+
+    async def add_contact(self, contact: Contact) -> None:
+        if self._refuses:
+            raise RuntimeError("contact table full")
+        self.added.append(contact.name)
+        self.contacts.append(contact)
+
+
+class _StubDevState:
+    """The part of the device-state cache that the courier reads.
+
+    It merges the contacts that MeshTerm remembers into the table of the device, exactly as
+    the real cache does, so a contact that the radio forgot is still addressable here.
+    """
+
+    def __init__(self, ctx: _StubContext) -> None:
+        self._ctx = ctx
+        self.invalidated = 0
+
+    async def contacts(self) -> list[Contact]:
+        from meshterm.core.contact_store import merge_contacts
+
+        live = await self._ctx._device.get_contacts()
+        return merge_contacts(self._ctx.contact_store, SELF, live)
+
+    async def self_info(self) -> dict:
+        return {"public_key": SELF}
+
+    def invalidate_contacts(self) -> None:
+        self.invalidated += 1
 
 
 class _StubContext:
     """A minimal stand-in for :class:`~meshterm.context.AppContext`."""
 
-    def __init__(self, tmp_path: Path, outcomes: list[bool]) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        outcomes: list[bool],
+        *,
+        on_device: list[Contact] | None = None,
+        refuses: bool = False,
+    ) -> None:
         self.courier_store = CourierStore(tmp_path / "courier.json")
         self.watch_store = WatchStore(tmp_path / "watchtower.json")
+        self.contact_store = ContactStore(tmp_path / "contacts.json")
         self.chat = _StubChat(outcomes)
         self.is_connected = True
         self.log = logging.getLogger("test.courier")
-        self._device = _StubDevice()
+        self._device = _StubDevice([CONTACT] if on_device is None else on_device, refuses=refuses)
+        self.devstate = _StubDevState(self)
 
     async def device(self) -> _StubDevice:
         return self._device
 
 
-def _service(tmp_path: Path, outcomes: list[bool]) -> CourierService:
-    return CourierService(_StubContext(tmp_path, outcomes))
+def _service(tmp_path: Path, outcomes: list[bool], **kwargs) -> CourierService:  # noqa: ANN003
+    return CourierService(_StubContext(tmp_path, outcomes, **kwargs))
 
 
 # --- the store --------------------------------------------------------------------------
@@ -255,16 +307,90 @@ async def test_pass_attempts_at_most_one_entry(tmp_path: Path) -> None:
     assert [t for _n, t in ctx.chat.sent] == ["first", "second"]  # the oldest first
 
 
-async def test_unknown_contact_spends_no_budget(tmp_path: Path) -> None:
-    """A recipient that the device does not know yet stays queued, and the entry does not change."""
+async def test_unknown_contact_spends_no_budget(tmp_path: Path, caplog) -> None:  # noqa: ANN001
+    """A recipient that nothing can address stays queued, and the entry does not change.
+
+    The first pass that finds it says so at WARNING, because an entry that nothing can
+    deliver is a problem to read about. The passes after it say nothing: one every 30
+    seconds would fill the log with the same line.
+    """
     service = _service(tmp_path, [True])
     ctx = service._ctx
     entry = ctx.courier_store.queue("ff" * 6, "Stranger", "hello")
-    outcome = await service._attempt(ctx.courier_store.get(entry.ident))
-    assert outcome == "unknown contact"
+    with caplog.at_level(logging.WARNING, logger="test.courier"):
+        outcome = await service._attempt(ctx.courier_store.get(entry.ident))
+        assert outcome == "unknown contact"
+        assert sum("nothing holds a contact" in r.message for r in caplog.records) == 1
+        await service._attempt(ctx.courier_store.get(entry.ident))
+        assert sum("nothing holds a contact" in r.message for r in caplog.records) == 1
     settled = ctx.courier_store.get(entry.ident)
     assert settled.status == QUEUED and settled.attempts == 0
     assert ctx.chat.sent == []
+
+
+async def test_a_contact_that_only_meshterm_remembers_is_still_addressable(
+    tmp_path: Path,
+) -> None:
+    """A radio bridge with no firmware forgets its table, and the queue must still work.
+
+    The courier reads the merged list of the device-state cache, and not the contact table
+    of the radio. Before this it read the table, so a bridge that started again could
+    deliver nothing although MeshTerm listed the contact.
+    """
+    service = _service(tmp_path, [True], on_device=[])
+    ctx = service._ctx
+    ctx.contact_store.remember_all(SELF, [CONTACT])
+    entry = ctx.courier_store.queue(NODE, "Hub", "hello")
+
+    outcome = await service._attempt(ctx.courier_store.get(entry.ident))
+
+    assert outcome == "delivered"
+    assert ctx.chat.sent == [("Hub", "hello")]
+    assert ctx._device.added == []  # the send itself puts the row back, not the courier
+
+
+async def test_an_archived_recipient_is_written_back_to_the_radio(tmp_path: Path) -> None:
+    """A sweep must not stop a delivery, and the courier has no user to ask.
+
+    The store keeps an archived contact in full, so one write makes it addressable. The
+    courier says what it did in an alert, because the contact table of the radio changed
+    and nobody pressed anything. The archive stamp stays in the store: the next read of the
+    contacts finds the contact on the device and reports the return itself.
+    """
+    service = _service(tmp_path, [True], on_device=[])
+    ctx = service._ctx
+    ctx.contact_store.archive(SELF, CONTACT, when=1_700_000_000)
+    entry = ctx.courier_store.queue(NODE, "Hub", "hello")
+
+    outcome = await service._attempt(ctx.courier_store.get(entry.ident))
+
+    assert outcome == "delivered"
+    assert ctx._device.added == ["Hub"]
+    assert ctx.devstate.invalidated == 1
+    assert ctx.chat.sent == [("Hub", "hello")]
+    assert any("added back" in a.message for a in ctx.watch_store.alerts())
+    record = ctx.contact_store.archived(SELF)
+    assert record and record[0].archived_at == 1_700_000_000
+
+
+async def test_a_refused_write_leaves_the_entry_queued(tmp_path: Path) -> None:
+    """A full contact table refuses the write, and no budget is spent on it.
+
+    The refusal is raised, so *Send now* shows it in a dialog and a pass puts it in the
+    log. A try that could not transmit must not count against the retry budget.
+    """
+    service = _service(tmp_path, [True], on_device=[], refuses=True)
+    ctx = service._ctx
+    ctx.contact_store.archive(SELF, CONTACT, when=1_700_000_000)
+    entry = ctx.courier_store.queue(NODE, "Hub", "hello")
+
+    with pytest.raises(RuntimeError):
+        await service._attempt(ctx.courier_store.get(entry.ident))
+
+    settled = ctx.courier_store.get(entry.ident)
+    assert settled.status == QUEUED and settled.attempts == 0
+    assert ctx.chat.sent == []
+    assert service.in_flight(entry.ident) is False
 
 
 async def test_attempt_now_forces_a_send(tmp_path: Path) -> None:
