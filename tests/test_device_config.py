@@ -2101,7 +2101,7 @@ async def test_a_locked_contact_is_never_offered_to_the_sweep() -> None:
     ctx = SimpleNamespace(
         repo=_Repo(),
         log=logging.getLogger("test.lock"),
-        contact_store=SimpleNamespace(locked_keys=lambda dev: frozenset({"aa" * 32})),
+        contact_store=SimpleNamespace(locked_keys=lambda: frozenset({"aa" * 32})),
         watch_store=None,
         admin_store=None,
         devstate=SimpleNamespace(self_info=_self_info),
@@ -2273,12 +2273,12 @@ async def test_k_on_the_contacts_list_toggles_the_lock_in_place(tmp_path) -> Non
         return next(c for c in listed._choices() if c.value == alice).title.plain
 
     listed.handle("lock")
-    await _step_until_screen(session, lambda s: store.is_locked(dev, "aa" * 32))
+    await _step_until_screen(session, lambda s: store.is_locked("aa" * 32))
     await _step_until_screen(session, lambda s: alice_row().startswith("\U0001f512"))
     assert session.top is listed
 
     listed.handle("lock")
-    await _step_until_screen(session, lambda s: not store.is_locked(dev, "aa" * 32))
+    await _step_until_screen(session, lambda s: not store.is_locked("aa" * 32))
     await _step_until_screen(session, lambda s: not alice_row().startswith("\U0001f512"))
 
     listed.handle("escape")

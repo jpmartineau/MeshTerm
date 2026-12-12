@@ -548,10 +548,10 @@ def _can_lock(ctx: AppContext, self_key: str) -> bool:
 
 
 def _toggle_lock(ctx: AppContext, self_key: str, contact: Contact) -> None:
-    """Lock ``contact`` on this device, or unlock it when it is locked (^K)."""
+    """Lock ``contact``, or unlock it when it is locked (^K). The lock holds on each device."""
     store = ctx.contact_store
     dev_pub = self_key.lower().removeprefix("0x")
-    store.set_locked(dev_pub, contact, not store.is_locked(dev_pub, contact.public_key))
+    store.set_locked(dev_pub, contact, not store.is_locked(contact.public_key))
 
 
 def managed_keys(ctx: AppContext, contacts: list[Contact]) -> frozenset[str]:
@@ -575,9 +575,10 @@ def managed_keys(ctx: AppContext, contacts: list[Contact]) -> frozenset[str]:
 
 
 def _locked_keys(ctx: AppContext, self_key: str) -> frozenset[str]:
-    """The keys of the contacts locked on this device. These rows draw a padlock."""
+    """The keys of the locked nodes. These rows draw a padlock.
+
+    A lock holds for every device, so the answer names none. The list has no archived row,
+    so there is no archive mark here for a lock to meet.
+    """
     store = getattr(ctx, "contact_store", None)
-    dev_pub = (self_key or "").lower().removeprefix("0x")
-    if store is None or not dev_pub:
-        return frozenset()
-    return store.locked_keys(dev_pub)
+    return frozenset() if store is None else store.locked_keys()

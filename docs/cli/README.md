@@ -106,7 +106,7 @@ radios from two directories in the same shell.
 | `courier.json` | The outbox: queued messages, both waiting and finished. |
 | `admin.json` | The repeater-admin passwords that MeshTerm remembers. |
 | `devices.json` | The default companion that MeshTerm remembers, and each device that spoke the protocol correctly. |
-| `contacts.json`, `channels.json`, `settings.json` | The caches of each device. They hold what the radio last told MeshTerm, so a screen opens without a round trip to the radio. |
+| `contacts.json`, `channels.json`, `settings.json` | The caches of each device. They hold what the radio last told MeshTerm, so a screen opens without a round trip to the radio. `contacts.json` also holds what MeshTerm says about a contact: which contacts a sweep archived off each radio, and which nodes you locked. A lock is one claim about a node, so it holds on every radio. |
 | `adverts.json` | The clock of the weekly flood advert: when the advert was switched on, and when the week of each device began. |
 | `mutes.json`, `watchtower.json`, `remote.json` | The muted channels, the muted nodes, and the muted sender names. The watched nodes and their alerts. The remote-admin cache of each node, and the CLI history. |
 | `regions.json` | The regions that MeshTerm knows by name, and the repeaters that carry each region. Also the send scope of each channel, and the last answer of each repeater to "which regions do you carry?". MeshTerm uses this file to name the region of a scoped packet. |

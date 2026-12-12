@@ -402,7 +402,9 @@ async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list
             seen[folded] = seen.get(folded, 0) + 1
 
     store = getattr(ctx, "contact_store", None)
-    locked = store.locked_keys(self_key) if store is not None and self_key else frozenset()
+    # The locks hold for every device (refer to :mod:`meshterm.core.contact_store`), so a
+    # contact that the user locked on another radio is protected here too.
+    locked = store.locked_keys() if store is not None else frozenset()
     watch = getattr(ctx, "watch_store", None)
     admin = getattr(ctx, "admin_store", None)
     # A mute is the one signal that takes points off a score (refer to

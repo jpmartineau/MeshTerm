@@ -628,8 +628,8 @@ def _chat(cols: int, rows: int) -> Screen:
     alice = Contact(name="Alice", public_key="d4" + "0" * 62, key_prefix="d4e5f6a7")
     conv = Conversation(label="Alice", is_channel=False, contact=alice)
     store = SimpleNamespace(
-        is_locked=lambda dev, key: True,
-        locked_keys=lambda dev: frozenset({alice.public_key}),
+        is_locked=lambda key: True,
+        locked_keys=lambda: frozenset({alice.public_key}),
         archived_keys=lambda dev: frozenset(),
         archived=lambda dev: [],
     )

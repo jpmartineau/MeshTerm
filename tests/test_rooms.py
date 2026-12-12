@@ -949,7 +949,7 @@ def test_k_locks_the_author_of_a_post_and_the_lane_keeps_log_in(tmp_path) -> Non
     for _ in range(4):
         screen.handle("up")  # the oldest post, by Alice
     screen.handle("lock")
-    assert store.is_locked(dev, alice.public_key)
+    assert store.is_locked(alice.public_key)
     lane = screen.picocalc_lyra_lane
     assert (lane[1].opp_label, lane[1].opp_action) == ("Log in", "login")
 

@@ -40,12 +40,38 @@ to put the contact back. Thus an unarchive is one write. The chat screen already
 when the device rejects a send to an unknown recipient (refer to
 :class:`~meshterm.core.connection.ContactNotOnDeviceError`).
 
-A live contact can also be **locked**. This is the decision of the user that the contact
-stays. A locked contact is never a candidate for a sweep (refer to
-:data:`~meshterm.core.contact_score.PROTECT_LOCKED`), and its page does not offer Archive. The
-flag is in this store, not on the device, because the firmware has no such field. It is a
-statement of MeshTerm about the contact, kept next to the other statement that MeshTerm makes
-(the archive stamp). A device read never clears it.
+**An archived contact can come back without an unarchive.** The device is the authority on
+its own table: when a device read reports a contact that this store holds as archived, the
+contact has a device row again, and MeshTerm must say so. The radio added it from an advert
+(refer to the auto-add settings in :mod:`~meshterm.core.device_config`), or another program
+wrote it. :meth:`ContactStore.remember_all` then puts a
+:attr:`~RememberedContact.returned_at` stamp on the record and keeps the
+:attr:`~RememberedContact.archived_at` stamp next to it, so the record holds the whole
+story. The contact counts as live again from that moment, because it is. Before this, the
+new record from the device read simply replaced the old one, the archive stamp went away
+with no word, and the Archived list silently became shorter. Thus a sweep that the radio
+undid could not be seen at all.
+
+A contact can also be **locked**. This is the decision of the user that the contact stays. A
+locked contact is never a candidate for a sweep (refer to
+:data:`~meshterm.core.contact_score.PROTECT_LOCKED`), and its page does not offer Archive.
+The flag is in this store, not on the device, because the firmware has no such field. A
+device read never clears it.
+
+**A lock is one claim about a node, and it holds for every device.** An archive stamp belongs
+to a device, because the contact left *that* radio's table. A lock says "this node matters to
+me", which is true wherever you read the node. Thus the locks are one set at the top of the
+file, keyed by the public key of the node, and not a flag on a device's row. Before this, the
+locks of one radio did nothing on the next radio, and the same person had to be locked again
+on each one. The one-shot migration in :meth:`ContactStore._load` takes the union of the
+flags that each device's rows carried, and the next write stores only the set.
+
+A lock and an archive can meet now, where they could not before: a contact archived on one
+radio can be locked on a radio that still holds it. A surface that draws both marks resolves
+it, and the archive wins where the contact is archived (refer to
+:meth:`meshterm.ui.node_detail_screen.ContactPages.locked_keys`). The store refuses a lock on
+a contact that is archived on the device that you are looking at, which is where the user can
+see the state.
 
 Be careful with a radio bridge without firmware. Its contact table is only in RAM, and for
 this bridge, this store is the memory. An archive there removes the contact from the lists
@@ -60,6 +86,7 @@ occurs only when the set of contacts changes, and the write is atomic.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import ClassVar
@@ -109,13 +136,16 @@ class RememberedContact:
         lat: The last advertised latitude, if the node shared one.
         lon: The last advertised longitude, if the node shared one.
         archived_at: The Unix seconds when a sweep removed this contact from the device, or
-            ``None`` while it is a live contact. The store remembers an archived contact
+            ``None`` if no sweep ever took it. The store remembers an archived contact
             completely, but keeps it out of :func:`merge_contacts`. Thus the contact does not
             use a device slot, but MeshTerm does not forget it. With the stamp, a list can
-            show how long ago the contact went.
-        locked: Whether the user locked this contact against an archive. This is the state
-            of MeshTerm, not of the device. Thus :meth:`ContactStore.remember_all` keeps it
-            at each new read of the contact, and does not reset it.
+            show how long ago the contact went. The stamp stays after the contact comes
+            back, so the record keeps the whole story (refer to :attr:`returned_at`).
+        returned_at: The Unix seconds when a device read found this archived contact on the
+            device again, or ``None``. While it is set, the contact is **live**: the device
+            holds the row, so :attr:`archived` is false and :func:`merge_contacts` has
+            nothing to add. A new archive of the same contact starts a new record and
+            clears the stamp.
     """
 
     public_key: str
@@ -125,17 +155,29 @@ class RememberedContact:
     lat: float | None = None
     lon: float | None = None
     archived_at: int | None = None
-    locked: bool = False
+    returned_at: int | None = None
 
     #: The fields that this record once held and must never hold again with a different
     #: meaning (refer to :data:`meshterm.core.preferences.RETIRED` for the reason why a name
-    #: is never used again).
-    RETIRED: ClassVar[frozenset[str]] = frozenset()
+    #: is never used again). ``locked`` was a flag on each device's row, and a lock is one
+    #: claim about a node: it is :attr:`ContactStore.locked_keys` now, one set for every
+    #: device.
+    RETIRED: ClassVar[frozenset[str]] = frozenset({"locked"})
 
     @property
     def archived(self) -> bool:
-        """Whether a sweep removed this contact from the device, and the store kept it here."""
-        return self.archived_at is not None
+        """Whether a sweep took this contact off the device, and no device read brought it back.
+
+        This is the one test for "the device has no row for it": each list, the merge, and
+        the marks read it. A contact that came back is live again, whatever took it away
+        (refer to :attr:`returned_at`).
+        """
+        return self.archived_at is not None and self.returned_at is None
+
+    @property
+    def returned(self) -> bool:
+        """Whether this contact was archived and the device holds it again."""
+        return self.archived_at is not None and self.returned_at is not None
 
     @classmethod
     def from_contact(cls, contact: Contact) -> RememberedContact:
@@ -192,18 +234,39 @@ class ContactStore:
         """
         self._path = path
         self._devices: dict[str, dict[str, RememberedContact]] | None = None
+        self._locked: set[str] = set()
+        #: Whether the load took locks off the rows of a device (the one-shot migration).
+        #: The first access then writes the file once in the new shape.
+        self._migrated = False
 
     @property
     def _state(self) -> dict[str, dict[str, RememberedContact]]:
         """The map of device -> {contact key -> remembered contact}, read at the first access."""
-        if self._devices is None:
-            self._devices = self._load()
+        self._ensure_loaded()
+        assert self._devices is not None  # noqa: S101 - _ensure_loaded set it
         return self._devices
 
+    def _ensure_loaded(self) -> None:
+        """Read the file one time: the contacts of each device, and the locks of all of them."""
+        if self._devices is not None:
+            return
+        self._devices = self._load()
+        if self._migrated:
+            # The locks are one set at the top of the file now. The write happens one time,
+            # here, so that a session which only reads still leaves the file in the shape
+            # that it reads next time.
+            self._migrated = False
+            self._save()
+
     def _load(self) -> dict[str, dict[str, RememberedContact]]:
-        """Parse the file into the device map.
+        """Parse the file into the device map, and read the locks into :attr:`_locked`.
 
         The map is empty if the file is missing or corrupt.
+
+        A ``locked`` flag on the row of a device is the **old** shape of a lock (refer to
+        :attr:`RememberedContact.RETIRED`). The load takes the union of those flags, over
+        every device, into the one set of locked nodes. This is the one-shot migration: the
+        next write stores only the set, and nothing reads the flag again.
         """
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
@@ -211,6 +274,13 @@ class ContactStore:
             return {}
         if not isinstance(data, dict):
             return {}
+        stored = data.get("locked")
+        # A list, or nothing. A string here would otherwise read as its own characters.
+        self._locked = (
+            {key for key in (_norm(str(k)) for k in stored) if key}
+            if isinstance(stored, list)
+            else set()
+        )
         devices: dict[str, dict[str, RememberedContact]] = {}
         for pubkey, entries in (data.get("devices") or {}).items():
             if not isinstance(entries, list):
@@ -218,8 +288,12 @@ class ContactStore:
             contacts: dict[str, RememberedContact] = {}
             for entry in entries:
                 contact = _contact_from_json(entry)
-                if contact is not None:
-                    contacts[contact.public_key] = contact
+                if contact is None:
+                    continue
+                contacts[contact.public_key] = contact
+                if isinstance(entry, dict) and entry.get("locked") is True:
+                    self._locked.add(contact.public_key)
+                    self._migrated = True
             if contacts:
                 devices[_norm(str(pubkey))] = contacts
         return devices
@@ -229,7 +303,9 @@ class ContactStore:
         remembered = self._state.get(_norm(device_pubkey), {})
         return sorted(remembered.values(), key=lambda c: (c.name.lower(), c.public_key))
 
-    def remember_all(self, device_pubkey: str, contacts: list[Contact]) -> None:
+    def remember_all(
+        self, device_pubkey: str, contacts: list[Contact], *, when: int | None = None
+    ) -> list[RememberedContact]:
         """Store the contacts just read from a device, with an upsert by public key.
 
         The store keeps a contact that is new to the device, or one whose fields changed (a
@@ -238,29 +314,63 @@ class ContactStore:
         forgets never deletes what the device knew before. The store writes one time, and only
         if something changed.
 
+        A contact that this store holds as **archived** and that the device reports now has a
+        device row again. The record takes a :attr:`~RememberedContact.returned_at` stamp and
+        keeps its archive stamp, so the contact is live again and the store still knows that a
+        sweep took it. The method reports those contacts, so that the caller can say so.
+
         Args:
             device_pubkey: The public key of the device itself.
             contacts: The contacts just read from that device.
+            when: The Unix seconds of this read, for a return stamp. The current time by
+                default.
+
+        Returns:
+            The contacts that were archived and that this read found on the device again, in
+            the order of the read. Empty in the usual case.
         """
         dev = _norm(device_pubkey)
         if not dev:
-            return
+            return []
+        stamp = int(time.time()) if when is None else int(when)
         current = dict(self._state.get(dev, {}))
         changed = False
+        returned: list[RememberedContact] = []
         for contact in contacts:
             if not contact.public_key:
                 continue  # no key to address it: nothing to remember it by
             remembered = RememberedContact.from_contact(contact)
             known = current.get(remembered.public_key)
-            if known is not None and known.locked:
-                # The lock is ours, not the device's: a new read knows nothing about it.
-                remembered = replace(remembered, locked=True)
+            if known is not None and known.archived:
+                # The device is the authority on its own table: the row is there, so the
+                # contact is live. The archive stamp stays next to the new one.
+                remembered = replace(remembered, archived_at=known.archived_at, returned_at=stamp)
+                returned.append(remembered)
+            elif known is not None and known.returned:
+                # It came back in an earlier read. Keep both stamps, and do not move the
+                # return to the time of each read after it.
+                remembered = replace(
+                    remembered, archived_at=known.archived_at, returned_at=known.returned_at
+                )
             if known != remembered:
                 current[remembered.public_key] = remembered
                 changed = True
         if changed:
             self._state[dev] = current
             self._save()
+        return returned
+
+    def returned(self, device_pubkey: str) -> list[RememberedContact]:
+        """The archived contacts of this device that came back, the most recent return first.
+
+        A returned contact is live, so it is in the contact list and not in the Archived
+        list. This is the only place that can report the event.
+        """
+        remembered = self._state.get(_norm(device_pubkey), {}).values()
+        return sorted(
+            (c for c in remembered if c.returned),
+            key=lambda c: (-(c.returned_at or 0), c.name.lower()),
+        )
 
     def archived(self, device_pubkey: str) -> list[RememberedContact]:
         """The contacts archived from this device, the most recently archived first.
@@ -340,42 +450,57 @@ class ContactStore:
         self._save()
         return entry
 
-    def locked_keys(self, device_pubkey: str) -> frozenset[str]:
-        """The full keys (lowercase hex) of all the locked contacts on this device."""
-        remembered = self._state.get(_norm(device_pubkey), {}).values()
-        return frozenset(c.public_key for c in remembered if c.locked)
+    def locked_keys(self) -> frozenset[str]:
+        """The full keys (lowercase hex) of every locked node, on each device.
 
-    def is_locked(self, device_pubkey: str, contact_pubkey: str) -> bool:
-        """Whether one contact is locked against an archive on this device."""
-        entry = self._state.get(_norm(device_pubkey), {}).get(_norm(contact_pubkey))
-        return entry is not None and entry.locked
+        A lock is one claim about a node (refer to the module docstring), so this answer
+        names no device. A surface that also draws the archive resolves the two itself,
+        because a node can be archived on one radio and locked on another.
+        """
+        self._ensure_loaded()
+        return frozenset(self._locked)
+
+    def is_locked(self, contact_pubkey: str) -> bool:
+        """Whether this node is locked against an archive."""
+        key = _norm(contact_pubkey)
+        return bool(key) and key in self.locked_keys()
 
     def set_locked(self, device_pubkey: str, contact: Contact, locked: bool) -> None:
-        """Lock or unlock one contact, with an upsert for a contact that the store did not have.
+        """Lock or unlock one node. The lock holds for every device.
 
-        Only a live contact can be locked. The lock exists to keep a contact off the archive
-        path. Thus a lock on an archived contact makes a claim about a contact that is
-        already gone. The store writes only a real change.
+        Only a contact that the device holds can be locked. The lock exists to keep a contact
+        off the archive path, so a lock on a contact that a sweep already took makes a claim
+        about a contact that is gone from that radio. ``device_pubkey`` says which radio the
+        user is looking at, and it decides that one question. The lock itself is not the
+        device's. The store writes only a real change.
 
         Args:
-            device_pubkey: The public key of the device itself.
+            device_pubkey: The public key of the device that the user is looking at.
             contact: The contact to lock or unlock, addressed by its full key.
             locked: The state in which to leave it.
         """
         dev = _norm(device_pubkey)
-        if not dev or not contact.public_key:
-            return  # no key to address it: nothing to put the flag on
-        current = dict(self._state.get(dev, {}))
         key = _norm(contact.public_key)
-        known = current.get(key) or RememberedContact.from_contact(contact)
-        if known.archived or known.locked == locked:
+        if not dev or not key:
+            return  # no key to address it: nothing to make a claim about
+        known = self._state.get(dev, {}).get(key)
+        if known is not None and known.archived:
             return
-        current[key] = replace(known, locked=locked)
-        self._state[dev] = current
+        if (key in self._locked) == locked:
+            return
+        if locked:
+            self._locked.add(key)
+        else:
+            self._locked.discard(key)
         self._save()
 
     def forget(self, device_pubkey: str, contact_pubkey: str) -> None:
-        """Remove one remembered contact, and write only a real change."""
+        """Remove one remembered contact, and write only a real change.
+
+        The lock of the node goes with it, but only when no device remembers the node any
+        more. A lock is one claim for every device, so a delete on this radio must not take
+        the lock away from a radio that still holds the contact.
+        """
         dev = _norm(device_pubkey)
         contacts = self._state.get(dev)
         key = _norm(contact_pubkey)
@@ -386,14 +511,18 @@ class ContactStore:
             self._state[dev] = contacts
         else:
             del self._state[dev]
+        if not any(key in known for known in self._state.values()):
+            self._locked.discard(key)
         self._save()
 
     def _save(self) -> None:
-        """Write the full device map atomically.
+        """Write the locks and the full device map atomically.
 
-        If a crash occurs during the write, the old file stays.
+        If a crash occurs during the write, the old file stays. The locks go first, because
+        they belong to no device.
         """
         data = {
+            "locked": sorted(self._locked),
             "devices": {
                 pubkey: [
                     _contact_to_json(c)
@@ -401,7 +530,7 @@ class ContactStore:
                 ]
                 for pubkey, contacts in sorted(self._state.items())
                 if contacts
-            }
+            },
         }
         write_atomically(self._path, json.dumps(data, indent=2))
 
@@ -419,13 +548,18 @@ def _contact_to_json(contact: RememberedContact) -> dict:
         entry["lon"] = contact.lon
     if contact.archived_at is not None:
         entry["archived_at"] = contact.archived_at
-    if contact.locked:
-        entry["locked"] = True
+    if contact.returned_at is not None:
+        entry["returned_at"] = contact.returned_at
     return entry
 
 
 def _contact_from_json(entry: object) -> RememberedContact | None:
-    """Parse one stored contact entry, or ``None`` if it is malformed (no key or no name)."""
+    """Parse one stored contact entry, or ``None`` if it is malformed (no key or no name).
+
+    An old ``locked`` flag on the entry is not read here. It is a lock of the whole store
+    now, and :meth:`ContactStore._load` migrates it (refer to
+    :attr:`RememberedContact.RETIRED`).
+    """
     if not isinstance(entry, dict):
         return None
     pubkey = _norm(str(entry.get("public_key", "")))
@@ -440,7 +574,7 @@ def _contact_from_json(entry: object) -> RememberedContact | None:
         lat=_opt_float(entry.get("lat")),
         lon=_opt_float(entry.get("lon")),
         archived_at=_opt_int(entry.get("archived_at")),
-        locked=entry.get("locked") is True,
+        returned_at=_opt_int(entry.get("returned_at")),
     )
 
 

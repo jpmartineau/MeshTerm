@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -231,6 +232,33 @@ async def test_devstate_remembers_and_restores_forgotten_contacts(ctx) -> None:
     assert messageable <= still
 
 
+async def test_devstate_says_when_an_archived_contact_is_on_the_device_again(
+    ctx, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A read that finds an archived contact on the device reports it, and it is live again.
+
+    The radio can add a contact back from an advert, so the sweep is not always the last
+    word. The read is the only moment at which MeshTerm can see it.
+    """
+    device = await ctx.device()
+    alice = Contact(
+        name="Alice", public_key="ab" * 32, key_prefix="ab" * 6, node_type=NODE_TYPE_CHAT
+    )
+    device._contacts = [alice]
+    await ctx.devstate.contacts(force=True)
+    self_key = str((await ctx.devstate.self_info()).get("public_key") or "")
+    ctx.contact_store.archive(self_key, alice, when=1_700_000_000)
+    assert ctx.contact_store.archived_keys(self_key) == frozenset({"ab" * 32})
+
+    # The radio reports it again. The contact is live, and the log says what happened.
+    with caplog.at_level(logging.INFO):
+        restored = await ctx.devstate.contacts(force=True)
+    assert "ab" * 32 in {c.public_key for c in restored}
+    assert ctx.contact_store.archived_keys(self_key) == frozenset()
+    assert ctx.contact_store.returned(self_key)[0].archived_at == 1_700_000_000
+    assert any("on the device again" in r.getMessage() for r in caplog.records)
+
+
 async def test_devstate_merge_keeps_a_repeater_a_repeater(ctx) -> None:
     """A remembered repeater rebuilds with its type, so the DM filter still excludes it."""
     device = await ctx.device()
@@ -340,30 +368,90 @@ def test_a_lock_is_ours_and_survives_every_fresh_read_of_the_contact(tmp_path) -
     store = ContactStore(tmp_path / "contacts.json")
     alice = Contact(name="Alice", public_key="aa" * 32, key_prefix="aa" * 6)
     bob = Contact(name="Bob", public_key="bb" * 32, key_prefix="bb" * 6)
-    # A lock on a contact that the store did not know does an upsert, the same as archiving.
     store.set_locked(PUB_A, alice, True)
-    assert store.is_locked(PUB_A, "aa" * 32)
-    assert store.locked_keys(PUB_A) == frozenset({"aa" * 32})
+    assert store.is_locked("aa" * 32)
+    assert store.locked_keys() == frozenset({"aa" * 32})
 
     # A new read, with a rename, keeps the lock and changes the other fields.
     store.remember_all(PUB_A, [Contact(name="Alice II", public_key="aa" * 32), bob])
-    assert store.is_locked(PUB_A, "aa" * 32)
-    assert not store.is_locked(PUB_A, "bb" * 32)
+    assert store.is_locked("aa" * 32)
+    assert not store.is_locked("bb" * 32)
     assert [c.name for c in store.contacts(PUB_A)] == ["Alice II", "Bob"]
 
-    # The store writes the lock to the file, and the lock is only for the device that it was set on.
+    # The store writes the lock to the file, and no contact row carries it.
+    written = json.loads((tmp_path / "contacts.json").read_text(encoding="utf-8"))
+    assert written["locked"] == ["aa" * 32]
+    assert all("locked" not in row for rows in written["devices"].values() for row in rows)
+
     reloaded = ContactStore(tmp_path / "contacts.json")
-    assert reloaded.locked_keys(PUB_A) == frozenset({"aa" * 32})
-    assert reloaded.locked_keys("ff" * 32) == frozenset()
+    assert reloaded.locked_keys() == frozenset({"aa" * 32})
 
     reloaded.set_locked(PUB_A, alice, False)
-    assert ContactStore(tmp_path / "contacts.json").locked_keys(PUB_A) == frozenset()
+    assert ContactStore(tmp_path / "contacts.json").locked_keys() == frozenset()
+
+
+def test_a_lock_holds_on_every_device(tmp_path) -> None:  # noqa: ANN001
+    """A lock is one claim about a node, so each radio that holds the contact reads it.
+
+    An archive stamp belongs to the device that the contact left. A lock does not: the same
+    person is worth keeping on each radio, and locking them once said nothing on the next
+    one.
+    """
+    from meshterm.core.models import Contact
+
+    store = ContactStore(tmp_path / "contacts.json")
+    alice = Contact(name="Alice", public_key="aa" * 32, key_prefix="aa" * 6)
+    store.remember_all(PUB_A, [alice])
+    store.remember_all(PUB_B, [alice])
+    store.set_locked(PUB_A, alice, True)
+
+    assert store.locked_keys() == frozenset({"aa" * 32})
+    # The second device holds the same contact, and the lock answers for it as well.
+    assert store.is_locked("aa" * 32)
+    # The archive stays the business of one device.
+    store.archive(PUB_B, alice, when=1_700_000_000)
+    assert store.archived_keys(PUB_B) == frozenset({"aa" * 32})
+    assert store.archived_keys(PUB_A) == frozenset()
+    assert store.locked_keys() == frozenset({"aa" * 32})
+
+
+def test_the_old_per_device_locks_migrate_into_one_set(tmp_path) -> None:  # noqa: ANN001
+    """A file from before the global lock loads, and the next write keeps only the set.
+
+    The migration takes the union over every device, because each one was a claim that the
+    user made about a node, and the shape of the file is the only thing that changed.
+    """
+    path = tmp_path / "contacts.json"
+    path.write_text(
+        json.dumps(
+            {
+                "devices": {
+                    PUB_A: [
+                        {"public_key": "aa" * 32, "name": "Alice", "locked": True},
+                        {"public_key": "bb" * 32, "name": "Bob"},
+                    ],
+                    PUB_B: [{"public_key": "cc" * 32, "name": "Carol", "locked": True}],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = ContactStore(path)
+    assert store.locked_keys() == frozenset({"aa" * 32, "cc" * 32})
+    assert not store.is_locked("bb" * 32)
+
+    # The load writes the file one time in the new shape, with no flag left on a row.
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["locked"] == ["aa" * 32, "cc" * 32]
+    assert all("locked" not in row for rows in written["devices"].values() for row in rows)
+    assert ContactStore(path).locked_keys() == frozenset({"aa" * 32, "cc" * 32})
 
 
 def test_an_archived_or_keyless_contact_takes_no_lock(tmp_path) -> None:  # noqa: ANN001
-    """A contact that is archived or has no key takes no lock.
+    """A contact that is archived here, or that has no key, takes no lock.
 
-    The lock keeps a live contact off the archive path.
+    The lock keeps a contact off the archive path. The device in the call says which radio
+    the user is looking at, and that is the one whose archive can refuse the lock.
     """
     from meshterm.core.models import Contact
 
@@ -371,7 +459,60 @@ def test_an_archived_or_keyless_contact_takes_no_lock(tmp_path) -> None:  # noqa
     alice = Contact(name="Alice", public_key="aa" * 32, key_prefix="aa" * 6)
     store.archive(PUB_A, alice, when=1_700_000_000)
     store.set_locked(PUB_A, alice, True)
-    assert store.locked_keys(PUB_A) == frozenset()
+    assert store.locked_keys() == frozenset()
 
     store.set_locked(PUB_A, Contact(name="Ghost"), True)
-    assert store.locked_keys(PUB_A) == frozenset()
+    assert store.locked_keys() == frozenset()
+
+
+def test_a_delete_drops_the_lock_only_when_no_device_remembers_the_node(tmp_path) -> None:  # noqa: ANN001, E501
+    """A delete on one radio must not take the lock from a radio that still holds the node."""
+    from meshterm.core.models import Contact
+
+    store = ContactStore(tmp_path / "contacts.json")
+    alice = Contact(name="Alice", public_key="aa" * 32, key_prefix="aa" * 6)
+    store.remember_all(PUB_A, [alice])
+    store.remember_all(PUB_B, [alice])
+    store.set_locked(PUB_A, alice, True)
+
+    store.forget(PUB_A, "aa" * 32)
+    assert store.is_locked("aa" * 32)  # PUB_B still holds the contact
+
+    store.forget(PUB_B, "aa" * 32)
+    assert not store.is_locked("aa" * 32)  # nothing remembers it now
+
+
+def test_a_device_read_that_finds_an_archived_contact_says_that_it_came_back(tmp_path) -> None:  # noqa: ANN001, E501
+    """The device is the authority on its own table, and the record keeps the whole story.
+
+    The radio can add a contact back from an advert, so a sweep is not always the last word.
+    Before this, the new record replaced the archived one and the stamp went away with no
+    word, so the Archived list became shorter and nothing said why.
+    """
+    from meshterm.core.models import Contact
+
+    store = ContactStore(tmp_path / "contacts.json")
+    alice = Contact(name="Alice", public_key="aa" * 32, key_prefix="aa" * 6)
+    store.archive(PUB_A, alice, when=1_700_000_000)
+    assert store.archived_keys(PUB_A) == frozenset({"aa" * 32})
+
+    came_back = store.remember_all(PUB_A, [alice], when=1_700_086_400)
+    assert [c.name for c in came_back] == ["Alice"]
+    # It is live again, because the device holds the row.
+    assert store.archived(PUB_A) == []
+    assert store.archived_keys(PUB_A) == frozenset()
+    assert [c.public_key for c in merge_contacts(store, PUB_A, [alice])] == ["aa" * 32]
+    # The store still knows that a sweep took it, and when it came back.
+    record = store.returned(PUB_A)[0]
+    assert (record.archived_at, record.returned_at) == (1_700_000_000, 1_700_086_400)
+
+    # A later read does not move the return stamp, and reports nothing new.
+    assert store.remember_all(PUB_A, [alice], when=1_700_200_000) == []
+    assert store.returned(PUB_A)[0].returned_at == 1_700_086_400
+    reloaded = ContactStore(tmp_path / "contacts.json")
+    assert reloaded.returned(PUB_A)[0].returned_at == 1_700_086_400
+
+    # A new archive of the same contact starts the story again.
+    store.archive(PUB_A, alice, when=1_700_300_000)
+    assert store.returned(PUB_A) == []
+    assert store.archived(PUB_A)[0].archived_at == 1_700_300_000
