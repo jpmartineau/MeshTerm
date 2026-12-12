@@ -1195,6 +1195,10 @@ async def _resume_monitor(ctx: AppContext) -> Exception | None:
     # connection. They write to the radio only what the user keeps or saved for a site
     # (refer to meshterm.services.device_routes). Nothing is transmitted.
     await ctx.routes.start()
+    # The contact budget measures the room on the contact table of the radio at each
+    # connection. It only reads, unless its mode is ``auto`` (refer to
+    # meshterm.services.contact_budget). It never opens the device by itself.
+    await ctx.budget.start()
     if not ctx.settings.connect_on_start:
         return None
     failure: Exception | None = None

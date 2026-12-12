@@ -25,6 +25,14 @@ device, and MeshTerm keeps them. The flow, its ladder, and its preview are in
 :mod:`~meshterm.ui.sweep_screen`. Our node is pinned above the list and is never a
 candidate, because it is not in the contact table of the device.
 
+The row also carries the **proposal** of the contact budget. The budget service measures
+the room that is left at each connection (refer to
+:mod:`~meshterm.services.contact_budget`), and when the radio has less room than the user
+asked to keep, the row ends with the free slots in amber. Thus the row that makes room is
+the row that says how little is left, and MeshTerm needs no place of its own to say it. The
+row says nothing while there is room, and nothing at all on firmware that does not report
+how many contacts it holds.
+
 MeshTerm never hides what a sweep took. **View archived contacts** is directly under the
 archive action. It opens the archived list (refer to :mod:`~meshterm.ui.archived_screen`).
 This is its own screen, with the same lane layout, sorted on its own ``NAME · PLACE ·
@@ -132,6 +140,7 @@ class ContactsScreen(ContactListScreen):
         sort: ContactsSort,
         archived: int = 0,
         muted_count: int = 0,
+        slots_free: int | None = None,
         locked: frozenset[str] = frozenset(),
         locator: Locator | None = None,
         can_lock: bool = False,
@@ -162,6 +171,12 @@ class ContactsScreen(ContactListScreen):
                 zero, the screen adds the ``Muted nodes`` row and shows the count on it.
                 If it is zero, the screen draws no row, for the same reason as the archived
                 row above: a screen must not offer a way into an empty list.
+            slots_free: The free contact slots on the radio, when the contact budget found
+                the table with less room than the user asked to keep (refer to
+                :mod:`meshterm.services.contact_budget`). The ``Archive contacts`` row then
+                ends with the count in amber, which is the proposal of the ``propose`` mode:
+                the row that makes room says how little is left. ``None``, which is the
+                usual answer, adds nothing to the row.
             locked: The full keys (lowercase hex) of the contacts that are locked against
                 archiving. Each of those rows ends its name lane with a padlock.
             locator: The located nodes, for ^L: the map on the highlighted node (refer to
@@ -204,13 +219,16 @@ class ContactsScreen(ContactListScreen):
         lane = icon_lane(_TAIL_ICONS)
         tail: list = []
         if contacts:
+            sweep_label = marked_label("💾", "Archive contacts…", "", lane=lane)
+            if slots_free is not None:
+                # Amber, because it is a warning and not a count of what the row leads to
+                # (the two rows below use the muted style for that). The plural is written
+                # out: "1 slots free" on a radio with one slot left reads as a bug.
+                word = "slot" if slots_free == 1 else "slots"
+                sweep_label.append(f"  ·  {slots_free} {word} free", style="warn")
             tail = [
                 Separator(" "),
-                Choice(
-                    title=marked_label("💾", "Archive contacts…", "", lane=lane),
-                    value=_ARCHIVE,
-                    always_shown=True,
-                ),
+                Choice(title=sweep_label, value=_ARCHIVE, always_shown=True),
             ]
         if archived:
             tail = tail or [Separator(" ")]
@@ -428,6 +446,7 @@ async def open_contacts(
             sort,
             archived=_archived_count(ctx, self_key),
             muted_count=_muted_count(ctx),
+            slots_free=_slots_free(ctx),
             locked=_locked_keys(ctx, self_key),
             locator=locator,
             can_lock=_can_lock(ctx, self_key),
@@ -529,6 +548,23 @@ def _archived_count(ctx: AppContext, self_key: str) -> int:
     if store is None or not dev_pub:
         return 0
     return len(store.archived(dev_pub))
+
+
+def _slots_free(ctx: AppContext) -> int | None:
+    """The free contact slots on the radio, when the budget found the table tight.
+
+    It is a report of a measurement, and never a guess: the budget service measures at each
+    connection, and the number is ``None`` until it has (refer to
+    :mod:`meshterm.services.contact_budget`). Thus the row says nothing on firmware that
+    does not report a capacity, with the mode ``off``, and before the first connection
+    settles. It also says nothing while the radio has the room that the user asked to keep,
+    because then there is nothing to tell.
+    """
+    budget = getattr(ctx, "_budget", None)
+    report = getattr(budget, "last_report", None) if budget is not None else None
+    if report is None or not report.tight:
+        return None
+    return report.free
 
 
 def _muted_count(ctx: AppContext) -> int:

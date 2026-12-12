@@ -243,7 +243,8 @@ def _contacts(cols: int, rows: int) -> Screen:
         Contact(name="A Rather Long Repeater Name For Width", public_key=_HUB_KEY),
     ]
     # The archived count and the muted count are not zero, so the end of the list draws all
-    # three maintenance rows. This is its populated state, and the widest that the end of the
+    # three maintenance rows, and the contact budget found the table tight, so the sweep row
+    # carries its amber atom. This is its populated state, and the widest that the end of the
     # list gets. There is also a locked contact, so that its padlock must follow the glyph
     # contract of both platforms.
     # The highlight is on that contact, so the lane has ``Unlock`` on the Shift half of F2.
@@ -256,6 +257,7 @@ def _contacts(cols: int, rows: int) -> Screen:
         sort,
         archived=12,
         muted_count=2,
+        slots_free=2,
         locked=frozenset({"aa" * 32}),
         can_lock=True,
         # The locked contact is also a managed node: the mark column then holds the

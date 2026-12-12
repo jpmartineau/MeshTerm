@@ -2160,6 +2160,8 @@ tx_snr_tolerance_db          1                                     1            
 watch_silence_hours          12                                    12                                    Warn when a watched node goes quiet this long
 watch_alerts_kept            200                                   200                                   How many past alerts to keep
 name_overlap_days            7                                     7                                     Grey a name two nodes used within this many days
+contact_headroom             10                                    10                                    Free contact slots to keep on the radio; 0 switches the check off
+contact_sweep_mode           propose                               propose                               What to do when the contact table has less room than that
 place_source                 tiles_nominatim                       tiles_nominatim                       Where the place of a node comes from
 nominatim_url                https://nominatim.openstreetmap.org   https://nominatim.openstreetmap.org   The server that finds places by their boundaries
 map_view_fraction            0.5                                   0.5                                   Share of nodes to fit on screen; 1 shows them all

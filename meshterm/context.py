@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from .services.battery_service import BatteryService
     from .services.chat_service import ChatService
     from .services.clock_sync import ClockSync
+    from .services.contact_budget import ContactBudget
     from .services.courier import CourierService
     from .services.device_routes import RouteKeeper
     from .services.device_state import DeviceState
@@ -208,6 +209,7 @@ class AppContext:
     _places: PlaceService | None = field(default=None, init=False, repr=False)
     _site_suggest: SiteSuggester | None = field(default=None, init=False, repr=False)
     _routes: RouteKeeper | None = field(default=None, init=False, repr=False)
+    _budget: ContactBudget | None = field(default=None, init=False, repr=False)
     _devstate: DeviceState | None = field(default=None, init=False, repr=False)
     _basemap_source: BasemapSource | None = field(default=None, init=False, repr=False)
     _ui: Ui | None = field(default=None, init=False, repr=False)
@@ -546,6 +548,22 @@ class AppContext:
 
             self._routes = RouteKeeper(self)
         return self._routes
+
+    @property
+    def budget(self) -> ContactBudget:
+        """Return the contact-budget service of the session, and create it at first use.
+
+        The interactive session starts it with the other always-on services. Then it
+        measures the room on the contact table of the radio at each connection, and in
+        ``auto`` mode it makes room (refer to :mod:`meshterm.services.contact_budget`).
+        Scripted CLI runs never start it: there the caller states its own policy, with
+        ``meshterm contacts sweep``.
+        """
+        if self._budget is None:
+            from .services.contact_budget import ContactBudget
+
+            self._budget = ContactBudget(self)
+        return self._budget
 
     @property
     def battery(self) -> BatteryService:
@@ -983,6 +1001,8 @@ class AppContext:
             self.clock_sync.on_connected(self._device)
         if self._device is not None and self._routes is not None:
             self._routes.on_connected(self._device)
+        if self._device is not None and self._budget is not None:
+            self._budget.on_connected(self._device)
 
     async def _reconcile_channels(self) -> None:
         """Replay the remembered channels that the device does not report.
@@ -1135,6 +1155,8 @@ class AppContext:
             await self._site_suggest.aclose()
         if self._routes is not None:
             await self._routes.aclose()
+        if self._budget is not None:
+            await self._budget.aclose()
         if self._watchtower is not None:
             await self._watchtower.aclose()
         if self._clock_sync is not None:
