@@ -27,6 +27,7 @@ from meshterm.core.contact_score import (
     term_distance,
     term_grace,
     term_hops,
+    term_relay,
 )
 from meshterm.core.models import Contact
 
@@ -370,3 +371,46 @@ def test_a_lock_explains_a_contact_before_any_other_claim_on_it() -> None:
     """A lock means only "keep this one". Thus the preview gives it as the reason."""
     both = ContactSignals(node="a" * 12, **_BASE, locked=True, watched=True, dm_outbound=3)
     assert protection_for(both) == PROTECT_LOCKED
+
+
+def test_a_relay_that_carries_our_own_traffic_keeps_its_place() -> None:
+    """The relay bonus rewards a node on a route of ours, and it becomes smaller with age.
+
+    It is a bonus, and not a seventh term, because the statement "our traffic does not go
+    through this node" is true of each companion and of most repeaters. As a term it would
+    move the whole population to make one claim about a few nodes.
+    """
+    from meshterm.core.contact_score import DEFAULT_WEIGHTS as w
+
+    node = "a" * 12
+    # No evidence gives nothing. The bonus never counts against a contact.
+    assert term_relay(ContactSignals(node=node), w) == 0.0
+    # One recent use is worth a part of the bonus. Enough uses give all of it.
+    one = term_relay(ContactSignals(node=node, relay_uses=1, relay_age_days=0.0), w)
+    many = term_relay(
+        ContactSignals(node=node, relay_uses=int(w.relay_saturation) * 2, relay_age_days=0.0), w
+    )
+    assert 0.0 < one < many
+    assert many == w.relay
+    # The same evidence, left to age, is worth half of itself at the half life.
+    half = term_relay(
+        ContactSignals(
+            node=node, relay_uses=int(w.relay_saturation) * 2, relay_age_days=w.relay_half_life_days
+        ),
+        w,
+    )
+    assert half == w.relay / 2
+    stale = term_relay(
+        ContactSignals(node=node, relay_uses=int(w.relay_saturation) * 2, relay_age_days=1000.0), w
+    )
+    assert stale < one
+
+    # End to end: two repeaters with the same broadcast evidence, one of which carries our
+    # traffic. The sweep must not take the one that the mesh uses for us.
+    ranked = _by_name(
+        _rank(
+            ("Carries", {"relay_uses": 40, "relay_age_days": 1.0}),
+            ("Silent", {}),
+        )
+    )
+    assert ranked["Carries"].score > ranked["Silent"].score

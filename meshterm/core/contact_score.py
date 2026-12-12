@@ -40,6 +40,23 @@ history started) has no arrival time from which to decay. Thus it is protected c
 instead of punished because MeshTerm does not know it (refer to
 :data:`PROTECT_UNOBSERVED`).
 
+**One signal adds points: a relay that carries our own traffic.** The six terms measure
+what a node broadcasts, and what it is to us as a correspondent. None of them asks whether
+our own packets go **through** the node, or out to it. A repeater on the route of our
+messages is infrastructure that we depend on, and an archive of it costs the device route
+to each contact behind it, the admin reach, and the next trace. The evidence is our own and it is
+already stored: the hops that our traces walked, and the routes that our path discoveries
+found (:attr:`ContactSignals.relay_uses`). :attr:`ScoreWeights.relay` adds points for
+them, and the bonus decays with the age of the most recent one, because a route from last
+spring describes a topology that may be gone.
+
+It is a **bonus, and not a seventh term**, for the same reason that the newcomer grace is
+one. A term is an axis on which each contact has a position, and the median fills what
+cannot be measured there. But "our traffic does not go through this node" is true of each
+companion and of most repeaters. As a term it would move the whole population, and take
+weight from the six, to make one claim about a few nodes. A bonus moves only the nodes that
+earn it.
+
 **One signal takes points off: a mute.** Each term above rewards evidence that the node
 collected, and a mute is the opposite kind of fact. It is the user saying that this node is
 not wanted (JP, 2026-12-03), so an unlocked muted contact should be near the front of the
@@ -143,6 +160,14 @@ class ScoreWeights:
         hops: The weight of topological closeness (fewer relays are better).
         distance: The weight of geographic closeness. This is the least reliable term,
             because approximately half of a real mesh advertises no position at all.
+        relay: The bonus points for a node that carries our own traffic, at
+            :attr:`relay_saturation` uses and no age. It is large enough to lift a relay
+            that our messages ride on clear of the repeaters that only broadcast, and
+            small enough that a conversation (:attr:`dm`) still outranks it.
+        relay_saturation: The number of uses at which the relay bonus is whole.
+        relay_half_life_days: The half-life of the relay bonus, measured from the most
+            recent use. Two months: long enough that a relay keeps its value between
+            traces, and short enough that a route which stopped working fades.
         grace: The bonus points that a new contact starts with. They decay linearly to
             zero over :attr:`grace_days`. The bonus is large enough to put the contact
             above most of the field, because a newcomer has no evidence yet, and that is
@@ -177,6 +202,10 @@ class ScoreWeights:
     channel: float = 12.0
     hops: float = 10.0
     distance: float = 8.0
+
+    relay: float = 20.0
+    relay_saturation: float = 10.0
+    relay_half_life_days: float = 60.0
 
     grace: float = 25.0
     grace_days: float = 14.0
@@ -230,6 +259,14 @@ class ContactSignals:
             packet.
         distance_km: The great-circle distance from our node, or ``None`` when one of the
             two ends advertises no position.
+        relay_uses: How many times this node was a hop of a route of **our own**: a hop
+            that one of our traces walked, or a relay of a route that one of our path
+            discoveries found. A trace goes out to its target and comes back through it,
+            so a node that we traced *to* also counts, which is wanted: a node that we
+            probe is a node that we use. Zero is a real answer here, not an unknown,
+            because the relay bonus only ever adds (refer to :func:`term_relay`).
+        relay_age_days: The age in days of the most recent of those uses, or ``None`` when
+            the node carried nothing of ours.
         known_days: The age in days of the first time that MeshTerm heard this node, or
             ``None`` if it was never heard. :data:`PROTECT_UNOBSERVED` uses this ``None``.
         watched: Whether the node is starred in the Watchtower.
@@ -254,6 +291,8 @@ class ContactSignals:
     channel_attributed: bool = False
     hops: float | None = None
     distance_km: float | None = None
+    relay_uses: int = 0
+    relay_age_days: float | None = None
     known_days: float | None = None
     watched: bool = False
     has_admin: bool = False
@@ -416,6 +455,27 @@ def term_distance(signals: ContactSignals, midpoint_km: float | None) -> float |
     return 1.0 / (1.0 + max(0.0, signals.distance_km) / midpoint_km)
 
 
+def term_relay(signals: ContactSignals, weights: ScoreWeights) -> float:
+    """The bonus, in points, for a node that carries our own traffic.
+
+    The volume part saturates, as each count term does: the important difference is between
+    a relay that we used one time and one that we use, not between forty uses and four
+    hundred. The age part decays from the most recent use, because the evidence is a route
+    that worked then, and a mesh changes.
+
+    Returns ``0.0`` for a node that carried nothing of ours. That is the usual answer, and
+    it is a real one: a bonus that nobody earns moves nobody (refer to the module
+    docstring for why this is a bonus and not a term). A use whose date cannot be read
+    keeps all of its value, because the uses themselves are the evidence and a bonus must
+    not punish a node for a stamp that MeshTerm cannot parse.
+    """
+    if signals.relay_uses <= 0:
+        return 0.0
+    volume = _saturating(signals.relay_uses, weights.relay_saturation)
+    age = _decay(signals.relay_age_days, weights.relay_half_life_days)
+    return weights.relay * volume * (1.0 if age is None else age)
+
+
 def term_grace(signals: ContactSignals, weights: ScoreWeights) -> float:
     """The newcomer bonus, in points (not ``0..1``), which decays linearly to zero.
 
@@ -537,10 +597,10 @@ def rank_contacts(
 
     One pass calculates each term (and leaves the unknowns as ``None``). One pass fills the
     gaps of each term with the population median of that term. Then the function adds the
-    weighted sum and the grace, and takes off the penalty of a muted node. The percentile
-    uses the **whole** population, protected contacts included. The reason: they are real
-    contacts, and a rank that silently excludes them is not a rank against your contacts at
-    all.
+    weighted sum, the grace, and the relay bonus, and takes off the penalty of a muted
+    node. The percentile uses the **whole** population, protected contacts included. The
+    reason: they are real contacts, and a rank that silently excludes them is not a rank
+    against your contacts at all.
 
     Args:
         contacts: The contacts to rank (our node is not one of them).
@@ -590,6 +650,7 @@ def rank_contacts(
             + terms["hops"] * weights.hops
             + terms["distance"] * weights.distance
             + term_grace(sig, weights)
+            + term_relay(sig, weights)
             - (weights.muted_penalty if sig.muted else 0.0)
         )
         scores.append(total)

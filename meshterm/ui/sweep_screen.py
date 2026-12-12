@@ -366,9 +366,11 @@ def _rung_row(label: str, kept: int, archived: int, label_w: int) -> Text:
 async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list[ScoredContact]:
     """Collect all the signals of these contacts, and rank the contacts, strongest first.
 
-    The function does five grouped scans of the history
+    The function does six grouped scans of the history
     (:meth:`~meshterm.persistence.repository.Repository.contact_signals`) and one pass over
-    the channel transcript to attribute names. It also reads the three stores that hold the
+    the channel transcript to attribute names. One of the six reads what *we* transmitted:
+    the nodes that a route of ours went through, which earn the relay bonus (refer to
+    :func:`~meshterm.core.contact_score.term_relay`). It also reads the three stores that hold the
     explicit protections: the contacts that you locked, the stars of the Watchtower, and the
     remembered admin logins. It also reads the mutes, which are the one signal that lowers a
     score instead of raising it. The position of our node comes from the self-info of the

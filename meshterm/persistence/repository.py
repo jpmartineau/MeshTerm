@@ -2027,7 +2027,7 @@ class Repository:
 
         This is the evidence for the Contacts sweep (refer to
         :mod:`~meshterm.core.contact_score`). The method is set-based on purpose. For a
-        table of several hundred contacts, it does five grouped passes over the history,
+        table of several hundred contacts, it does six grouped passes over the history,
         instead of five queries for each contact. Thus the cost of the sweep follows the
         size of the database, not the size of the table that the sweep examines.
 
@@ -2046,6 +2046,10 @@ class Repository:
           latest message, matched by prefix. ``messages.peer`` has the width that the
           packet used for the address. This is not always the 12 hex digits that are the
           key of an observation (refer to :meth:`last_message_by_peer`).
+        * **The relay use**: how many times the node was a hop of a route of our own (a
+          trace that we walked, a path that we discovered), and when the most recent one
+          was. This is the only pass that reads what *we* sent, instead of what the node
+          broadcast.
         * **Channel messages**: attributed by the ``Name: `` prefix of a channel message,
           because a channel packet has no sender key. A name that two contacts have is
           attributed to neither contact. The caller marks these messages as not
@@ -2107,6 +2111,48 @@ class Repository:
             hops = [h for h in (row["path"] or "").split(",") if h]
             hop_counts.setdefault(row["node"], []).append(len(hops))
 
+        # -- the relay use: the hops of our own routes ---------------------------------
+        # Two sources, and both are traffic that we sent ourselves: the hops that a
+        # successful trace walked, and the relays of a route that a path discovery found.
+        # A trace hop is stored as a path **hash**, at the width that the command used, so
+        # it is matched as a prefix of a node id. A discovered route holds canonical ids,
+        # so it is matched exactly.
+        #
+        # A hash that fits more than one of the contacts credits **none** of them. A node
+        # is identified by its key here as everywhere else, and a bonus on the wrong
+        # repeater is worse than no bonus (refer to
+        # :func:`~meshterm.core.contact_score.term_relay`).
+        relay_uses: dict[str, int] = {}
+        relay_last: dict[str, str] = {}
+
+        def relay_hit(node: str, count: int, when: str | None) -> None:
+            """Add ``count`` uses to one node, and keep the latest date of them."""
+            relay_uses[node] = relay_uses.get(node, 0) + count
+            if when and (node not in relay_last or when > relay_last[node]):
+                relay_last[node] = when
+
+        for row in self._conn.execute(
+            "SELECT h.node AS hop, COUNT(*) AS n, MAX(t.created_at) AS last "
+            "FROM trace_hops h JOIN traces t ON t.id = h.trace_id "
+            "WHERE t.success = 1 AND h.node IS NOT NULL AND h.node != '' "
+            "GROUP BY h.node"
+        ):
+            hop = str(row["hop"]).lower().removeprefix("0x")
+            matched = [node for node in wanted if node.startswith(hop)]
+            if len(matched) == 1:
+                relay_hit(matched[0], int(row["n"] or 0), row["last"])
+        for row in self._conn.execute("SELECT route_json, discovered_at FROM discovered_paths"):
+            try:
+                route = json.loads(row["route_json"])
+            except (TypeError, ValueError):
+                continue  # a malformed row gives no evidence
+            if not isinstance(route, list):
+                continue
+            for hop in route:
+                node = str(hop).lower().removeprefix("0x")
+                if node in wanted:
+                    relay_hit(node, 1, row["discovered_at"])
+
         # -- direct messages: totals, our share, and the latest, matched by prefix ----
         dm_rows = self._conn.execute(
             "SELECT peer, COUNT(*) AS total, SUM(outbound) AS sent, "
@@ -2139,6 +2185,8 @@ class Repository:
                 dm_outbound=sent,
                 dm_age_days=age_days(latest),
                 hops=statistics.median(hops) if hops else None,
+                relay_uses=relay_uses.get(node, 0),
+                relay_age_days=age_days(relay_last.get(node)),
                 known_days=age_days(first),
             )
         return signals
