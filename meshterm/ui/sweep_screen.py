@@ -373,7 +373,9 @@ def _rung_row(label: str, kept: int, archived: int, label_w: int) -> Text:
     return row
 
 
-async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list[ScoredContact]:
+async def rank_for_sweep(
+    ctx: AppContext, contacts: list[Contact], self_key: str
+) -> list[ScoredContact]:
     """Collect all the signals of these contacts, and rank the contacts, strongest first.
 
     The function does six grouped scans of the history
@@ -388,6 +390,11 @@ async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list
     which are the one signal that lowers a score instead of raising it. The position of our
     node comes from the self-info of the device. On a device that advertises no position,
     the position is absent, and the distance term reads it as unknown for all contacts.
+
+    This is public because the scripted face needs the same ranking
+    (``meshterm contacts sweep``). One ranking, read by two faces: a rung that means one
+    thing in the menu and another on a command line would be a sweep that nobody can
+    check.
 
     Args:
         ctx: The shared application context.
@@ -484,7 +491,7 @@ async def archive_contacts(ctx: AppContext, self_key: str) -> int:
 
     async with ctx.ui.busy_overlay("Rating contacts"):
         contacts = await ctx.devstate.contacts()
-        ranked = await _rank(ctx, contacts, self_key)
+        ranked = await rank_for_sweep(ctx, contacts, self_key)
 
     sweepable = [scored for scored in ranked if not scored.protected]
     if not sweepable:
@@ -849,6 +856,87 @@ def _count_desc(n: int) -> str:
     return f"{n} contact{'' if n == 1 else 's'}"
 
 
+@dataclass(frozen=True)
+class SweepOutcome:
+    """What one sweep did to the device and to the store.
+
+    Attributes:
+        archived: How many contacts came off the device and were stored as archived. A
+            contact that the device did not hold any more counts here, because the sweep
+            wanted it gone and it is gone.
+        failed: How many could not be removed. The sweep goes on after one failure, so a
+            bad contact costs its own row and nothing more.
+        failures: The public key of each contact that could not be removed, lowercase. The
+            scripted face marks its own rows from this, so a caller reads which contact
+            needs attention and not only how many do.
+    """
+
+    archived: int = 0
+    failed: int = 0
+    failures: tuple[str, ...] = ()
+
+
+async def apply_sweep(
+    ctx: AppContext,
+    self_key: str,
+    victims: list[ScoredContact],
+    *,
+    advance: Callable[[], None] | None = None,
+) -> SweepOutcome:
+    """Remove each contact from the device and archive it here. This is the write itself.
+
+    It is one function for the two faces, because the order of the two writes is the whole
+    safety of the sweep: **the store write comes after each successful removal**, and not in
+    one batch at the end. Thus, if the sweep stops in the middle (an interrupt, a radio that
+    goes away), the state stays consistent, and each contact that is off the device is stored
+    as archived. A second implementation of this loop could archive a contact that is still
+    on the device, or drop one that is off it, and nothing would say so.
+
+    The removal is one command for each contact, local to the companion, with no LoRa
+    traffic. Thus it is not paced (refer to the single-transmission rule, which is about the
+    radio).
+
+    Args:
+        ctx: The shared application context.
+        self_key: The public key of the device (hex). The store keeps an archive stamp
+            under this key, because an archive is the fact of one radio.
+        victims: The contacts to archive, weakest first.
+        advance: Called one time for each contact, however the removal went. The menu
+            advances its progress bar with it. The scripted face passes nothing.
+
+    Returns:
+        The counts (refer to :class:`SweepOutcome`).
+    """
+    dev_pub = (self_key or "").lower().removeprefix("0x")
+    store = ctx.contact_store
+    device = await ctx.device()
+    stamp = int(time.time())
+    archived = 0
+    failures: list[str] = []
+    for scored in victims:
+        contact = scored.contact
+        try:
+            await device.remove_contact(contact)
+        except ContactNotOnDeviceError:
+            # The contact is already absent from the device. Thus the work of the sweep on
+            # the device is done, and the archive here is what removes the row. This is not
+            # a failure.
+            ctx.log.debug("archive: %s was not on the device; archiving ours", contact.name)
+        except Exception as exc:  # noqa: BLE001 - one bad removal must not stop the sweep
+            failures.append((contact.public_key or "").lower().removeprefix("0x"))
+            ctx.log.debug("archive: could not remove %s: %s", contact.name, exc)
+            continue
+        finally:
+            if advance is not None:
+                advance()
+        if store is not None and dev_pub:
+            store.archive(dev_pub, contact, when=stamp)
+        archived += 1
+    if archived:
+        ctx.devstate.invalidate_contacts()
+    return SweepOutcome(archived=archived, failed=len(failures), failures=tuple(failures))
+
+
 async def _sweep(
     ctx: AppContext,
     self_key: str,
@@ -903,29 +991,12 @@ async def _sweep(
 
     archived = failed = 0
     if victims:
-        device = await ctx.device()
-        stamp = int(time.time())
         with ctx.ui.progress("Archive contacts") as progress:
             task = progress.add_task("Archiving", total=len(victims))
-            for scored in victims:
-                contact = scored.contact
-                try:
-                    await device.remove_contact(contact)
-                except ContactNotOnDeviceError:
-                    # The contact is already absent from the device. Thus the work of the
-                    # sweep on the device is done, and the archive here is what removes the
-                    # row. This is not a failure.
-                    ctx.log.debug("archive: %s was not on the device; archiving ours", contact.name)
-                except Exception as exc:  # noqa: BLE001 - one bad removal must not stop the sweep
-                    failed += 1
-                    ctx.log.debug("archive: could not remove %s: %s", contact.name, exc)
-                    continue
-                finally:
-                    progress.advance(task)
-                if store is not None and dev_pub:
-                    store.archive(dev_pub, contact, when=stamp)
-                archived += 1
-        ctx.devstate.invalidate_contacts()
+            outcome = await apply_sweep(
+                ctx, self_key, victims, advance=lambda: progress.advance(task)
+            )
+        archived, failed = outcome.archived, outcome.failed
 
     and_locked = f" and locked {locked}" if locked else ""
     if not victims:

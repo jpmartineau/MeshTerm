@@ -2079,7 +2079,7 @@ async def test_a_locked_contact_is_never_offered_to_the_sweep() -> None:
 
     from meshterm.core.contact_score import PROTECT_LOCKED, ContactSignals
     from meshterm.core.models import Contact
-    from meshterm.ui.sweep_screen import _rank
+    from meshterm.ui.sweep_screen import rank_for_sweep
 
     contacts = [
         Contact(name="Kept", public_key="aa" * 32, key_prefix="aa" * 6),
@@ -2106,7 +2106,7 @@ async def test_a_locked_contact_is_never_offered_to_the_sweep() -> None:
         admin_store=None,
         devstate=SimpleNamespace(self_info=_self_info),
     )
-    ranked = {s.contact.name: s for s in await _rank(ctx, contacts, "cc" * 32)}
+    ranked = {s.contact.name: s for s in await rank_for_sweep(ctx, contacts, "cc" * 32)}
     assert ranked["Kept"].protection == PROTECT_LOCKED
     assert not ranked["Loose"].protected
 
