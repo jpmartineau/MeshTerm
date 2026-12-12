@@ -242,11 +242,11 @@ def _contacts(cols: int, rows: int) -> Screen:
         Contact(name="Alice", public_key="aa" * 32),
         Contact(name="A Rather Long Repeater Name For Width", public_key=_HUB_KEY),
     ]
-    # The archived count and the muted count are not zero, so the end of the list draws all
-    # three maintenance rows, and the contact budget found the table tight, so the sweep row
-    # carries its amber atom. This is its populated state, and the widest that the end of the
-    # list gets. There is also a locked contact, so that its padlock must follow the glyph
-    # contract of both platforms.
+    # The archived, muted, and locked counts are not zero, so the end of the list draws
+    # all four maintenance rows, and the contact budget found the table tight, so the sweep
+    # row carries its amber atom. This is its populated state, and the widest that the end
+    # of the list gets. There is also a locked contact, so that its padlock must follow the
+    # glyph contract of both platforms.
     # The highlight is on that contact, so the lane has ``Unlock`` on the Shift half of F2.
     screen = ContactsScreen(
         "Homestead",
@@ -257,6 +257,7 @@ def _contacts(cols: int, rows: int) -> Screen:
         sort,
         archived=12,
         muted_count=2,
+        locked_count=37,
         slots_free=2,
         locked=frozenset({"aa" * 32}),
         can_lock=True,
@@ -407,6 +408,45 @@ def _muted(cols: int, rows: int) -> Screen:
     ]
     sort = ContactsSort.from_name("name", SORT_COLUMNS, SORT_OPENS_ASCENDING)
     return MutedScreen(muted_rows(entries, {_HUB_KEY[:12]: 412}), 1, sort)
+
+
+def _locked(cols: int, rows: int) -> Screen:
+    from meshterm.core.contact_score import PROTECT_MESSAGED
+    from meshterm.core.locks import LockedNode
+    from meshterm.ui.contactlist import LOCKED_SORT_COLUMNS, LOCKED_SORT_OPENS_ASCENDING
+    from meshterm.ui.locked_screen import LockedScreen, locked_list_rows
+
+    heard = datetime(2026, 8, 31, 12, 0, tzinfo=timezone.utc)
+    when = int(datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc).timestamp())
+    # One lock of each state that the list can hold: a lock that another rule covers (the
+    # widest label), a lock that is the only thing keeping its contact, and a lock on a node
+    # that this radio does not hold as a contact. The last one draws the `○` of an
+    # unidentified node and `—` in each lane, so the three rows are the whole vocabulary.
+    # The covered lock also gives the screen its bulk row, which is its populated tail.
+    nodes = [
+        LockedNode(
+            key=_HUB_KEY,
+            contact=Contact(
+                name="A Rather Long Repeater Name For Width",
+                public_key=_HUB_KEY,
+                node_type=2,
+                last_seen=heard,
+            ),
+            locked_at=when,
+            covered_by=PROTECT_MESSAGED,
+        ),
+        LockedNode(
+            key="aa" * 32,
+            contact=Contact(name="Alice", public_key="aa" * 32, last_seen=heard),
+            locked_at=None,
+        ),
+        LockedNode(key="beef1234"),
+    ]
+    # The third lock holds no contact of this radio, so nothing here can measure a rule for
+    # it: the resolver leaves it with no covering rule, and the row draws `—` in each lane.
+    rows_ = locked_list_rows(nodes)
+    sort = ContactsSort.from_name("covered", LOCKED_SORT_COLUMNS, LOCKED_SORT_OPENS_ASCENDING)
+    return LockedScreen(rows_, 1, 1, sort)
 
 
 def _node_detail_mark() -> Text:
@@ -2244,6 +2284,7 @@ _ENTRIES: list[_Entry] = [
     _Entry("archive_preview_locking", _archive_preview_locking),
     _Entry("archived", _archived),
     _Entry("muted", _muted),
+    _Entry("locked", _locked),
     _Entry("node_detail", _node_detail),
     _Entry("node_detail_stranger", _node_detail_stranger),
     _Entry("node_detail_map", _node_detail_map),
@@ -2360,7 +2401,7 @@ _PREEXISTING_REGULAR_OVERFLOW: set[str] = set()
 #: go when the footer is full (``ContactListScreen.spare_hint_atoms``). ``archived``: the
 #: same list and the same hint (JP, 2026-11-03: "same behavior as contacts list").
 #: ``muted``: the same list again, and its verb is one cell wider than ``Enter open``.
-_SHEDS_ITS_HINT: set[str] = {"courier_outbox", "contacts", "archived", "muted"}
+_SHEDS_ITS_HINT: set[str] = {"courier_outbox", "contacts", "archived", "muted", "locked"}
 
 
 #: The specimens by name, for a test that needs one entry and not the whole sweep.

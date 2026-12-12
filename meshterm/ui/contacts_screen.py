@@ -49,6 +49,14 @@ that is not a contact has no row in this list at all, and a mute on a **name** h
 to make a row from. Those two can be seen in no other screen, and the one screen that shows
 them is also the one that undoes them. The row appears only while something is muted.
 
+The fourth row is **Locked contacts**, and it is there for the same reason again. A lock
+holds on every radio (refer to :class:`~meshterm.core.contact_store.ContactStore`), so a
+node that another radio locked has no row in the list above, and the padlocks in this list
+cannot show it. The screen also answers the question that no single row can: which of the
+locks MeshTerm would keep anyway, because you wrote to the node, you manage it, you starred
+it, or it wrote to you (refer to :mod:`~meshterm.ui.locked_screen`). The row appears only
+while something is locked.
+
 To remove *one* named contact for good belongs to that contact and not to the list. It is
 the last action on the Node detail page of the contact, where the user already looks at
 the node that the user wants to remove. That action is a real deletion. It goes to both
@@ -65,6 +73,7 @@ from typing import TYPE_CHECKING
 from ..core.mutes import Mutes, muted_entries, node_muted
 from .archived_screen import open_archived
 from .contactlist import CONTACTS_LANES, ContactListScreen, ContactRow
+from .locked_screen import open_locked
 from .menus import icon_lane, marked_label, splice_if_room
 from .muted_screen import open_muted
 from .sweep_screen import archive_contacts
@@ -85,16 +94,17 @@ YOU = ("you",)
 
 #: The sentinels of the tail of the contact list (different from each
 #: :class:`~meshterm.core.models.Contact` and from :data:`YOU`): the sweep, the way to what
-#: it already took, and the way to the nodes that the user silenced.
+#: it already took, the way to the nodes that the user silenced, and the way to the locks.
 _ARCHIVE = ("archive",)
 _ARCHIVED = ("archived",)
 _MUTED = ("muted",)
+_LOCKED = ("locked",)
 
 #: Each mark that a maintenance row of the tail starts with. MeshTerm measures the icon
 #: column over this set (refer to :func:`~meshterm.ui.menus.icon_lane`). The set is
 #: declared and not found from the rows. Thus the column has one width for the whole tail,
 #: for each of the two rows that a visit draws.
-_TAIL_ICONS = ("💾", "📂", "🙊")
+_TAIL_ICONS = ("💾", "📂", "🙊", "🔒")
 
 
 class ContactsScreen(ContactListScreen):
@@ -140,6 +150,7 @@ class ContactsScreen(ContactListScreen):
         sort: ContactsSort,
         archived: int = 0,
         muted_count: int = 0,
+        locked_count: int = 0,
         slots_free: int | None = None,
         locked: frozenset[str] = frozenset(),
         locator: Locator | None = None,
@@ -171,6 +182,10 @@ class ContactsScreen(ContactListScreen):
                 zero, the screen adds the ``Muted nodes`` row and shows the count on it.
                 If it is zero, the screen draws no row, for the same reason as the archived
                 row above: a screen must not offer a way into an empty list.
+            locked_count: The number of locked nodes, on each radio. If it is not zero, the
+                screen adds the ``Locked contacts`` row and shows the count on it (refer to
+                :mod:`~meshterm.ui.locked_screen`). If it is zero, the screen draws no row,
+                for the same reason as the two rows above.
             slots_free: The free contact slots on the radio, when the contact budget found
                 the table with less room than the user asked to keep (refer to
                 :mod:`meshterm.services.contact_budget`). The ``Archive contacts`` row then
@@ -247,6 +262,15 @@ class ContactsScreen(ContactListScreen):
             label = marked_label("🙊", "Muted nodes", "", lane=lane)
             label.append(f"  ·  {muted_count}", style="muted")
             tail.append(Choice(title=label, value=_MUTED, always_shown=True))
+        if locked_count:
+            # The fourth maintenance row, next to the mute row: both are claims that the
+            # user made about nodes, and both are undone in the screen that lists them. A
+            # lock holds on every radio, so a lock from another radio is in no other list
+            # here. The 🔒 is the mark that a locked row of the list above wears.
+            tail = tail or [Separator(" ")]
+            label = marked_label("🔒", "Locked contacts", "", lane=lane)
+            label.append(f"  ·  {locked_count}", style="muted")
+            tail.append(Choice(title=label, value=_LOCKED, always_shown=True))
         # The title counts both halves of the contacts of this device: those that are on it
         # and those that a sweep moved off it. If the frame is too narrow for the words, the
         # numbers stay and the words go (``Contacts · 198 + 123``).
@@ -446,6 +470,7 @@ async def open_contacts(
             sort,
             archived=_archived_count(ctx, self_key),
             muted_count=_muted_count(ctx),
+            locked_count=len(_locked_keys(ctx, self_key)),
             slots_free=_slots_free(ctx),
             locked=_locked_keys(ctx, self_key),
             locator=locator,
@@ -506,6 +531,15 @@ async def open_contacts(
                     # deliberate reset, for the one thing on this screen that the tail row
                     # itself states.
                     if await open_muted(ctx, prefix_bytes, contacts, counts):
+                        rebuild = True
+                        break
+                    continue
+                if chosen == _LOCKED:
+                    # The locked list nests above this screen, as the two lists above do.
+                    # An unlock changes no contact, so the rows here stay. But a padlock
+                    # has gone from a row and the count on this row is stale, so the screen
+                    # is built again: the same deliberate reset as the mute row.
+                    if await open_locked(ctx, self_key, prefix_bytes):
                         rebuild = True
                         break
                     continue

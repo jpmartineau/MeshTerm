@@ -74,6 +74,14 @@ fact about the radio), and the unobserved contact above. These contacts still ge
 and a rank, because they are real contacts and the percentile scale is the whole
 population. But the sweep never takes them.
 
+**A lock can say what MeshTerm already says.** The protections overlap on purpose, and the
+lock is the one that the user makes by hand. A user who locks each contact that the user
+recognizes soon holds locks on contacts that a rule keeps anyway, and those locks hide what
+the rule would do. :func:`covering_protection` asks the question without the lock, which is
+the only way to get an answer: the lock is the first protection, and it hides each other
+one behind it. The review of the locks reads it (refer to
+:mod:`~meshterm.ui.locked_screen`).
+
 **The score is never shown.** A raw ``47.3`` means nothing without the distribution that it
 came from. Instead, this module gives a screen a rank. The list comes back in order, and
 :attr:`~ScoredContact.percentile` puts one contact in the field. The percentile needs no
@@ -143,6 +151,23 @@ PROTECTION_ORDER = (
     PROTECT_ADMIN,
     PROTECT_WROTE_TO_US,
     PROTECT_UNOBSERVED,
+)
+
+#: The protections that make a lock unnecessary: another rule already keeps the contact,
+#: so the lock says what MeshTerm says on its own (refer to :func:`covering_protection`).
+#:
+#: Two protections are not here. :data:`PROTECT_LOCKED` is the lock itself, which is the
+#: question and not an answer to it. :data:`PROTECT_UNOBSERVED` is **temporary, and it ends
+#: at the moment that it starts to matter**: it keeps a contact that MeshTerm never heard,
+#: and the first transmission from that node takes it away. A lock that only "never heard
+#: here" stands beside becomes the one protection of the node as soon as the node speaks.
+#: Each other protection is a fact that stays: a sent message, a stored admin password, a
+#: star, and a direct message in the transcript are all still true tomorrow.
+COVERING_PROTECTIONS = (
+    PROTECT_WATCHED,
+    PROTECT_MESSAGED,
+    PROTECT_ADMIN,
+    PROTECT_WROTE_TO_US,
 )
 
 #: The UI text of each protection, keyed by the constants above.
@@ -555,6 +580,32 @@ def protection_for(contact: Contact, signals: ContactSignals) -> str | None:
         if claims[reason]:
             return reason
     return None
+
+
+def covering_protection(contact: Contact, signals: ContactSignals) -> str | None:
+    """Which other rule already keeps this contact, if the lock were not there.
+
+    This is the review of the locks (refer to :mod:`~meshterm.ui.locked_screen`). A user who
+    locks each contact that the user recognizes builds a list of claims, and MeshTerm learns
+    some of the same claims on its own: you wrote to that node, you manage it, you starred
+    it, or it wrote to you. The lock on such a contact holds nothing up. To see which locks
+    those are, the question must be asked **without** the lock, because a lock is itself the
+    first protection and it hides every answer behind it.
+
+    A protection that is not in :data:`COVERING_PROTECTIONS` is not an answer here. Refer to
+    that tuple for the reason why "never heard here" is left out.
+
+    Args:
+        contact: The contact to examine. Only its advert type is read.
+        signals: The collected evidence of the contact, with or without its lock.
+
+    Returns:
+        One of the ``PROTECT_*`` constants of :data:`COVERING_PROTECTIONS`, the most
+        deliberate first, or ``None`` when the lock is the only thing that keeps the
+        contact.
+    """
+    found = protection_for(contact, replace(signals, locked=False))
+    return found if found in COVERING_PROTECTIONS else None
 
 
 # -- the population pass ----------------------------------------------------------------

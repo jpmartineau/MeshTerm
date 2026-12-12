@@ -368,9 +368,10 @@ def test_a_lock_is_ours_and_survives_every_fresh_read_of_the_contact(tmp_path) -
     store = ContactStore(tmp_path / "contacts.json")
     alice = Contact(name="Alice", public_key="aa" * 32, key_prefix="aa" * 6)
     bob = Contact(name="Bob", public_key="bb" * 32, key_prefix="bb" * 6)
-    store.set_locked(PUB_A, alice, True)
+    store.set_locked(PUB_A, alice, True, when=1_700_000_000)
     assert store.is_locked("aa" * 32)
     assert store.locked_keys() == frozenset({"aa" * 32})
+    assert store.locked_at("aa" * 32) == 1_700_000_000
 
     # A new read, with a rename, keeps the lock and changes the other fields.
     store.remember_all(PUB_A, [Contact(name="Alice II", public_key="aa" * 32), bob])
@@ -378,13 +379,14 @@ def test_a_lock_is_ours_and_survives_every_fresh_read_of_the_contact(tmp_path) -
     assert not store.is_locked("bb" * 32)
     assert [c.name for c in store.contacts(PUB_A)] == ["Alice II", "Bob"]
 
-    # The store writes the lock to the file, and no contact row carries it.
+    # The store writes the lock and its time to the file, and no contact row carries it.
     written = json.loads((tmp_path / "contacts.json").read_text(encoding="utf-8"))
-    assert written["locked"] == ["aa" * 32]
+    assert written["locks"] == {"aa" * 32: 1_700_000_000}
     assert all("locked" not in row for rows in written["devices"].values() for row in rows)
 
     reloaded = ContactStore(tmp_path / "contacts.json")
     assert reloaded.locked_keys() == frozenset({"aa" * 32})
+    assert reloaded.locked_at("aa" * 32) == 1_700_000_000
 
     reloaded.set_locked(PUB_A, alice, False)
     assert ContactStore(tmp_path / "contacts.json").locked_keys() == frozenset()
@@ -440,11 +442,58 @@ def test_the_old_per_device_locks_migrate_into_one_set(tmp_path) -> None:  # noq
     assert store.locked_keys() == frozenset({"aa" * 32, "cc" * 32})
     assert not store.is_locked("bb" * 32)
 
-    # The load writes the file one time in the new shape, with no flag left on a row.
+    # The load writes the file one time in the new shape, with no flag left on a row. The
+    # time of each lock is unknown, because the old shape never stored one.
     written = json.loads(path.read_text(encoding="utf-8"))
-    assert written["locked"] == ["aa" * 32, "cc" * 32]
+    assert written["locks"] == {"aa" * 32: None, "cc" * 32: None}
     assert all("locked" not in row for rows in written["devices"].values() for row in rows)
     assert ContactStore(path).locked_keys() == frozenset({"aa" * 32, "cc" * 32})
+
+
+def test_a_list_of_locks_migrates_to_the_map_with_no_time_on_them(tmp_path) -> None:  # noqa: ANN001
+    """The ``locked`` list is the older shape of the global locks, and it loads.
+
+    The time of each lock is ``None`` and never the time of the migration. The user locked
+    those nodes before, and a store that wrote today there would say that the user locked
+    them today.
+    """
+    path = tmp_path / "contacts.json"
+    path.write_text(
+        json.dumps({"locked": ["AA" * 32, "0x" + "bb" * 32, ""], "devices": {}}),
+        encoding="utf-8",
+    )
+    store = ContactStore(path)
+    assert store.locked_keys() == frozenset({"aa" * 32, "bb" * 32})
+    assert store.locked_at("aa" * 32) is None
+    assert store.locks() == {"aa" * 32: None, "bb" * 32: None}
+
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["locks"] == {"aa" * 32: None, "bb" * 32: None}
+    assert "locked" not in written
+
+
+def test_a_lock_comes_off_a_contact_that_this_radio_archived(tmp_path) -> None:  # noqa: ANN001
+    """An unlock asks for no device and for no contact record, and it always comes off.
+
+    A lock can be made on one radio and the contact archived on another, so the two states
+    meet. The guard that refuses a *new* lock on an archived contact refused the unlock as
+    well, which left a claim that nothing could withdraw.
+    """
+    from meshterm.core.models import Contact
+
+    store = ContactStore(tmp_path / "contacts.json")
+    alice = Contact(name="Alice", public_key="aa" * 32, key_prefix="aa" * 6)
+    store.remember_all(PUB_B, [alice])
+    store.set_locked(PUB_B, alice, True, when=1_700_000_000)
+    # The other radio swept it. The lock stays, because a lock is not the device's.
+    store.archive(PUB_A, alice, when=1_700_000_100)
+    assert store.is_locked("aa" * 32)
+
+    assert store.unlock("aa" * 32) is True
+    assert store.locked_keys() == frozenset()
+    # A second unlock writes nothing and says so.
+    assert store.unlock("aa" * 32) is False
+    assert store.unlock("") is False
 
 
 def test_an_archived_or_keyless_contact_takes_no_lock(tmp_path) -> None:  # noqa: ANN001

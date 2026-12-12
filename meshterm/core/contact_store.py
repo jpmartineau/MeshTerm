@@ -60,18 +60,34 @@ device read never clears it.
 
 **A lock is one claim about a node, and it holds for every device.** An archive stamp belongs
 to a device, because the contact left *that* radio's table. A lock says "this node matters to
-me", which is true wherever you read the node. Thus the locks are one set at the top of the
+me", which is true wherever you read the node. Thus the locks are one entry at the top of the
 file, keyed by the public key of the node, and not a flag on a device's row. Before this, the
 locks of one radio did nothing on the next radio, and the same person had to be locked again
 on each one. The one-shot migration in :meth:`ContactStore._load` takes the union of the
-flags that each device's rows carried, and the next write stores only the set.
+flags that each device's rows carried, and the next write stores only that entry.
+
+**A lock carries the time when it was made.** The locks are a map of node key to that
+time, under the key ``locks``. The time is what makes a lock reviewable: a claim from last
+year about a node that nobody heard since is the first candidate to go (refer to
+:mod:`~meshterm.ui.locked_screen`). The time of a lock that MeshTerm made before it stored
+one is ``None``, which the review draws as ``—``. MeshTerm does not put the time of the
+migration there, because that would say that the user locked the node today.
+
+The old name of the whole set is ``locked``, a plain list of keys. It is a **retired** name
+(refer to :attr:`RememberedContact.RETIRED`, which retires the same word for the flag that
+each device's row carried before that). The load migrates a list that it finds, with no
+time on each lock, and the next write stores only the map. The name does not return in any
+shape. A list that loaded as a map, or a map that loaded as a list, would read the file of
+one version as the shape of another.
 
 A lock and an archive can meet now, where they could not before: a contact archived on one
 radio can be locked on a radio that still holds it. A surface that draws both marks resolves
 it, and the archive wins where the contact is archived (refer to
 :meth:`meshterm.ui.node_detail_screen.ContactPages.locked_keys`). The store refuses a lock on
 a contact that is archived on the device that you are looking at, which is where the user can
-see the state.
+see the state. An **unlock** has no such guard, and :meth:`ContactStore.unlock` asks for no
+device at all: it withdraws a claim instead of making one, and a claim that nothing can take
+off is the one state that must not exist.
 
 Be careful with a radio bridge without firmware. Its contact table is only in RAM, and for
 this bridge, this store is the memory. An archive there removes the contact from the lists
@@ -234,9 +250,13 @@ class ContactStore:
         """
         self._path = path
         self._devices: dict[str, dict[str, RememberedContact]] | None = None
-        self._locked: set[str] = set()
-        #: Whether the load took locks off the rows of a device (the one-shot migration).
-        #: The first access then writes the file once in the new shape.
+        #: Each locked node, by its key, with the Unix seconds when the lock was made.
+        #: ``None`` is a lock from before MeshTerm stored the time (refer to the module
+        #: docstring).
+        self._locks: dict[str, int | None] = {}
+        #: Whether the load read locks in an older shape (the one-shot migration): the
+        #: ``locked`` list of keys, or a flag on the rows of a device. The first access
+        #: then writes the file once in the shape that it reads next time.
         self._migrated = False
 
     @property
@@ -259,14 +279,15 @@ class ContactStore:
             self._save()
 
     def _load(self) -> dict[str, dict[str, RememberedContact]]:
-        """Parse the file into the device map, and read the locks into :attr:`_locked`.
+        """Parse the file into the device map, and read the locks into :attr:`_locks`.
 
         The map is empty if the file is missing or corrupt.
 
-        A ``locked`` flag on the row of a device is the **old** shape of a lock (refer to
-        :attr:`RememberedContact.RETIRED`). The load takes the union of those flags, over
-        every device, into the one set of locked nodes. This is the one-shot migration: the
-        next write stores only the set, and nothing reads the flag again.
+        There are two **old** shapes of a lock, and the load migrates both (refer to the
+        module docstring). A ``locked`` flag on the row of a device is the older of the
+        two: the load takes the union of those flags, over every device. A ``locked`` list
+        at the top is the newer one. Either way the lock holds and its time is unknown, and
+        the next write stores only the ``locks`` map.
         """
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
@@ -274,13 +295,23 @@ class ContactStore:
             return {}
         if not isinstance(data, dict):
             return {}
-        stored = data.get("locked")
+        self._locks = {}
+        stored = data.get("locks")
+        if isinstance(stored, dict):
+            for key, when in stored.items():
+                node = _norm(str(key))
+                if node:
+                    self._locks[node] = _opt_int(when)
+        legacy = data.get("locked")
         # A list, or nothing. A string here would otherwise read as its own characters.
-        self._locked = (
-            {key for key in (_norm(str(k)) for k in stored) if key}
-            if isinstance(stored, list)
-            else set()
-        )
+        if isinstance(legacy, list):
+            for key in legacy:
+                node = _norm(str(key))
+                if node and node not in self._locks:
+                    # The lock holds, and its time is unknown. The time of this load would
+                    # say that the user locked the node today.
+                    self._locks[node] = None
+                    self._migrated = True
         devices: dict[str, dict[str, RememberedContact]] = {}
         for pubkey, entries in (data.get("devices") or {}).items():
             if not isinstance(entries, list):
@@ -292,7 +323,7 @@ class ContactStore:
                     continue
                 contacts[contact.public_key] = contact
                 if isinstance(entry, dict) and entry.get("locked") is True:
-                    self._locked.add(contact.public_key)
+                    self._locks.setdefault(contact.public_key, None)
                     self._migrated = True
             if contacts:
                 devices[_norm(str(pubkey))] = contacts
@@ -458,41 +489,85 @@ class ContactStore:
         because a node can be archived on one radio and locked on another.
         """
         self._ensure_loaded()
-        return frozenset(self._locked)
+        return frozenset(self._locks)
 
     def is_locked(self, contact_pubkey: str) -> bool:
         """Whether this node is locked against an archive."""
         key = _norm(contact_pubkey)
         return bool(key) and key in self.locked_keys()
 
-    def set_locked(self, device_pubkey: str, contact: Contact, locked: bool) -> None:
-        """Lock or unlock one node. The lock holds for every device.
+    def locks(self) -> dict[str, int | None]:
+        """Each locked node, by its key, with the Unix seconds when the lock was made.
 
-        Only a contact that the device holds can be locked. The lock exists to keep a contact
-        off the archive path, so a lock on a contact that a sweep already took makes a claim
-        about a contact that is gone from that radio. ``device_pubkey`` says which radio the
-        user is looking at, and it decides that one question. The lock itself is not the
-        device's. The store writes only a real change.
+        The time is ``None`` for a lock that MeshTerm made before it stored one (refer to
+        the module docstring). This is the whole review (refer to
+        :mod:`~meshterm.ui.locked_screen`), so it names no device: a lock holds for every
+        device, and a node that one radio locked is in the list of them all.
+        """
+        self._ensure_loaded()
+        return dict(self._locks)
+
+    def locked_at(self, contact_pubkey: str) -> int | None:
+        """The Unix seconds when this node was locked, or ``None``.
+
+        ``None`` is the answer for a node that is not locked and for a lock whose time
+        MeshTerm does not have. The two are different states, and :meth:`is_locked`
+        separates them. A review that shows the time asks both.
+        """
+        return self.locks().get(_norm(contact_pubkey))
+
+    def set_locked(
+        self, device_pubkey: str, contact: Contact, locked: bool, *, when: int | None = None
+    ) -> None:
+        """Lock one node, or unlock it. The lock holds for every device.
+
+        Only a contact that the device holds can be **locked**. The lock exists to keep a
+        contact off the archive path, so a lock on a contact that a sweep already took makes
+        a claim about a contact that is gone from that radio. ``device_pubkey`` says which
+        radio the user is looking at, and it decides that one question. The lock itself is
+        not the device's. The store writes only a real change.
+
+        To **unlock** needs none of that, and this method does not ask for it: it removes a
+        claim instead of making one, so :meth:`unlock` does it from the key alone. Without
+        this, a lock on a contact that a sweep archived here could not be taken off at all,
+        because the same guard refused both halves.
 
         Args:
             device_pubkey: The public key of the device that the user is looking at.
             contact: The contact to lock or unlock, addressed by its full key.
             locked: The state in which to leave it.
+            when: The Unix seconds to stamp a new lock with. The current time by default.
         """
-        dev = _norm(device_pubkey)
         key = _norm(contact.public_key)
+        if not locked:
+            self.unlock(key)
+            return
+        dev = _norm(device_pubkey)
         if not dev or not key:
             return  # no key to address it: nothing to make a claim about
         known = self._state.get(dev, {}).get(key)
         if known is not None and known.archived:
             return
-        if (key in self._locked) == locked:
+        if key in self.locked_keys():
             return
-        if locked:
-            self._locked.add(key)
-        else:
-            self._locked.discard(key)
+        self._locks[key] = int(time.time()) if when is None else int(when)
         self._save()
+
+    def unlock(self, contact_pubkey: str) -> bool:
+        """Take the lock off one node, from its key alone. Return whether a lock went.
+
+        This is the review of the locks (refer to :mod:`~meshterm.ui.locked_screen`) and the
+        unlock half of :meth:`set_locked`. It asks for no device and for no contact record. A
+        lock is one claim about a node, and a claim that the user wants to withdraw must
+        always come off: a lock that nobody can find and nobody can undo is the state that
+        this method exists to make impossible.
+        """
+        key = _norm(contact_pubkey)
+        if not key or key not in self.locked_keys():
+            return False
+        del self._locks[key]
+        self._save()
+        return True
 
     def forget(self, device_pubkey: str, contact_pubkey: str) -> None:
         """Remove one remembered contact, and write only a real change.
@@ -512,7 +587,7 @@ class ContactStore:
         else:
             del self._state[dev]
         if not any(key in known for known in self._state.values()):
-            self._locked.discard(key)
+            self._locks.pop(key, None)
         self._save()
 
     def _save(self) -> None:
@@ -522,7 +597,7 @@ class ContactStore:
         they belong to no device.
         """
         data = {
-            "locked": sorted(self._locked),
+            "locks": {key: self._locks[key] for key in sorted(self._locks)},
             "devices": {
                 pubkey: [
                     _contact_to_json(c)
