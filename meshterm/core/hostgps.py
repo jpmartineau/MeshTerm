@@ -261,11 +261,20 @@ class GpsReader:
         port: The serial port of the receiver.
         baud: Its line speed.
         on_fix: What to call with each valid fix, as ``(latitude, longitude)`` in degrees.
+        bytes_read: How many bytes the port gave since it opened. ``0`` after some seconds
+            means that nothing is plugged into the port.
+        sentences: How many lines since it opened had the shape of an NMEA sentence. A
+            port that gives bytes but no sentence is almost always a line speed that does
+            not match the receiver. The count does not check the checksum, which
+            :func:`~meshterm.core.radionode.nmea_fix` does for a line that it turns into a
+            fix. It only tells apart NMEA from noise, and noise does not hold the shape.
     """
 
     port: str
     baud: int
     on_fix: Callable[[tuple[float, float]], None]
+    bytes_read: int = field(default=0, init=False)
+    sentences: int = field(default=0, init=False)
     _fd: int | None = field(default=None, init=False, repr=False)
     _pending: bytes = field(default=b"", init=False, repr=False)
 
@@ -313,6 +322,7 @@ class GpsReader:
             os.close(fd)
             raise
         self._fd, self._pending = fd, b""
+        self.bytes_read = self.sentences = 0  # each open counts what that open received
         _log.info("GPS on %s at %d baud", self.port, self.baud)
 
     def close(self) -> None:
@@ -357,10 +367,14 @@ class GpsReader:
         Args:
             chunk: The bytes that the port gave.
         """
+        self.bytes_read += len(chunk)
         *lines, self._pending = (self._pending + chunk).split(b"\n")
         if len(self._pending) > _NMEA_MAX:
             self._pending = b""
         for raw in lines:
-            fix = nmea_fix(raw.decode("ascii", "replace"))
+            line = raw.strip()
+            if line.startswith(b"$") and b"*" in line:
+                self.sentences += 1
+            fix = nmea_fix(line.decode("ascii", "replace"))
             if fix is not None:
                 self.on_fix(fix)

@@ -388,6 +388,17 @@ The log of MeshTerm says what happened. Read it on the **Log** page, or in
   owns the port. This is the paragraph above.
 - **"no write permission"** means that your user is not in the `gpio` group. The system
   of the Cardputer Zero puts the first user in that group. Run `groups` to check.
-- **Nothing in the log, and no fix** usually means the wrong line speed, or a receiver
-  that sits indoors. M5Stack's Unit GPS v1.1 sends at 115200 baud, which is what MeshTerm
-  uses for this port.
+- **"nothing answered"** means that the port is live and empty. Check that the unit is
+  pushed fully into the side port, and that its cable is not damaged.
+- **"gave N bytes and no NMEA sentence"** means that something answered and it is not a
+  GPS at this speed. MeshTerm reads this port at 115200 baud, which is what M5Stack's Unit
+  GPS v1.1 sends.
+- **"answers and has no fix yet"** means that the receiver works and the sky does not. In
+  the open air the first fix usually takes approximately one minute. Indoors, and behind
+  coated window glass, it may never come.
+
+A ceramic patch antenna points in one direction. The flat face of the unit must look up at
+open sky. On its side, or face-down on a table, it loses most of its signal.
+
+One message is normal and is not a fault. The receiver reports `ANTENNA OPEN` in a `$GPTXT`
+sentence whenever it uses a passive antenna, and the antenna of this unit is passive.

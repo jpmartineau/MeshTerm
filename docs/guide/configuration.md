@@ -155,6 +155,20 @@ on the side port cannot both work. MeshTerm writes one line in the log and leave
 alone. The log also says when this machine has no receiver that MeshTerm knows, and what
 to write in `config.toml`.
 
+### What the log says about a port
+
+MeshTerm opens the port that you named, or the port of a board that it knows, whether or
+not a receiver is on it. So a port that opens proves nothing. Twenty seconds later,
+MeshTerm writes one line that says what the port gave:
+
+| The log says | What it means | What to do |
+| --- | --- | --- |
+| nothing answered | The port is live and empty | Check the cable and the receiver |
+| gave N bytes and no NMEA sentence | Something answered, and it is not a GPS at this speed | Correct `baud` in the `[gps]` table |
+| answers and has no fix yet | The receiver works, and the sky does not | Take it outside, with its antenna facing up |
+
+MeshTerm says nothing more once a fix arrives, because the location writes are the report.
+
 ## Adding a radio on the SPI bus
 
 Some boards put the LoRa chip directly on the SPI bus of the computer, with no firmware in

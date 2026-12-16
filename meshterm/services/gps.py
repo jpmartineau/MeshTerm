@@ -81,6 +81,12 @@ RECONCILE_S = 5.0
 #: Neither changes in five seconds, and the log gets one line for each try.
 RETRY_S = 60.0
 
+#: How long a port that opened gets to prove that a receiver is on it, before the service
+#: says in the log what it got. A receiver sends some sentences each second, so a port that
+#: is still silent after this time has nothing on it. The time is generous, because a
+#: receiver that is still starting up must not read as an absent one.
+QUIET_S = 20.0
+
 
 class GpsService:
     """Owns the GPS receiver of this computer, and the location writes that it causes.
@@ -106,11 +112,14 @@ class GpsService:
         self._written: tuple[float, float] | None = None
         self._written_at = 0.0
         self._failed_at = 0.0
+        self._opened_at = 0.0
         # The log says one time that a node owns the port, and one time that this machine
         # has no receiver. Each pass finds the same fact, and a line each five seconds
-        # says nothing new.
+        # says nothing new. The third flag is per open, because what a port gave is a fact
+        # about that open, and a receiver that is plugged back in deserves a new answer.
         self._told_owned = False
         self._told_absent = False
+        self._told_quiet = False
 
     @property
     def active(self) -> bool:
@@ -171,6 +180,7 @@ class GpsService:
         if not self.running:
             self._open()
         if self.running:
+            self._report_what_the_port_gave()
             await self._write_if_due()
 
     # --- the receiver ------------------------------------------------------------------
@@ -235,8 +245,56 @@ class GpsService:
             raise
         self._reader = reader
         self._failed_at = 0.0
+        self._opened_at = time.monotonic()
+        self._told_quiet = False
         where = f" ({spec.name})" if spec.name else ""
         self._ctx.log.info("GPS service: reading %s%s at %d baud", spec.port, where, spec.baud)
+
+    def _report_what_the_port_gave(self) -> None:
+        """Say in the log what the open port gave, one time for each open.
+
+        A port that opens proves nothing. MeshTerm powers the port of a board that it
+        knows, and opens it, whether or not a receiver is plugged in. Without this line, a
+        user whose receiver is absent or whose line speed is wrong gets silence, and
+        nothing in the log to act on. Three answers are possible, and they need three
+        different actions:
+
+        - **No bytes at all.** Nothing is on the port.
+        - **Bytes, but no sentence.** Something is on the port, and it does not talk NMEA
+          at this speed. A line speed that does not match the receiver gives exactly this.
+        - **Sentences, but no fix.** The receiver works, and it has no fix yet. That is
+          normal indoors, and the line only says so, because the user who sees the two
+          lines above must be able to tell this case from them.
+        """
+        reader = self._reader
+        if self._told_quiet or reader is None:
+            return
+        if time.monotonic() < self._opened_at + QUIET_S:
+            return
+        self._told_quiet = True
+        if reader.bytes_read == 0:
+            self._ctx.log.warning(
+                "GPS service: nothing answered on %s after %.0f s. Check that the receiver "
+                "is plugged in",
+                reader.port,
+                QUIET_S,
+            )
+        elif reader.sentences == 0:
+            self._ctx.log.warning(
+                "GPS service: %s gave %d bytes and no NMEA sentence. The line speed of "
+                "%d does not match the receiver",
+                reader.port,
+                reader.bytes_read,
+                reader.baud,
+            )
+        elif self._fix is None:
+            self._ctx.log.info(
+                "GPS service: the receiver on %s answers (%d sentences) and has no fix "
+                "yet. Outdoors the first fix takes approximately one minute, and indoors "
+                "it may never come",
+                reader.port,
+                reader.sentences,
+            )
 
     def _close(self) -> None:
         """Close the receiver and put the board switches back. Idempotent."""

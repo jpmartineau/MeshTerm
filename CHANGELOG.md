@@ -36,6 +36,11 @@ version.
   side port and the header that a Cap goes on are the same serial port, and each Cap
   carries a GPS of its own. MeshTerm never opens a port that the node of a radio already
   reads, so with a Cap fitted it leaves the side port alone and uses the GPS of the Cap.
+  MeshTerm also says in the log what the port gave, twenty seconds after it opens it: that
+  nothing answered, that something answered which is not a GPS at that speed, or that the
+  receiver works and has no fix yet. A port that opens proves nothing by itself, and
+  without those lines a receiver that is absent and one at the wrong speed look the same.
+
   This needs Linux or macOS. Refer to
   [Configuring MeshTerm](docs/guide/configuration.md#a-gps-on-this-computer) and
   [the Cardputer Zero manual](docs/devices/cardputer-zero.md#a-gps-on-the-side-port).

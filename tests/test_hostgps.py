@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -388,3 +389,114 @@ def test_a_board_with_no_receiver_asks_for_a_config_table(tmp_path: Path) -> Non
     assert any("config.toml" in line for line in told)
     service._open()
     assert len(told) == 1, "each pass finds the same fact, and says it one time"
+
+
+# --- what an open port gave ----------------------------------------------------------------
+
+
+def test_the_reader_counts_what_the_port_gave() -> None:
+    """The service reads these two counts to tell an absent receiver from a wrong speed."""
+    reader, _fixes = _reader()
+    reader.feed(NO_FIX)
+    assert reader.bytes_read == len(NO_FIX)
+    assert reader.sentences == 3
+    reader.feed(b"\x00\xff\xfe noise with no shape\n")
+    assert reader.sentences == 3, "noise does not hold the shape of a sentence"
+
+
+def test_a_sentence_with_a_broken_checksum_still_counts_as_a_sentence() -> None:
+    """The count tells NMEA from noise. A lost byte is NMEA, and the fix parser drops it."""
+    reader, fixes = _reader()
+    reader.feed(FIX_GGA.replace(b"*55", b"*56"))
+    assert reader.sentences == 1
+    assert fixes == []
+
+
+def _told(service: GpsService, ctx: Any) -> list[str]:
+    """Record what the service writes to the log, and return the growing list."""
+    lines: list[str] = []
+
+    def write(message: str, *args: Any) -> None:
+        lines.append(message % args if args else message)
+
+    ctx.log.info = write
+    ctx.log.warning = write
+    return lines
+
+
+def _opened(service: GpsService, reader: Any, *, waited: float = 30.0) -> None:
+    """Put the service in the state of a port that opened ``waited`` seconds ago."""
+    service._reader = reader
+    service._opened_at = time.monotonic() - waited
+    service._told_quiet = False
+
+
+def test_a_port_that_gave_nothing_says_that_nothing_is_plugged_in(tmp_path: Path) -> None:
+    """MeshTerm opens the port of a board that it knows, whether or not a receiver is there."""
+    service, ctx = _service(tmp_path)
+    lines = _told(service, ctx)
+    reader, _fixes = _reader()
+    _opened(service, reader)
+    service._report_what_the_port_gave()
+    assert len(lines) == 1
+    assert "nothing answered" in lines[0]
+    assert "plugged in" in lines[0]
+
+
+def test_a_port_that_gave_noise_names_the_line_speed(tmp_path: Path) -> None:
+    """Something is on the port, and it does not talk NMEA at this speed."""
+    service, ctx = _service(tmp_path)
+    lines = _told(service, ctx)
+    reader, _fixes = _reader()
+    reader.feed(b"\x00\xff\xfe\x80 not NMEA at all\n")
+    _opened(service, reader)
+    service._report_what_the_port_gave()
+    assert len(lines) == 1
+    assert "no NMEA sentence" in lines[0]
+    assert "9600" in lines[0], "the line that the user must correct names the speed"
+
+
+def test_a_receiver_that_answers_with_no_fix_says_so(tmp_path: Path) -> None:
+    """The user who sees the two warnings above must be able to tell this case from them."""
+    service, ctx = _service(tmp_path)
+    lines = _told(service, ctx)
+    reader, _fixes = _reader()
+    reader.feed(NO_FIX)
+    _opened(service, reader)
+    service._report_what_the_port_gave()
+    assert len(lines) == 1
+    assert "answers" in lines[0]
+    assert "no fix yet" in lines[0]
+
+
+def test_a_receiver_with_a_fix_says_nothing(tmp_path: Path) -> None:
+    """A receiver that works needs no line. The write of the location is the report."""
+    service, ctx = _service(tmp_path)
+    lines = _told(service, ctx)
+    reader, _fixes = _reader()
+    reader.feed(FIX_GGA)
+    service._take((45.5, -73.6))
+    _opened(service, reader)
+    service._report_what_the_port_gave()
+    assert lines == []
+
+
+def test_the_port_gets_time_before_the_service_judges_it(tmp_path: Path) -> None:
+    """A receiver that is still starting up must not read as an absent one."""
+    service, ctx = _service(tmp_path)
+    lines = _told(service, ctx)
+    reader, _fixes = _reader()
+    _opened(service, reader, waited=1.0)
+    service._report_what_the_port_gave()
+    assert lines == [], "one second is not long enough to call a port empty"
+
+
+def test_the_port_is_judged_one_time_for_each_open(tmp_path: Path) -> None:
+    """Each pass finds the same fact, and a line each five seconds says nothing new."""
+    service, ctx = _service(tmp_path)
+    lines = _told(service, ctx)
+    reader, _fixes = _reader()
+    _opened(service, reader)
+    service._report_what_the_port_gave()
+    service._report_what_the_port_gave()
+    assert len(lines) == 1
