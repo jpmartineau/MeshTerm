@@ -294,6 +294,17 @@ _COLOR_DEPTH_CHOICES: dict[str, str] = {
     "16": "16",
 }
 
+#: How MeshTerm decides to draw the powerline glyphs (the path chips and the rounded caps).
+#: ``auto`` reads the font of the terminal (:func:`meshterm.ui.termfont.powerline_support`).
+#: ``full`` and ``off`` are for the user who knows the font when MeshTerm cannot read it,
+#: for example over SSH, where the font is on the far client. ``MESHTERM_POWERLINE`` has
+#: priority over this value for one run.
+_POWERLINE_CHOICES: dict[str, str] = {
+    "auto": "auto",
+    "full": "full",
+    "off": "off",
+}
+
 #: What MeshTerm can offer when it starts in a console that cannot draw it. MeshTerm reads
 #: this value only on the classic Windows console. That console is the only host with no
 #: font fallback of its own.
@@ -836,6 +847,19 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         # that MeshTerm cannot prove to do better keeps exactly what it had.
         default="auto",
         choices=_COLOR_DEPTH_CHOICES,
+        relaunch=True,
+    ),
+    PrefSpec(
+        key="powerline",
+        label="Powerline",
+        help="Set full to draw path chips over SSH with a Nerd Font",
+        group="Display",
+        value_type="enum",
+        # Auto, because MeshTerm can read the font of most local terminals. Over SSH the
+        # font is on the far client, and the verdict is "unknown". Then only the user knows.
+        # MeshTerm reads the verdict one time for each session, thus the next launch.
+        default="auto",
+        choices=_POWERLINE_CHOICES,
         relaunch=True,
     ),
     PrefSpec(
