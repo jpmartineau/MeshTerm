@@ -11,6 +11,15 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- **A Powerline preference, for path chips over SSH.** Over SSH, MeshTerm cannot read the
+  font of your terminal, so it drew plain arrows also when your font is a Nerd Font. Now you
+  can tell MeshTerm. Go to Preferences → Display → Powerline, and set `full` or `off`. `auto`
+  is the default, and it reads the font as before. The `MESHTERM_POWERLINE` environment
+  variable still has priority, for one run. Diagnostics shows the source of the decision, for
+  example `powerline full (preference)`. ([#46](https://github.com/jpmartineau/MeshTerm/issues/46))
+
 ## [1.0.4] - 2026-12-08
 
 ### Fixed

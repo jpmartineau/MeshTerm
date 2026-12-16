@@ -213,6 +213,47 @@ def test_powerline_support_env_override_always_wins() -> None:
     assert _powerline_support({"MESHTERM_POWERLINE": "core"}).level == CORE
 
 
+def test_powerline_support_the_preference_answers_over_ssh() -> None:
+    """``full`` and ``off`` stop the probe, also over SSH, where the font is on the far client."""
+    ssh = {"TERM": "tmux-256color", "SSH_CONNECTION": "1.2.3.4 5 6.7.8.9 22"}
+    full = _powerline_support(ssh, preference="full")
+    assert (full.level, full.source) == (FULL, "preference")
+    off = _powerline_support({"TERM": "xterm-kitty"}, preference="off")
+    assert (off.level, off.source) == (NONE, "preference")
+    auto = _powerline_support(ssh, preference="auto")
+    assert (auto.level, auto.source) == (UNKNOWN, "ssh")
+
+
+def test_powerline_support_the_env_beats_the_preference_and_a_handheld_beats_both() -> None:
+    """The override is for one run, so it wins. The font of a handheld is a fact, not a probe."""
+    env = _powerline_support({"MESHTERM_POWERLINE": "off"}, preference="full")
+    assert (env.level, env.source) == (NONE, "env")
+    core = _powerline_support({"MESHTERM_POWERLINE": "core"}, preference="off")
+    assert (core.level, core.source) == (CORE, "env")
+    panel = ("cardputer-zero", CARDPUTER_ZERO_CODEPOINTS)
+    handheld = _powerline_support({}, handheld=panel, preference="off")
+    assert (handheld.level, handheld.source) == (CORE, "platform:cardputer-zero")
+
+
+def test_powerline_support_reads_the_installed_preference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The session verdict reads the ``powerline`` preference of the process."""
+    from meshterm.core import preferences
+
+    monkeypatch.delenv("MESHTERM_POWERLINE", raising=False)
+    monkeypatch.setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+    prefs = preferences.Preferences()
+    prefs.set("powerline", "full")
+    monkeypatch.setattr(preferences, "_current", prefs)
+    powerline_support.cache_clear()
+    try:
+        verdict = powerline_support()
+        assert (verdict.level, verdict.source) == (FULL, "preference")
+    finally:
+        powerline_support.cache_clear()
+
+
 def test_powerline_support_matched_font_sets_the_level(tmp_path: Path) -> None:
     """A recommended face that MeshTerm reads from the config of the terminal sets the coverage."""
     env = _wt_env(

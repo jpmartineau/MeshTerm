@@ -2119,6 +2119,7 @@ packet_tick                  off                                   off          
 fast_render                  on                                    on                                    Faster screen updates; turn off if it looks wrong (next launch)
 full_width                   auto                                  auto                                  Use the extra column some terminals hide
 color_depth                  auto                                  auto                                  How many colours to send this terminal (next launch)
+powerline                    auto                                  auto                                  Set full to draw path chips over SSH with a Nerd Font (next launch)
 console_setup                auto                                  auto                                  Move to a better terminal when this console can't draw MeshTerm
 console_font                 6x12                                  6x12                                  Bigger text, or more rows on the handheld's panel
 show_mcoimg                  on                                    on                                    Draw the pixel images of messages. Off: ^U shows one
