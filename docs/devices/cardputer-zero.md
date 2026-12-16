@@ -377,7 +377,11 @@ receivers on one line each put part of their sentences on it, and nothing gets a
 MeshTerm does not try. While your radio is a Cap on the header, MeshTerm leaves the side
 port alone, writes one line in the log, and uses the GPS of the Cap instead (refer to
 [The Cap's GPS](#the-caps-gps)). The side port is for the other case: your radio is a
-MeshCore companion over USB or Bluetooth, no Cap is fitted, and that companion has no GPS.
+MeshCore companion over USB or Bluetooth, and that companion has no GPS.
+
+MeshTerm looks at the radio that is connected, and not at the header. So a Cap that is
+fitted but not driving your radio takes nothing away: connect to a companion, and the side
+port works. If you then connect to the Cap, MeshTerm gives the port back to it at once.
 
 ### If the receiver reports nothing
 

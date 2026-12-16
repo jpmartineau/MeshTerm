@@ -1018,6 +1018,11 @@ class AppContext:
         await self._reconcile_channels()
         if self._device is not None:
             self.clock_sync.on_connected(self._device)
+        # A radio on the SPI bus runs a node that reads the GPS of its own board. The GPS
+        # service gives that port back here, and not some seconds later at its next pass,
+        # because two readers on one port each get part of the sentences.
+        if self._device is not None and self._gps is not None:
+            self._gps.on_connected(self._device)
         if self._device is not None and self._routes is not None:
             self._routes.on_connected(self._device)
         if self._device is not None and self._budget is not None:

@@ -23,8 +23,9 @@ from typing import Any
 import pytest
 
 from meshterm.core import hostgps
-from meshterm.core.config import GpsConfig, Settings
+from meshterm.core.config import GpsConfig, Settings, SpiWiring
 from meshterm.core.preferences import Preferences
+from meshterm.core.spiradio import SpiRadioDevice, node_gps_port
 from meshterm.services.gps import GpsService
 
 #: One valid fix in Montréal, as a receiver sends it: a GGA with a fix quality of 1.
@@ -349,18 +350,82 @@ def test_the_service_opens_nothing_while_its_preference_is_off(tmp_path: Path) -
     assert device.coords == []
 
 
-def test_the_service_leaves_a_port_that_a_node_reads_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On a Cardputer Zero with a Cap, the node of the Cap owns the one UART of the board."""
+def _spi_radio(tmp_path: Path, gps_port: str) -> SpiRadioDevice:
+    """A real radio on the SPI bus, whose node reads ``gps_port``. Nothing is started."""
+    return SpiRadioDevice(SpiWiring(gps_port=gps_port), tmp_path / "state")
+
+
+def test_the_node_of_an_spi_radio_claims_the_receiver_of_its_board(tmp_path: Path) -> None:
+    """Only a radio with a node of ours reads a port of this computer."""
+    assert node_gps_port(_spi_radio(tmp_path, "/dev/serial0")) == "/dev/serial0"
+    assert node_gps_port(_spi_radio(tmp_path, "")) == "", "a board with no receiver claims none"
+    assert node_gps_port(_FakeDevice()) == "", "a companion reads its own board, not our port"
+    assert node_gps_port(None) == ""
+
+
+def test_the_service_leaves_a_port_that_the_connected_node_reads_alone(tmp_path: Path) -> None:
+    """On a Cardputer Zero with a Cap connected, the node of the Cap owns the one UART."""
     port = tmp_path / "ttyS0"
     port.touch()
-    service, ctx = _service(tmp_path)
+    service, ctx = _service(tmp_path, _spi_radio(tmp_path, str(port)))
     ctx.settings.gps = GpsConfig(port=str(port))
-    monkeypatch.setattr("meshterm.services.gps.radio_gps_ports", lambda profiles: [str(port)])
     service._open()
     assert service.running is False
     assert service._switches == [], "a port that is not ours gets no switch either"
+
+
+def test_a_board_that_could_carry_a_radio_does_not_own_the_port(tmp_path: Path) -> None:
+    """The question is the live connection, and not the boards that this machine could have.
+
+    A Cardputer Zero reports its Cap LoRa slot as present whatever is plugged into it,
+    because a slot is a fact about the board. A test against the board table said that the
+    side port was always taken, also with a Bluetooth companion connected and no Cap
+    powered, which is the one case the side port exists for.
+    """
+    port = tmp_path / "ttyS0"
+    port.touch()
+    service, ctx = _service(tmp_path, _FakeDevice())  # a companion with no node of ours
+    ctx.settings.gps = GpsConfig(port=str(port))
+    assert service._node_owns(str(port)) is False
+
+
+class _OpenReader:
+    """A reader that reports itself open, for the tests about giving a port back."""
+
+    def __init__(self, port: str) -> None:
+        """Report ``port`` as open, with nothing read on it yet."""
+        self.port = port
+        self.baud = 9600
+        self.running = True
+        self.bytes_read = 0
+        self.sentences = 0
+
+    def close(self) -> None:
+        """Stop reporting as open, as the real reader does."""
+        self.running = False
+
+
+def test_a_node_that_connects_gets_the_port_back_at_once(tmp_path: Path) -> None:
+    """Two readers on one port each get part of the sentences, so neither gets a fix."""
+    port = tmp_path / "ttyS0"
+    port.touch()
+    service, ctx = _service(tmp_path, _FakeDevice())
+    told = _told(service, ctx)
+    _opened(service, _OpenReader(str(port)), waited=0.0)
+    assert service.running is True
+    service.on_connected(_spi_radio(tmp_path, str(port)))
+    assert service.running is False
+    assert any("leaves it alone" in line for line in told)
+
+
+def test_a_companion_that_connects_leaves_the_receiver_open(tmp_path: Path) -> None:
+    """A companion over USB, Bluetooth, or TCP has no node of ours, so it claims no port."""
+    port = tmp_path / "ttyS0"
+    port.touch()
+    service, _ctx = _service(tmp_path, _FakeDevice())
+    _opened(service, _OpenReader(str(port)), waited=0.0)
+    service.on_connected(_FakeDevice())
+    assert service.running is True
 
 
 def test_a_port_that_fails_to_open_puts_the_switches_back(
@@ -371,7 +436,6 @@ def test_a_port_that_fails_to_open_puts_the_switches_back(
     service, ctx = _service(tmp_path)
     ctx.settings.gps = GpsConfig(port=str(tmp_path / "gone"), switches=("grove_5v_out=1",))
     monkeypatch.setattr("meshterm.core.hostgps.LEDS", tmp_path)
-    monkeypatch.setattr("meshterm.services.gps.radio_gps_ports", lambda profiles: [])
     monkeypatch.setattr("meshterm.services.gps.POWER_SETTLE_S", 0.0)
     service._open()
     assert service.running is False

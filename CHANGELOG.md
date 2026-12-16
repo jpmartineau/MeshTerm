@@ -34,8 +34,11 @@ version.
 
   On the Cardputer Zero, a GPS unit on the side port and a Cap LoRa cannot both work. The
   side port and the header that a Cap goes on are the same serial port, and each Cap
-  carries a GPS of its own. MeshTerm never opens a port that the node of a radio already
-  reads, so with a Cap fitted it leaves the side port alone and uses the GPS of the Cap.
+  carries a GPS of its own. MeshTerm never opens a port that the node of the radio you are
+  connected to already reads. So while a Cap drives your radio, MeshTerm leaves the side
+  port alone and uses the GPS of the Cap. Connect to a companion instead and the side port
+  is yours, even with the Cap still fitted, and MeshTerm hands the port straight back if
+  you connect to the Cap again.
   MeshTerm also says in the log what the port gave, twenty seconds after it opens it: that
   nothing answered, that something answered which is not a GPS at that speed, or that the
   receiver works and has no fix yet. A port that opens proves nothing by itself, and

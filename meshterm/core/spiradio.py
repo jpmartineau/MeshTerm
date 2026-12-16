@@ -475,13 +475,17 @@ def _present_wirings(
 
 
 def radio_gps_ports(profiles: Mapping[str, DeviceProfile] | None) -> list[str]:
-    """The GPS port of each radio on the SPI bus of this machine, in search order.
+    """The GPS port of each radio that the SPI bus of this machine **could** carry.
 
     A board with its radio on the SPI bus runs a software node, and that node reads the
-    receiver of the board itself (:class:`meshterm.core.radionode.Gps`). Two callers want
-    this list. The device screen leaves these ports out of the companions that it offers
-    (:func:`without_radio_ports`), and a GPS receiver on this computer never opens one of
-    them (:func:`meshterm.core.hostgps.owned_by_a_node`).
+    receiver of the board itself (:class:`meshterm.core.radionode.Gps`). The device screen
+    leaves these ports out of the companions that it offers
+    (:func:`without_radio_ports`), because the screen asks what this machine could connect
+    to, before anything is connected.
+
+    **This is not the question of who reads a port now.** A board answers yes here while
+    its device file and its board marker exist, which on a handheld is always. For a port
+    that a node reads at this moment, use :func:`node_gps_port` on the connected device.
 
     Args:
         profiles: The profiles of ``config.toml``, whose SPI wirings come first.
@@ -490,6 +494,31 @@ def radio_gps_ports(profiles: Mapping[str, DeviceProfile] | None) -> list[str]:
         Each port as its wiring names it. The caller resolves it to a real path.
     """
     return [wiring.gps_port for wiring, _name in _present_wirings(profiles) if wiring.gps_port]
+
+
+def node_gps_port(device: object | None) -> str:
+    """The GPS port that the node of ``device`` reads, or ``""`` for a device with no node.
+
+    Only a radio on the SPI bus has a node of MeshTerm's own, and only that node reads a
+    receiver. A companion over USB, Bluetooth, or TCP has firmware of its own, which reads
+    whatever receiver its board has and never a port of this computer.
+
+    This is the question that a GPS receiver on this computer must ask before it opens a
+    port (:func:`meshterm.core.hostgps.owned_by_a_node`). It asks about the **connection
+    that exists now**, and not about the boards that this machine could have. The two
+    differ on exactly the handheld that this matters on: a Cardputer Zero reports its Cap
+    LoRa slot as present whatever is plugged into it, because the slot is a fact about the
+    board. So the board table said that the side port was always taken, also with no Cap
+    powered and a Bluetooth companion connected, which is the one case the side port
+    exists for.
+
+    Args:
+        device: The connected device, or ``None`` when nothing is connected.
+
+    Returns:
+        The port as the wiring of the radio names it, empty for each other device.
+    """
+    return device.wiring.gps_port if isinstance(device, SpiRadioDevice) else ""
 
 
 def without_radio_ports(

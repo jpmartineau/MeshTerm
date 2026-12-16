@@ -149,11 +149,24 @@ MeshTerm never opens a port that a software node already reads. A board whose ra
 the SPI bus runs such a node, and that node reads the GPS of its own board. Two readers on
 one port each get part of the sentences, so neither gets a fix.
 
-M5Stack's Cardputer Zero is where this happens: its side port and the header that a Cap
-goes on are the same serial port, and each Cap LoRa carries a GPS. So a Cap and a receiver
-on the side port cannot both work. MeshTerm writes one line in the log and leaves the port
-alone. The log also says when this machine has no receiver that MeshTerm knows, and what
-to write in `config.toml`.
+This is about **the radio that is connected now**, and not about the boards that your
+machine could carry. So a handheld whose radio slot is empty, or whose radio you reach over
+Bluetooth, can still use a receiver on its own port. When you connect to a radio on the SPI
+bus, MeshTerm gives the port back to it at once.
+
+M5Stack's Cardputer Zero is where this matters: its side port and the header that a Cap
+goes on are the same serial port, and each Cap LoRa carries a GPS. So while a Cap drives
+your radio, a receiver on the side port cannot work. MeshTerm writes one line in the log
+and leaves the port alone. Connect to a companion instead, with no Cap powered, and the
+side port is yours.
+
+The log also says when this machine has no receiver that MeshTerm knows, and what to write
+in `config.toml`.
+
+One reader MeshTerm cannot see is the standalone `meshterm-spi-bridge` service. It holds a
+radio all the time, in a process of its own, and you reach it over the network. MeshTerm
+cannot tell that connection from any other network companion. If you run the bridge on a
+board that has a GPS, do not point this feature at that board's GPS port.
 
 ### What the log says about a port
 

@@ -37,8 +37,22 @@ and that node reads the receiver of its own board
 (:class:`meshterm.core.radionode.Gps`). On M5Stack's Cardputer Zero the two receivers are
 on one UART, because the side port and the header where a Cap goes share it. So the
 service never opens a port that a node reads. It says so one time in the log, and stays
-idle. The user who wants the receiver on the side port there connects to a companion that
-is not the Cap.
+idle.
+
+The question is about **the connection that exists now**, and not about the boards that
+this machine could have (:func:`~meshterm.core.spiradio.node_gps_port`). That difference
+is the whole point on a handheld. A Cardputer Zero reports its Cap LoRa slot as present
+whatever is plugged into it, because a slot is a fact about the board. So a test against
+the board table said that the side port was always taken, also with no Cap powered and a
+Bluetooth companion connected, which is the one case the side port exists for.
+:meth:`GpsService.on_connected` gives the port back the moment a node that reads it
+connects, so the two never read it together.
+
+One reader that the service cannot see is the standalone ``meshterm-spi-bridge``. It holds
+a radio all the time, in a process of its own, and the user reaches it over TCP. The
+service cannot tell such a connection from any other network companion. A machine that
+runs the bridge on a board with a receiver must not also point this service at that
+board's GPS port.
 
 **Nothing here blocks the screen.** The service reconciles in its own task: each pass asks
 whether the receiver should be open, opens or closes it, and writes a fix that is due. A
@@ -63,12 +77,13 @@ from ..core.hostgps import (
     restore_switches,
     set_switches,
 )
-from ..core.spiradio import radio_gps_ports
+from ..core.spiradio import node_gps_port
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from ..context import AppContext
+    from ..core.connection import Device
 
 #: How often the service looks at its own state: the preference, the port, and a fix that
 #: is due. The pass is a few comparisons and at most one device command, so it is cheap.
@@ -177,6 +192,10 @@ class GpsService:
         if not self._ctx.preferences.gps_sets_location:
             self._close()
             return
+        if self.running and self._node_owns(self._reader.port):  # type: ignore[union-attr]
+            # A node that connected while the port was open must have it back.
+            self._give_the_port_back()
+            return
         if not self.running:
             self._open()
         if self.running:
@@ -215,14 +234,8 @@ class GpsService:
                 )
             return
         self._told_absent = False
-        if owned_by_a_node(spec.port, radio_gps_ports(self._ctx.settings.profiles)):
-            if not self._told_owned:
-                self._told_owned = True
-                self._ctx.log.info(
-                    "GPS service: %s is the receiver of the radio of this board, which "
-                    "the node of that radio reads. MeshTerm leaves it alone",
-                    spec.port,
-                )
+        if self._node_owns(spec.port):
+            self._tell_the_node_owns_it(spec.port)
             return
         self._told_owned = False
         try:
@@ -295,6 +308,51 @@ class GpsService:
                 reader.port,
                 reader.sentences,
             )
+
+    def _node_owns(self, port: str) -> bool:
+        """Whether the node of the device that is connected now reads ``port``.
+
+        The question is about the live connection, and not about the boards that this
+        machine could have. Only a radio on the SPI bus has a node of MeshTerm's own, and
+        only such a node reads a receiver of this computer.
+        """
+        return owned_by_a_node(port, [node_gps_port(self._ctx._device)])
+
+    def _tell_the_node_owns_it(self, port: str) -> None:
+        """Say one time that a node reads the port, and that MeshTerm leaves it alone."""
+        if self._told_owned:
+            return
+        self._told_owned = True
+        self._ctx.log.info(
+            "GPS service: %s is the receiver of the radio that is connected, which the "
+            "node of that radio reads. MeshTerm leaves it alone",
+            port,
+        )
+
+    def _give_the_port_back(self) -> None:
+        """Close an open receiver because a node that reads its port is now connected."""
+        port = self._reader.port if self._reader is not None else ""
+        self._close()
+        self._tell_the_node_owns_it(port)
+
+    def on_connected(self, device: Device) -> None:
+        """Give the port back at once when a device whose node reads it connects.
+
+        The context calls this method when each connection is stable. Without it the
+        reconcile pass would find the same fact some seconds later, and for those seconds
+        the node and this service would both read the port. Then each one would get part
+        of the sentences, and neither would get a fix.
+
+        The method returns at once, and does nothing for each device that has no node of
+        MeshTerm's own, which is each companion over USB, Bluetooth, or TCP.
+
+        Args:
+            device: The device whose connection the context completed a moment ago.
+        """
+        if not self.running or self._reader is None:
+            return
+        if owned_by_a_node(self._reader.port, [node_gps_port(device)]):
+            self._give_the_port_back()
 
     def _close(self) -> None:
         """Close the receiver and put the board switches back. Idempotent."""
