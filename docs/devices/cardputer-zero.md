@@ -16,6 +16,7 @@ handheld: the Cardputer Zero and the Cardputer Zero Lite.
 - [Installing it on the device](#installing-it-on-the-device)
 - [Trying it in the emulator](#trying-it-in-the-emulator)
 - [Radios](#radios)
+- [A GPS on the side port](#a-gps-on-the-side-port)
 
 ---
 
@@ -335,4 +336,58 @@ means each fix, approximately one each second. MeshTerm remembers your last fix 
 quits. Thus the next start begins where you were.
 
 The GPS talks to the Cardputer over a serial port, as a companion on a USB cable does. But
-it is not a companion, thus the device screen does not list it.
+it is not a companion, thus the device screen does not list it. That port is also the side
+port of the handheld, so a Cap and a GPS unit on the side port cannot both work (refer to
+[A GPS on the side port](#a-gps-on-the-side-port)).
+
+---
+
+## A GPS on the side port
+
+The Cardputer Zero has one four-pin port on its side (M5Stack calls the connector
+HY2.0-4P, and the Grove port). You can plug a GPS receiver into it, such as M5Stack's
+**Unit GPS v1.1**. MeshTerm reads that receiver and sets the location of your node from
+each fix.
+
+**Switch it on** with the **Set location from a GPS** preference, in the Device group of
+the Preferences page. You name no port: MeshTerm knows this one. The two preferences below
+it hold back how often MeshTerm writes a location, and
+[Configuring MeshTerm](../guide/configuration.md#a-gps-on-this-computer) explains all
+three.
+
+MeshTerm does three things when you switch it on, and puts all three back when you quit:
+
+1. It powers the side port, which has no power until something asks for it.
+2. It sets the port to carry a serial line, and not I2C.
+3. It opens the port and reads the NMEA sentences of the receiver.
+
+A receiver needs no driver. In the open air, the first fix usually takes approximately one
+minute. Indoors, the fix may never come, and the receiver then reports nothing. This is
+not a failure.
+
+### It does not work together with a Cap
+
+**The side port and the header that a Cap goes on are the same serial port.** M5Stack
+wires one serial line of the computer to both connectors. Each Cap LoRa carries a GPS
+receiver of its own on that line, and the board gives MeshTerm no way to silence it.
+
+So you cannot use a GPS unit on the side port and a Cap LoRa at the same time. Two
+receivers on one line each put part of their sentences on it, and nothing gets a fix.
+
+MeshTerm does not try. While your radio is a Cap on the header, MeshTerm leaves the side
+port alone, writes one line in the log, and uses the GPS of the Cap instead (refer to
+[The Cap's GPS](#the-caps-gps)). The side port is for the other case: your radio is a
+MeshCore companion over USB or Bluetooth, no Cap is fitted, and that companion has no GPS.
+
+### If the receiver reports nothing
+
+The log of MeshTerm says what happened. Read it on the **Log** page, or in
+`~/.meshterm/meshterm.log`.
+
+- **"the receiver of the radio of this board"** means that a Cap is fitted, and the Cap
+  owns the port. This is the paragraph above.
+- **"no write permission"** means that your user is not in the `gpio` group. The system
+  of the Cardputer Zero puts the first user in that group. Run `groups` to check.
+- **Nothing in the log, and no fix** usually means the wrong line speed, or a receiver
+  that sits indoors. M5Stack's Unit GPS v1.1 sends at 115200 baud, which is what MeshTerm
+  uses for this port.

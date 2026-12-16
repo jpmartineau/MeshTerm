@@ -380,6 +380,48 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         # meshterm.ui.public_default.
         default=True,
     ),
+    PrefSpec(
+        key="gps_sets_location",
+        label="Set location from a GPS",
+        help="Set your node's location from a GPS receiver on this computer",
+        group="Device",
+        value_type="bool",
+        # Off: a companion with a GPS of its own needs nothing here, and MeshTerm must
+        # never write to a radio that nobody asked it to write to. The preference also
+        # powers the port of a receiver on a handheld, which is hardware that the owner
+        # decides about. Refer to meshterm.services.gps.
+        default=False,
+    ),
+    PrefSpec(
+        key="gps_interval_s",
+        label="GPS interval",
+        help="Wait at least this long between two location writes",
+        group="Device",
+        value_type="int",
+        # One write each minute. The firmware default for the GPS of a board is each fix,
+        # which is approximately one each second, because that write stays inside the
+        # board. Here each write is a command to a companion over USB or Bluetooth, and a
+        # walking user does not move far in a minute.
+        default=60,
+        minimum=5,  # a floor, not a switch: a write each second buys nothing
+        maximum=86400,
+        unit="s",
+    ),
+    PrefSpec(
+        key="gps_move_m",
+        label="GPS move",
+        help="Write a new location only after your node moves this far",
+        group="Device",
+        value_type="int",
+        # A receiver that does not move still reports a position that moves by some
+        # metres, because each fix carries noise. Without this floor, a radio on a desk
+        # takes a write at each interval forever. Ten metres is under the accuracy of a
+        # consumer receiver, so a real move always passes it. Zero writes each fix.
+        default=10,
+        minimum=0,
+        maximum=10000,
+        unit="m",
+    ),
     # --- Sending -----------------------------------------------------------------
     PrefSpec(
         key="trace_cooldown_s",

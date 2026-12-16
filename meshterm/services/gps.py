@@ -1,0 +1,298 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Set the location of the companion from a GPS receiver that is attached to this computer.
+
+Most MeshCore companions have no GPS. Their location is whatever somebody typed on Device
+config, and it is wrong as soon as the user carries the radio somewhere else. This service
+corrects that for the case where the **computer** has a receiver and the radio does not.
+It reads the receiver, and writes each fix to the radio as its location. The radio
+advertises that location as it advertises one that the user typed, so each other node on
+the mesh sees the user move.
+
+The **Set location from a GPS** preference turns the service on, and it is off until the
+user asks. MeshTerm never reads the hardware of a machine, and never writes to a radio,
+because a feature exists. On a handheld the preference also powers a port, which is a
+choice that belongs to the owner of the board.
+
+**What the service writes, and how often.** A fix arrives approximately each second, and
+the service writes almost none of them. Two preferences hold it back:
+
+- **GPS interval** is the shortest time between two writes. Each write is a command to a
+  companion over USB or Bluetooth, and a walking user does not move far in a minute.
+- **GPS move** is how far the node must move before a write at all. A receiver that sits
+  on a desk still reports a position that moves by some metres, because each fix carries
+  noise. Without this floor, a radio that never moves takes a write at each interval
+  forever.
+
+The first fix after the service starts is always written, whatever the two preferences
+say. It is the fix that corrects a location that the user typed last week.
+
+**The service writes only the location.** It does not touch the clock of the radio
+(:mod:`meshterm.services.clock_sync` does that), and it does not decide whether an advert
+carries the location. That is the **Share location** setting of the radio itself. With
+that setting off, a fix still moves the node on MeshTerm's own map, and nobody else sees
+where the user is.
+
+**One receiver, one reader.** A board whose radio is on the SPI bus runs a software node,
+and that node reads the receiver of its own board
+(:class:`meshterm.core.radionode.Gps`). On M5Stack's Cardputer Zero the two receivers are
+on one UART, because the side port and the header where a Cap goes share it. So the
+service never opens a port that a node reads. It says so one time in the log, and stays
+idle. The user who wants the receiver on the side port there connects to a companion that
+is not the Cap.
+
+**Nothing here blocks the screen.** The service reconciles in its own task: each pass asks
+whether the receiver should be open, opens or closes it, and writes a fix that is due. A
+receiver that is unplugged closes itself, and the next pass opens it again when it comes
+back. A failure goes to the log, never to the screen.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import TYPE_CHECKING
+
+from ..core.geo import haversine_km, usable_fix
+from ..core.hostgps import (
+    POWER_SETTLE_S,
+    GpsReader,
+    GpsSpec,
+    HostGpsError,
+    builtin_receiver,
+    owned_by_a_node,
+    restore_switches,
+    set_switches,
+)
+from ..core.spiradio import radio_gps_ports
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from ..context import AppContext
+
+#: How often the service looks at its own state: the preference, the port, and a fix that
+#: is due. The pass is a few comparisons and at most one device command, so it is cheap.
+#: Five seconds is short enough that the Preferences page feels immediate, and long enough
+#: that a port which refuses to open does not fill the log.
+RECONCILE_S = 5.0
+
+#: How long the service waits before it tries a port that failed to open again. A port
+#: fails because the receiver is not plugged in, or because this user cannot reach it.
+#: Neither changes in five seconds, and the log gets one line for each try.
+RETRY_S = 60.0
+
+
+class GpsService:
+    """Owns the GPS receiver of this computer, and the location writes that it causes.
+
+    Use :meth:`start`, then :meth:`stop` or :meth:`aclose`. The service holds the port and
+    the board switches for exactly as long as it runs, and puts the switches back as it
+    found them when it stops.
+    """
+
+    def __init__(self, ctx: AppContext) -> None:
+        """Make an idle service for an application context.
+
+        Args:
+            ctx: The shared application context. The service reads the preferences, the
+                config, the device, and the logger from it. It changes nothing until
+                :meth:`start`.
+        """
+        self._ctx = ctx
+        self._task: asyncio.Task | None = None
+        self._reader: GpsReader | None = None
+        self._switches: list[tuple[Path, str]] = []
+        self._fix: tuple[float, float] | None = None
+        self._written: tuple[float, float] | None = None
+        self._written_at = 0.0
+        self._failed_at = 0.0
+        # The log says one time that a node owns the port, and one time that this machine
+        # has no receiver. Each pass finds the same fact, and a line each five seconds
+        # says nothing new.
+        self._told_owned = False
+        self._told_absent = False
+
+    @property
+    def active(self) -> bool:
+        """Whether the reconcile task runs."""
+        return self._task is not None and not self._task.done()
+
+    @property
+    def running(self) -> bool:
+        """Whether the receiver is open now, and the service reads it."""
+        return self._reader is not None and self._reader.running
+
+    def fix(self) -> tuple[float, float] | None:
+        """The last valid fix that the receiver reported, or ``None`` for none yet."""
+        return self._fix
+
+    async def start(self) -> None:
+        """Start the reconcile task. Idempotent. It opens no port before its first pass."""
+        if self.active:
+            return
+        self._task = asyncio.ensure_future(self._run())
+        self._ctx.log.info("GPS service started")
+
+    async def stop(self) -> None:
+        """Stop the task, close the receiver, and put the board switches back. Idempotent."""
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self._close()
+        if task is not None:
+            self._ctx.log.info("GPS service stopped")
+
+    async def aclose(self) -> None:
+        """Stop at the end of the session (an alias for :meth:`stop`)."""
+        await self.stop()
+
+    # --- the loop ----------------------------------------------------------------------
+
+    async def _run(self) -> None:
+        """Reconcile with no end. A failed pass waits for the next tick, as a good one does."""
+        while True:
+            try:
+                await self._pass()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one bad pass must not stop the loop
+                self._ctx.log.debug("GPS service: pass failed: %s", exc)
+            await asyncio.sleep(RECONCILE_S)
+
+    async def _pass(self) -> None:
+        """Open or close the receiver as the preference asks, then write a fix that is due."""
+        if not self._ctx.preferences.gps_sets_location:
+            self._close()
+            return
+        if not self.running:
+            self._open()
+        if self.running:
+            await self._write_if_due()
+
+    # --- the receiver ------------------------------------------------------------------
+
+    def _spec(self) -> GpsSpec | None:
+        """The receiver to read: the one that ``config.toml`` names, or the one of this board.
+
+        A named port always wins, because the user knows the hardware of the machine
+        better than a table does. A named port needs no marker: the user named it, so the
+        service tries it and reports what the port says.
+        """
+        named = self._ctx.settings.gps
+        if named.port:
+            return GpsSpec(port=named.port, baud=named.baud, switches=named.switches)
+        return builtin_receiver()
+
+    def _open(self) -> None:
+        """Set the switches of the board, then open the port. A failure waits :data:`RETRY_S`.
+
+        The function returns with nothing open and nothing switched when there is no
+        receiver, when a software node owns the port, or when a try failed recently.
+        """
+        if time.monotonic() < self._failed_at + RETRY_S:
+            return
+        spec = self._spec()
+        if spec is None:
+            if not self._told_absent:
+                self._told_absent = True
+                self._ctx.log.info(
+                    "GPS service: this machine has no receiver that MeshTerm knows. "
+                    "Name its port in a [gps] table in config.toml"
+                )
+            return
+        self._told_absent = False
+        if owned_by_a_node(spec.port, radio_gps_ports(self._ctx.settings.profiles)):
+            if not self._told_owned:
+                self._told_owned = True
+                self._ctx.log.info(
+                    "GPS service: %s is the receiver of the radio of this board, which "
+                    "the node of that radio reads. MeshTerm leaves it alone",
+                    spec.port,
+                )
+            return
+        self._told_owned = False
+        try:
+            self._switches = set_switches(spec.switches)
+            if self._switches:
+                # The supply of the port must be stable before its UART sends a byte. The
+                # pass is in a task of its own, so this wait holds up nothing that draws.
+                time.sleep(POWER_SETTLE_S)
+            reader = GpsReader(spec.port, spec.baud, self._take)
+            reader.open()
+        except HostGpsError as exc:
+            self._unswitch()
+            self._failed_at = time.monotonic()
+            self._ctx.log.warning("GPS service: %s", exc)
+            return
+        except BaseException:
+            # Any other failure is ours, and the board must still not be left with a
+            # powered port that nothing reads.
+            self._unswitch()
+            raise
+        self._reader = reader
+        self._failed_at = 0.0
+        where = f" ({spec.name})" if spec.name else ""
+        self._ctx.log.info("GPS service: reading %s%s at %d baud", spec.port, where, spec.baud)
+
+    def _close(self) -> None:
+        """Close the receiver and put the board switches back. Idempotent."""
+        reader, self._reader = self._reader, None
+        if reader is not None:
+            reader.close()
+        self._unswitch()
+
+    def _unswitch(self) -> None:
+        """Put the board switches back, and forget them. Idempotent."""
+        switches, self._switches = self._switches, []
+        restore_switches(switches)
+
+    def _take(self, fix: tuple[float, float]) -> None:
+        """Keep the newest valid fix. The next pass decides whether it is worth a write."""
+        if usable_fix(*fix):
+            self._fix = fix
+
+    # --- the write ---------------------------------------------------------------------
+
+    def _is_due(self, fix: tuple[float, float], now: float) -> bool:
+        """Whether ``fix`` is worth a write now: the first one, or far enough and late enough.
+
+        The first fix of a run is always worth a write, because what the radio holds is a
+        location that somebody typed, and it can be a continent away.
+        """
+        if self._written is None:
+            return True
+        if now < self._written_at + self._ctx.preferences.gps_interval_s:
+            return False
+        moved_m = haversine_km(*self._written, *fix) * 1000
+        return moved_m >= self._ctx.preferences.gps_move_m
+
+    async def _write_if_due(self) -> None:
+        """Write the newest fix to the companion, when it is due and a device is connected.
+
+        A pass with no device does nothing and says nothing. The service is on while the
+        user walks between two places, and a link that drops is normal there. The fix
+        stays, and the first pass after the reconnect writes it.
+        """
+        fix = self._fix
+        device = self._ctx._device
+        if fix is None or device is None or not self._ctx.is_connected:
+            return
+        now = time.monotonic()
+        if not self._is_due(fix, now):
+            return
+        try:
+            await device.set_coords(*fix)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a radio that refused is for the log alone
+            self._ctx.log.warning("GPS service: the radio did not take the location: %s", exc)
+            # Count the try, so a radio that refuses each time is asked at the interval
+            # and not at each pass.
+            self._written_at = now
+            return
+        self._written, self._written_at = fix, now
+        self._ctx.log.info("GPS service: set the location of the radio from a fix")

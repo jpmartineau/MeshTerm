@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from .services.device_routes import RouteKeeper
     from .services.device_state import DeviceState
     from .services.event_hub import EventHub
+    from .services.gps import GpsService
     from .services.monitor_service import MonitorService
     from .services.places import PlaceService
     from .services.rooms import RoomService
@@ -204,6 +205,7 @@ class AppContext:
     _watchtower: WatchtowerService | None = field(default=None, init=False, repr=False)
     _clock_sync: ClockSync | None = field(default=None, init=False, repr=False)
     _courier: CourierService | None = field(default=None, init=False, repr=False)
+    _gps: GpsService | None = field(default=None, init=False, repr=False)
     _battery: BatteryService | None = field(default=None, init=False, repr=False)
     _sound: SoundService | None = field(default=None, init=False, repr=False)
     _places: PlaceService | None = field(default=None, init=False, repr=False)
@@ -578,6 +580,23 @@ class AppContext:
 
             self._battery = BatteryService(self)
         return self._battery
+
+    @property
+    def gps(self) -> GpsService:
+        """Return the GPS service of the session, and create it at first use.
+
+        The property creates it idle. The interactive session starts it with the other
+        always-on services. It opens no port and writes nothing while the
+        ``gps_sets_location`` preference is off, which is its default (refer to
+        :mod:`meshterm.services.gps`). Scripted CLI runs never start it. Thus a one-shot
+        command cannot power the port of a board, and cannot move a radio that it was
+        asked only to read.
+        """
+        if self._gps is None:
+            from .services.gps import GpsService
+
+            self._gps = GpsService(self)
+        return self._gps
 
     @property
     def sound(self) -> SoundService:
@@ -1161,6 +1180,11 @@ class AppContext:
             await self._watchtower.aclose()
         if self._clock_sync is not None:
             await self._clock_sync.aclose()
+        # The GPS service holds a serial port and, on a handheld, the power switch of
+        # that port. It stops before the link closes, so the switches go back as they
+        # were, also on an exit that nobody planned.
+        if self._gps is not None:
+            await self._gps.aclose()
         if self._adverts is not None:
             await self._adverts.aclose()
         if self._monitor is not None:

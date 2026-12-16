@@ -11,6 +11,35 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- **A GPS on your computer can set the location of your radio.** Most MeshCore companions
+  have no GPS. Their location is whatever somebody typed, and it is wrong as soon as you
+  carry the radio to another place. If the computer that runs MeshTerm has a GPS receiver,
+  MeshTerm now reads it and sets the location of your node from each fix. Your node then
+  tells the mesh where you are, as a radio with its own GPS does.
+
+  Switch it on with the **Set location from a GPS** preference. It is off until you ask,
+  because MeshTerm never reads the hardware of your machine, and never writes to your
+  radio, without your word. Two more preferences hold back how often MeshTerm writes:
+  **GPS interval** is the shortest time between two writes, and **GPS move** is how far
+  you must travel before the next one. The first fix is always written, because it is the
+  one that corrects a location from last week.
+
+  Any receiver with a serial port works, and none of them needs a driver. Name the port in
+  a `[gps]` table in `config.toml`. MeshTerm also knows the side port of M5Stack's
+  Cardputer Zero, which needs no configuration: it powers that port, sets it to carry a
+  serial line, and reads a unit such as M5Stack's **Unit GPS v1.1** that you plug into it.
+  It puts the port back as it found it when you quit.
+
+  On the Cardputer Zero, a GPS unit on the side port and a Cap LoRa cannot both work. The
+  side port and the header that a Cap goes on are the same serial port, and each Cap
+  carries a GPS of its own. MeshTerm never opens a port that the node of a radio already
+  reads, so with a Cap fitted it leaves the side port alone and uses the GPS of the Cap.
+  This needs Linux or macOS. Refer to
+  [Configuring MeshTerm](docs/guide/configuration.md#a-gps-on-this-computer) and
+  [the Cardputer Zero manual](docs/devices/cardputer-zero.md#a-gps-on-the-side-port).
+
 ## [1.0.4] - 2026-12-08
 
 ### Fixed

@@ -503,6 +503,8 @@ async def run_menu(ctx: AppContext) -> None:
             # an unexpected exit.
             await ctx.adverts.aclose()
             await ctx.clock_sync.aclose()
+            # The GPS service gives the port and the switches of the board back here.
+            await ctx.gps.aclose()
             await ctx.monitor.aclose()
             await ctx.chat.aclose()
             await ctx.events.aclose()
@@ -1182,6 +1184,10 @@ async def _resume_monitor(ctx: AppContext) -> Exception | None:
     # reads, and it skips silently without a device, so it is also safe to run from the
     # start.
     await ctx.battery.start()
+    # The GPS service reads a receiver on this computer and sets the location of the
+    # radio from it. It opens no port and writes nothing while its preference is off,
+    # which is its default (refer to meshterm.services.gps).
+    await ctx.gps.start()
     # The packet tick listens to the packets heard. It does nothing while its preference is
     # off.
     ctx.sound.start()

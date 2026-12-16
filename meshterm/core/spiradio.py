@@ -474,6 +474,24 @@ def _present_wirings(
     return wirings
 
 
+def radio_gps_ports(profiles: Mapping[str, DeviceProfile] | None) -> list[str]:
+    """The GPS port of each radio on the SPI bus of this machine, in search order.
+
+    A board with its radio on the SPI bus runs a software node, and that node reads the
+    receiver of the board itself (:class:`meshterm.core.radionode.Gps`). Two callers want
+    this list. The device screen leaves these ports out of the companions that it offers
+    (:func:`without_radio_ports`), and a GPS receiver on this computer never opens one of
+    them (:func:`meshterm.core.hostgps.owned_by_a_node`).
+
+    Args:
+        profiles: The profiles of ``config.toml``, whose SPI wirings come first.
+
+    Returns:
+        Each port as its wiring names it. The caller resolves it to a real path.
+    """
+    return [wiring.gps_port for wiring, _name in _present_wirings(profiles) if wiring.gps_port]
+
+
 def without_radio_ports(
     devices: Iterable[DiscoveredDevice], profiles: Mapping[str, DeviceProfile] | None
 ) -> list[DiscoveredDevice]:
@@ -488,11 +506,7 @@ def without_radio_ports(
     real path of the port, because a wiring names the stable alias (``/dev/serial0``), and
     the scan names the device that the alias points to (``/dev/ttyS0``).
     """
-    owned = {
-        os.path.realpath(wiring.gps_port)
-        for wiring, _name in _present_wirings(profiles)
-        if wiring.gps_port
-    }
+    owned = {os.path.realpath(port) for port in radio_gps_ports(profiles)}
     return [
         d
         for d in devices

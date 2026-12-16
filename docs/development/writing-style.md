@@ -193,6 +193,8 @@ and in quoted text.
 | path discovery | One flood request to a contact. The answer tells the route in each direction, and the device route does not change | |
 | via | The prefix for the relay chain of a packet or a message | |
 | location | The coordinates (latitude and longitude) that a node advertises | coordinates (alone) |
+| receiver | A GPS receiver: the hardware that reports a location from satellites. It is on a board beside the radio, or on the computer that runs MeshTerm | GPS module, GPS unit (except for M5Stack's product name) |
+| fix | One location that a receiver reports as valid. A receiver with no satellites reports no fix | position (for this) |
 | place | The named area nearest the location of a node: a neighbourhood, a village, a town, or a peak. It has a fine part and a coarse part (`Villeray, Montréal`) | location name, locality |
 | region | A named area for which a repeater relays floods (`region put yul`). Shown without `#` | |
 | scope | The region to which a flood is limited | |
