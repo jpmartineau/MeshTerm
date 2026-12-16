@@ -334,58 +334,19 @@ deliberately, one at a time, and say why in the code.
   the query in its footer hint draws the body line only where the footer isn't drawn
   (`Platform.footer_fkeys`), never both: the query must be visible on every platform, and
   twice on none.
-- **A QR code is white on black, and when it is the answer it is the whole screen.**
-  Modules are pure white ink on a pure black field whatever theme the terminal runs
-  (`qr._STYLE`, both ends named) — a camera reads contrast, light-on-dark is what a
-  scanner expects of a screen — and never black on white. A share screen
-  (`qr.share_screen` → `qr.QrScreen`: the channel share, the contact card, the CLI's
-  share commands in the menu) is a **bare frame**: `Screen.bare` / `frame.compose_bare`
-  draw the body alone on blank rows — no header, no footer, no title bar, no box, no
-  hint, no F-key lane, no instruction — with nothing on it but the code and the URL it
-  encodes, sat a little above centre; Esc leaves, as everywhere. The code **fits itself
-  to the frame every paint**, width and rows both: a lighter error level, then a
-  narrower quiet zone, before it would ever be cut (a contact card is 57 cells and 29
-  rows at the standard fit in half blocks; a regular terminal is 24 tall), and when code
-  and URL can't share the frame the code is whole at the top and the URL a page down.
-  A picked message that is a pixel image (MCOimg, `ui/pixelart.py`) opens its image on the
-  same bare frame instead, grown by a whole number to fill it (`ImageScreen`; the chip
-  reads `Image`, the hint `^U image`); with `show_mcoimg` off, that is the only view.
-  **A pixel image is never shrunk** (JP, 2026-11-20): one pixel is one cell wide in the
-  transcript and on that frame, and a tall one scrolls; only a width the screen can't
-  hold makes it smaller.
-  A chat message's links open there too, on every platform: ^U on the picked message,
-  and with several, one code at a time that ←→ step through, clamped. That screen's URL
-  line is flanked `←`/`→`, lit toward another code and dim at an end — the one mark the
-  bare frame carries beyond the code and its URL, because nothing else could say the
-  others are there. On the Cardputer it is the *only* way to a link's code, as on the
-  desktop: its 14 rows have none to spare under every message that carries one, and its
-  braille code is small enough that a link and its code share the panel.
-  Two codes sit inline instead: a ` ```qr ` fence in a written page, where the code is an
-  illustration drawn in the prose where the fence is, and — on the PicoCalc alone
-  (`Platform.url_codes`) — a chat message's URLs, each drawn as a code under the message
-  at its body's indent, side by side, wrapping onto a new band when the line is full
-  (`qr.qr_strip`). A picked message keeps the codes under it in view. Where the font
-  draws braille solid (`Platform.solid_braille`: the PicoCalc's built fonts, the
-  Cardputer's emulator, `emulator/font.BRAILLE`) every code — share screen, page fence
-  and chat alike — is drawn in
-  **braille**, one module a dot, eight a cell (`qr._GRID`), so the contact card is 29
-  cells by 15 rows there and shares the 53×26 panel with its URL at the standard fit.
+- **A QR code is white on black, and when it is the answer it is the whole screen** — the
+  bare frame, the code that fits itself to the frame every paint, a pixel image, a chat's
+  link codes, and where the font draws braille solid are all in
+  [`.claude/standards/screens.md`](.claude/standards/screens.md). Read it before you draw
+  one.
 
 ### Written pages
 
 A screen that is *prose* (the three About pages) is **markdown**, not composed rows: the
-text lives in `meshterm/assets/pages/*.md` and `ui/markdown.py` draws it in the language
-above — `#` the page's own name in brand, `##` a section in the body accent (`## Title ·
-note` gives it the muted aside), `###` a sub-heading indented with its prose, paragraphs
-and lists hanging as blocks, quotes and fences behind a rail that survives wrapping,
-links showing where they go (nothing is clickable on a framebuffer console). Two
-paragraphs are page frame rather than body and sit flush and muted: the **standfirst**
-under the `#` title and the **colophon**, the last paragraph under a closing `---`. Live
-package facts arrive as `{version}` / `{author}` / `{copyright}` placeholders, filled as
-the page opens. The `##` headings are the page's landmarks — they pin and the section
-jumps step by them — so a written page earns `Sect ↑`/`Sect ↓` on the F-key lane exactly
-as a grouped list does. Filling a page in is editing its `.md`; no Python follows.
-
+text lives in `meshterm/assets/pages/*.md` and `ui/markdown.py` draws it. Filling a page in
+is editing its `.md`; no Python follows. The language it is drawn in, the standfirst and
+the colophon, and the live `{version}` placeholders are in
+[`.claude/standards/screens.md`](.claude/standards/screens.md).
 ### Titles
 
 - Sentence case, always ("Trace — Lakeside", "Nodes", "Path width", "Admin login").
@@ -705,114 +666,11 @@ The seam that makes two faces possible is the rule everything else here hangs of
 
 > **A tool states its answer as data. A renderer turns data into bytes. The CLI boundary
 > picks the renderer.**
-
-`exit_code` already worked this way — the tool states it, the boundary turns it into a
-process status, no tool calls `sys.exit`. The answer travels the same way now. A tool that
-*prints* its answer has given it away: it is rendered and gone by the time anything could
-offer it in another format, which is why `--json` reached two commands out of twenty and
-stopped, each one growing an `if ctx.json_output:` branch above the rendering that restated
-the whole answer in a dialect nobody else could reuse.
-
-- `ui/report.py` — `Listing` (records) and `Facts` (one thing, key by key). **A row holds
-  the typed value** (`6.0`, `None`, a `datetime`), never a formatted cell; each `Column`
-  carries both projections, a plain `Lane` and a JSON function. A `Facts` block also covers
-  the one-scalar answer, through `shape=BARE` (`config get` prints its value alone because
-  the caller named the key) and the acknowledgement, through `shape=SILENT`.
-- `ui/fields.py` — **the shared shapes, one constructor per concept**: `node`, `channel`,
-  `position`, `route`, `spec`, `when`, `instant`, `snr`, `flag`, `free`. A listing that
-  mentions a node asks for `fields.node`, so every document speaks the same six-key object
-  and every listing names its lanes the same way — by construction, not by review.
-  `fields.node` is the one that earns the design: **one machine key expands to as many
-  plain columns as the surface has room for**, four in `contacts` and one in a hop table.
-- `ui/renderers.py` — `PlainRenderer` and `JsonRenderer`, chosen by `ctx.output`.
-  **A third format is a new renderer and nothing else**: no tool is touched, no report
-  changes. `ctx.output` is an `OutputFormat`, never a boolean, because the boolean was
-  already being asked questions it could not answer.
-- `ToolResult.report` is `None` for the menu path and for a feature with no scripted face
-  (the map, the dashboard). It is **not** `summary`: that is the run log's record of what an
-  invocation did, written to the `runs` table on every execution, and folding a five-hour
-  `monitor` capture into it would be the price of one field fewer.
-- **`ui/surface.py` is untouched by all of this.** `PlainUi`/`TuiUi` is the *menu-vs-terminal*
-  split and stays exactly what it is; a report is **returned**, not shown, so `ctx.ui` never
-  grows a `report()` method and `TuiUi` never sees one.
-- **Streaming is a second, narrower seam** and deliberately not the general path:
-  `monitor` and `chat listen` run until a window closes, so their answer cannot be a value
-  handed back at the end. They open `renderers.stream(...)` and emit one typed row per
-  record. Two commands use it; anything that can build a whole report builds one.
-
-#### The plain face — for a person at a prompt
-
-It is still a Unix utility's output — one record per line, no colour, no frames, stdout is
-the answer, the exit status is half the report — but every rule that existed *only* to make
-splitting safe has gone, because splitting is the machine face's job now.
-`meshterm/ui/script.py` is the whole vocabulary and carries the reasoning; the rules:
-
-- **Alignment is the delimiter.** A name is bare (`script.name`). The *escaping* under the
-  quoting stays and always will (`script._escaped`): a node broadcasts its own name and a
-  stranger fills in a message body, and neither may end the record it sits in.
-- **A time is an age** — `now`, `5m`, `3h`, `never` (`script.age`, delegating to
-  `widgets.format_age` so the two faces cannot drift). An absolute instant survives where
-  the instant *is* the fact (`script.stamp`, `fields.instant`): the device clock, an
-  appointment set with `--at`, a live capture's own `TIME`, every column under `--absolute`.
-  `--absolute` is an override of the `cli_time_format` **preference**, not a switch beside
-  it — behaviour belongs in the registry.
-- **A route is drawn and a path is typed.** `script.route` joins hops with ` → `; a hop is
-  `Name (hash)`, or whichever half is known, never an empty `()`. `script.spec` is the
-  comma-joined hex `--path` takes back, and it is the one line on either face that
-  round-trips, so nothing creeps into it. **Our own node is a hop like any other** — the
-  menu's `★` says "you already know who this is", which is true of the reader and false of
-  whoever opens the file afterwards.
-- **`unknown` is a word and `-` is an absence.** `script.NONE` is the one token for absent;
-  `never` is a *value* (a node not yet heard is a fact). A node type stays the word
-  `repeater` — a monochrome `▲` would need a legend and the CLI has no legends.
-- **A live stream pins its lanes** (`script.stream`), because a capture cannot measure
-  columns it has not seen. A value wider than its lane overruns and pushes the row right;
-  nothing is elided, and the one unbounded field goes **last** so it can push nothing.
-- **A value that round-trips is untouchable.** `config show` prints what `config set` takes
-  — an enum's number, `""` for an empty string — and gains nothing cosmetic. `fields.rendered`
-  carries the typed value beside the text its own spec produced, so neither face parses the
-  other's output.
-- **No wrapping, with one exception**: the four written pages (`about`, `about-author`,
-  `discord`, `support`) draw on a `script.PAGE_WIDTH` console. The no-wrap rule exists so a
-  *record* is never split with its fields under the wrong headings; a paragraph has no
-  fields, and unwrapped it is a 600-cell line no terminal can read. **Never wrap a listing.**
-- **stdout is the answer; everything else is stderr** — errors (`meshterm: what went
-  wrong`), progress bars, log records, `ui.ack`, and a `ToolResult.message`. The last two
-  used to be dropped; stderr keeps the promise the dropping was made to keep (a redirect
-  catches only the answer) while giving the person at the prompt back their ✓ and their
-  count. `script.stderr_console()` stops wrapping off a terminal, because a sentence folded
-  at 80 columns is a sentence `grep` cannot find.
-
-#### The JSON face — the machine contract
-
-`--json` prints **the answer itself**, and the report a caller needs is still `$?`.
-
-- **No envelope.** An array for a listing, an object for a set of facts, so
-  `contacts --json | jq '.[].node.name'` reads what it looks like. A multi-block report is
-  one object: each `Listing` under its own key, each `Facts` merged at the top level.
-- **One compact line, `\n`-terminated**, UTF-8 with no ASCII escaping, keys in the order the
-  report declares them. A stream is one document per record, **all the same shape** — no
-  discriminator, because every reader would pay for it and only a stream would use it.
-- **Absent is `null`, never an omitted key**, and typed values throughout: `9` not `"9"`,
-  `false` not `"false"`, a body raw and unescaped. `unknown` becomes `null`; a consumer
-  already has one spelling for "nothing here".
-- **Timestamps are UTC, RFC 3339, `Z`, to the second** — twenty characters, so string
-  comparison is time comparison. `--absolute` does not touch this: a local offset is a fact
-  about the machine that ran the command, not about the event.
-- **A numeric field carries its unit in its key** (`snr_db`, `uptime_s`, `rtt_ms`), never in
-  its value, and a key/hash is lowercase hex. **A key is never truncated** — a truncated key
-  cannot go back into `--to` or `--path`, so a short id is a `hash`.
-- **`--json` changes the rendering, never the report.** Same exit status, same records. An
-  empty result prints its empty document (`[]`, or the object with its `null`s) **and still
-  exits 5**; a failure prints **nothing on stdout** and keeps its sentence on stderr.
-- **"Prints nothing" is never a legitimate JSON answer.** A command whose plain face is
-  silent (`config advert`, `channels join`, `courier cancel`) still emits what it did.
-- **A command with no data face refuses, loudly.** `--json specimen` is a usage error (exit
-  2): its output *is* the colour, and a document of it would be a lie or an empty gesture.
-  So is `--json` with no subcommand. The map, the dashboard, the live feed, the watchtower
-  and the mesh walk have no subcommand to refuse from, and that stays the honest answer
-  rather than a degraded one.
-
+Both faces in full — `ui/report.py`'s `Listing` and `Facts` and their typed rows,
+`ui/fields.py`'s shared shapes, `ui/renderers.py` and `ctx.output`, the plain vocabulary in
+`ui/script.py`, the JSON contract, and the two commands that stream — are in
+[`.claude/standards/cli.md`](.claude/standards/cli.md). Read it before you add a command, a
+column, or an output format.
 #### The exit status is the report
 
 `core/exitcodes.py`, and the `--help` epilog: 0 ok · 1 failure · 2 usage · 3 no device ·
@@ -877,132 +735,16 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   `22;3N`, never a bare `3N`, because `9N` is *how* the console spells bright and adjacent
   art spans (the wordmark's bevels, a raster's neighbouring cells) reset nothing between
   them, so a bare one inherits the intensity bit and lands a bank too high mid-row.
-- On picocalc-lyra, the node hue and the heat gradient **quantize** — same rule, coarser
-  resolution: `node_style` snaps the key's hue to its sixth of the wheel
-  (`theme._NODE_SLOT_HEXES`, the six chromatic bright slots) and heat to the `heat.*`
-  steps. Nothing loses its colour for being on the console. Marks whose hue is *fixed*
-  rather than derived go through a theme name so the slot is chosen deliberately (the
-  node types' `type.*`; a raster resolves the same entry via `theme.mark_rgb`) — a naive
-  downsample greys a dim violet. Footer hints are replaced by the **F-key lane**
-  (`ui/tui/fkeys.py`): five `FPair` slots per screen, F1–F5 primary and F6–F10 each
-  slot's *opposite number* (physical Shift+F1..F5), labels ≤6 cells. `DEFAULT_LANE` claims
-  only **F4/F5 — the pager**, which has no physical key at all; **the jump to either end
-  rides the Shift half of the very pager heading for it** (F10 Top behind F5 Page ↑, F9
-  Bottom behind F4 Page ↓), because Home and End *are* on this keyboard and only ever
-  wanted a chip for consistency. That leaves **F1–F3 free on every screen** for its own
-  verbs, and `EMPTY_LANE` for a screen with none at all (every dialog but the quit
-  confirm, whose F3 is the chip that asked, pressed again). **A chip names an
-  action, never a key** — `Page ↑`, not `PgUp`; `Latest` on a transcript; `Region` on the
-  map, whose Home reframes and whose paging zooms. **A directional pair rises toward its
-  outer key**: where two adjacent chips are opposite ends of one axis, the *up · in ·
-  more* end takes the slot nearer the lane's edge — F5 on the right-hand pair (F4/F5's
-  paging, the map's zoom: `Zoom -` then `Zoom +`, a rocker), F1 on a left-hand pair (a
-  select list's `Sect ↑` then `Sect ↓`) — and a slot's Shift companion follows its own
-  slot's direction. That is now the **canonical order a screen writes and the default a
-  reader gets**, not the only one: the `lane_up_side` preference (JP, 2026-11-28, from a
-  Cardputer user who reads the row left to right) also offers up *inner*, up *left* and up
-  *right*, and `fkeys.arrange` turns the pairs round once, in `Screen.fkey_lane`, where the
-  lane resolves. A pair is two adjacent slots whose plain actions are the two ends of one
-  axis (`fkeys._AXES`) — so a lone `home` (the map's `Region`) never moves, and a screen
-  never asks: it writes `DEFAULT_LANE`'s order and the fold places it. A Shift companion
-  that is itself directional travels with its slot (`Top` behind `Page ↑`); one that isn't
-  (`Map`, `Lock`, `Log in`) stays on its key, because the reader looks for a verb where the
-  lane last drew it. The lane *is* the footer here, so it obeys the hint line's rule
-  — never advertise a key that would do nothing. Empty and dim are different claims: leave
-  the slot **empty** when the action isn't a thing on this screen (Retry in a channel), and
-  clear `enabled`/`opp_enabled` to draw it **dim** (label kept, fill dropped) when it's a
-  thing that just isn't available this paint. Dimming is presentational — `handle` stays
-  the authority and no-ops. The lane is also the *only* affordance advertisement here, so
-  anything the desktop reaches by a chord or a bare letter (a list's `^PgUp/^PgDn` section
-  jumps, the Time Machine's `w`, the map's `^L`, a row's `Del`) earns a slot — otherwise
-  it is undiscoverable on the device. One exception, by JP's choice (2026-10-10): the
-  chat's day jump (`^PgUp/^PgDn`) has no chip; `Day ↑`/`Day ↓` were taken off F1/F2.
-- **The three conversations share one lane** (channel, DM, room; JP, 2026-10-10): what
-  they share sits on F1–F3 plain, in the hint's order — `Paths` (^P), `URL→QR` (^U), `Map`
-  (^L, empty without a locator) — and each screen's own verbs ride the Shift bank: ^R on
-  Shift+F1 (`Retry` in a DM and a room, `Resend` in a channel), the room's `Log in` (^G)
-  on Shift+F2. F4/F5 stay the pager, with `Latest`/`Oldest` behind Shift. A verb new to
-  one of them goes on the Shift bank; one all three gain goes on the plain bank — and once
-  that is full, on Shift+F3: `Author` (^O, the author's node page, `ContactPages`) rides
-  there behind `Map`, its twin about the same author. `Lock` (^K, a toggle that reads
-  `Unlock` on a locked author and `Unarch` on an archived one: two verbs, one key, the two
-  states unable to meet) is
-  the one exception, by JP's choice (2026-10-19): it sits on
-  Shift+F2 where that is free (channel, DM), and in a room, where `Log in` holds it, the
-  `Author` page carries it — a conversation opens that page with its lock row, its mute row
-  and no other management verb. ^K does **not** mute (JP, 2026-12-03: "same shortcut for
-  mute and lock is def not a good idea"): a mute is a row of the node page, and `^O` opens
-  that page for *every* author, so the chat spends no key on it. On an archived author that same chip reads `Unarch`, the six cells its
-  key has (`Unarchive` does not fit a chip, and the hint says the whole word). Its hint
-  atom goes in only where the hint has room without dropping another atom.
-- **Each handheld deals its own lane.** Everything about the lane that belongs to one
-  keyboard is a `LaneDeck` (`fkeys.PICOCALC_LYRA_DECK`, `fkeys.CARDPUTER_ZERO_DECK`), named by
-  `Platform.lane_deck`: which keycodes drive the slots, where the chips sit on the row, how
-  they are drawn, and which of a screen's definitions it reads. A screen defines
-  `picocalc_lyra_lane`, and `cardputer_zero_lane` follows it until that screen overrides it (JP,
-  2026-09-30: same entries for now, Fn+L/M being an awkward reach for paging). Override
-  the per-deck property, never `fkey_lane`, which only resolves the active deck; resolve a
-  key or draw a row through the deck (`deck.action_for`, `deck.lane_text`), never by
-  assuming F1–F5. Both decks having five slots is a coincidence, not a rule. The
-  Cardputer's lane is **Fn+4…8** (F4–F8); Shift with them arrives as F16–F20 (xterm's
-  encoding, which the emulator copies). Its chips are laid out exactly as the PicoCalc's —
-  key caption, 9-cell chip, 2-cell gaps — captioned F4–F8 in both banks, white on the fn
-  key's orange-red (a step darker than the print, same hue, so the white holds 4:1), and
-  white on dark blue while Shift is held.
-- **On the Cardputer, a plain key may be a navigation key** (`ui/tui/barenav.py`, from a
-  user of the handheld, 2026-11-28): every arrow, page key and F-key there is Fn and one
-  more key, so one step through a list is two fingers. A digit must stay a digit *where the
-  app takes typing* — and most pages take none, so there the keys of the Fn layer do what
-  their own legends promise (`f`↑ `z`←`x`↓`c`→, `k`/`n` ends, `l`/`m` pages, `4`–`8` the
-  lane; Shift gives the fine step and the Shift bank, read off `modifier_watch`). Each
-  screen declares `Screen.typed` — `TEXT` (a chat, a field, a path, the CLI: never given
-  up), `FILTER` (a find, which the reader may give up), `NOTHING` (the default) — and the
-  `bare_nav` preference picks how far it goes: `fn` (the keyboard the driver gives),
-  `unfiltered` (where nothing filters), `always` (the find goes off wherever a page works
-  without it, which makes it a `NOTHING` page; that is the whole of what `always` does, so
-  one rule covers both). **`always` is the default** — JP ran all three on the handheld and
-  picked it (2026-11-28): on this keyboard a list one finger walks beats a find the same
-  keys do. A screen's own bare letter wins through `Screen.claims_key`, never through
-  a list of letters to leave alone. Which keyboards have the problem is **one field**,
-  `Platform.fn_layer`: it names the layer `barenav` deals and derives the preference's
-  platform gate, so a future handheld that needs Fn gets both by filling it in. The translation is in `_dispatch`, before the F-key
-  resolves, so a plain `4` and Fn+4 reach the lane by the same path. **The title bar's live
-  clip arrows turn the chips' orange** while the keys are live, which with `fn` is while Fn
-  is held (`title.barenav`, `modifier_watch.report_fn` from the front end — the kernel
-  makes the layer, so nothing else can see that key). Fn never stops working.
-- **The Cardputer draws its own pixels** (`meshterm/emulator/`): the stock image leaves an app
-  no text console, only the framebuffer and the keyboard's event device. The emulator
-  runs the ordinary TUI in-process — prompt_toolkit's app session pointed at a fixed 53×14
-  output whose bytes feed the host's own VT parser (`emulator/vt.py`), and a pipe the host
-  types into (`emulator/keys.py`, xterm's spelling, so Shift+F4–F8 parse as F16–F20) — then
-  draws the cells in Terminus 6×12 with MeshTerm's marks over it (`emulator/font.py`). The
-  front end is the only part that differs: the framebuffer and evdev on the device
-  (`emulator/framebuffer.py`, written ahead of the hardware), a Tk window on the desktop
-  (`emulator/window.py`). The window is the **emulator** for both handhelds —
-  `meshterm emulate cardputer-zero|picocalc-lyra --mock`, after `meshterm emulate
-  --fetch-fonts` once (Terminus is OFL, so it is fetched and digest-checked, never in the
-  repo or the wheel; the store `.deb`, `scripts/cardputer-zero/build-deb.sh`, carries it
-  beside `OFL.TXT`, since a launcher app has no terminal to fetch it from — JP,
-  2026-10-07: "minimize potential problems"). An `EmulatedDevice` (`emulator/devices.py`) is everything that differs per
-  handheld: the panel, a Linux console's top-left grid and bold-as-bright 4-bit palette
-  (the PicoCalc), the lane keys drawn under the panel (the Cardputer's 4–8), and how its
-  keyboard spells Shift+F-keys. It is **not a strict emulator** — it mimics the display's
-  and keyboard's constraints, never the CPU or the OS — and the docs say so wherever they
-  offer it. Inside it the resolved platform carries `own_display`
-  (`platforms.drawn_by_meshterm`), so nothing offers to move to another terminal. Its glyph contract is
-  `fontset.CARDPUTER_ZERO_CODEPOINTS`, named by `Platform.font` as the PicoCalc's is; the fold
-  derives everything from the platform's font (accents, emoji, the `?` net) and quantizes
-  colour only where `truecolor` is off. The path line's chips-or-arrows verdict reads the
-  same font (`termfont`, after `MESHTERM_POWERLINE` and before any terminal probe), and both
-  handhelds have the chevrons: Terminus natively, the PicoCalc's font in two donor slots. On
-  the PicoCalc a chip can only be filled from the eight background slots, so a node's chip
-  is the dim twin of its hue with the label in the hue itself (`theme.DIM_TWIN`), every chip
-  span says `not bold` (bold is brightness), and our `★`, a faded hop and the composer's
-  slot stand on the page, because there is no dark-grey background (`pathline._slot_colours`).
-- **The Cardputer's exit must fit its launcher's grace.** A held Esc there is the
-  launcher's own way out (SIGTERM at 3 s, SIGKILL 3 s later, letting go or not), which is
-  where hold-to-quit's timing comes from (see **Navigation**). MeshTerm's whole exit was
-  measured at 1.3 s with the Cap (2026-10-06), so don't add a slow step to teardown.
+- On picocalc-lyra the node hue and the heat gradient **quantize** — same rule, coarser
+  resolution — and the footer hint is replaced by the **F-key lane** (`ui/tui/fkeys.py`),
+  which each handheld deals from its own `LaneDeck` (`Platform.lane_deck`). **A chip names
+  an action, never a key.** The lane is the only affordance advertisement there, so anything
+  the desktop reaches by a chord or a bare letter earns a slot, or it is undiscoverable on
+  the device. The slots and their Shift bank, the pairing rules and `lane_up_side`, the
+  three conversations' shared lane, the Cardputer's bare-key navigation, the pixels it draws
+  itself (`meshterm/emulator/`), and its exit budget are all in
+  [`.claude/standards/platforms.md`](.claude/standards/platforms.md). Read it before you
+  touch any of them.
 - `meshterm specimen` prints the whole visual language through the real funnels — the
   acceptance card on-device, a preview under `--platform picocalc-lyra` on the desktop.
 - Dev loop: `meshterm --mock --platform picocalc-lyra` in a 53×40 window, or
