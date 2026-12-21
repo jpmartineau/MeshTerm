@@ -288,25 +288,36 @@ MeshTerm finds out which Cap you have each time it connects:
 2. It looks for the switch chip at `0x43`, for one second.
 3. If the chip answers, the Cap is a Cap LoRa-1262, and MeshTerm turns the antenna
    switch on.
-4. If nothing answers, MeshTerm starts the radio and asks the radio what it is. An
-   SX1262 that gives its name is the older Cap, and MeshTerm continues.
+4. If the chip does not answer, MeshTerm starts the radio and asks the radio what it is.
+   An SX1262 that gives its name is the older Cap, and MeshTerm continues.
 
-Step 4 is the reason why a Cap that is absent, or that is not pushed fully onto the
+Step 4 runs for **each** answer that is not the switch chip, and not only for a silent
+address. Different Raspberry Pi modules report an address that nobody answers in
+different ways, and the Cardputer Zero calls it an input/output error. The radio itself
+is the proof that a Cap is attached, so MeshTerm needs nothing from the I2C bus to go on.
+
+Step 4 is also the reason why a Cap that is absent, or that is not pushed fully onto the
 header, is still reported as absent. Only a radio that answers for itself is accepted.
 
 #### If MeshTerm says that it cannot find the radio
 
-Two messages are possible, and they mean different things.
+Three messages are possible, and they mean different things.
+
+**"No radio answered on the SPI bus"** means what it says. Turn the Cardputer
+Zero off, push the Cap fully onto the header at the back, and check that no row of pins
+is left over at either end. Then turn it on again. Never add or remove a Cap while the
+device is on.
 
 **"Nothing answers at 0x43 on /dev/i2c-1"** comes from a profile of your own that
 requires the switch chip. MeshTerm's own wiring for the Cap does not require it. Set
 `pi4io_required = false` in your profile, or remove the `pi4io_bus` line from it (refer
 to [Board wiring](uconsole.md#board-wiring)).
 
-**"No radio answered on the SPI bus"** means what it says. Turn the Cardputer
-Zero off, push the Cap fully onto the header at the back, and check that no row of pins
-is left over at either end. Then turn it on again. Never add or remove a Cap while the
-device is on.
+**"0x43 on /dev/i2c-1 could not be read"** is the same thing with an older MeshTerm.
+Versions up to 1.0.4 read an input/output error at that address as a broken bus, and
+stopped there, so an owner of the older Cap LoRa868 could not connect at all. Install the
+newest MeshTerm from the store. A profile of your own gives this message as well, and the
+correction for it is the one above.
 
 The node writes what it did to `~/.meshterm/radio/spidev0.1/node.log`. That file names
 the wiring it used and the answer it got from the bus. Send it with a problem report.

@@ -206,7 +206,11 @@ def test_a_board_whose_expander_is_optional_starts_without_one(
 
 
 def test_a_broken_bus_is_not_an_absent_board(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only "nobody answered" is an absent board. Each other error of the bus is a failure."""
+    """Only "nobody answered" is an absent board. Each other error of the bus is a failure.
+
+    This holds where the expander is the proof that the board is attached, which is what
+    ``strict`` says.
+    """
     real_write = os.write
 
     def write(fd: int, data: bytes) -> int:
@@ -215,9 +219,61 @@ def test_a_broken_bus_is_not_an_absent_board(monkeypatch: pytest.MonkeyPatch) ->
         raise OSError(5, "Input/output error")
 
     monkeypatch.setattr(os, "write", write)
+    monkeypatch.setattr(radionode, "PI4IO_WAIT_S", 0)
     with pytest.raises(radionode.NodeError) as err:
         radionode._expander_id(_BUS_FD, 0x43, Path("/dev/i2c-1"))
     assert err.value.kind == "failed", "a broken bus must never read as a board that is not there"
+
+
+def test_a_two_revision_board_reads_each_bus_error_as_no_expander(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Cardputer Zero gives EIO for an address that nobody answers, not ENXIO.
+
+    An owner of the older Cap LoRa868 read "0x43 could not be read" and could not connect,
+    because the error was outside the list of absent errors and the revision with no
+    expander was never reached. The radio itself is the proof on such a board, so each
+    error of this read is an absent expander.
+    """
+    real_write = os.write
+
+    def write(fd: int, data: bytes) -> int:
+        if fd != _BUS_FD:
+            return real_write(fd, data)
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(os, "write", write)
+    monkeypatch.setattr(radionode, "PI4IO_WAIT_S", 0)
+    with pytest.raises(radionode.NodeError) as err:
+        radionode._expander_id(_BUS_FD, 0x43, Path("/dev/i2c-1"), strict=False)
+    assert err.value.kind == "absent", "the Cap with no switch chip is a board, not a failure"
+
+
+def test_a_slow_rail_that_gives_a_bus_error_still_gets_its_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rail that is still settling can give any error. One try is too few to call it broken."""
+    real_write, real_read = os.write, os.read
+    tries: list[bytes] = []
+
+    def write(fd: int, data: bytes) -> int:
+        if fd != _BUS_FD:
+            return real_write(fd, data)
+        tries.append(data)
+        if len(tries) < 3:
+            raise OSError(5, "Input/output error")
+        return len(data)
+
+    def read(fd: int, count: int) -> bytes:
+        if fd != _BUS_FD:
+            return real_read(fd, count)
+        return bytes([0xA2])
+
+    monkeypatch.setattr(os, "write", write)
+    monkeypatch.setattr(os, "read", read)
+    monkeypatch.setattr(radionode, "PI4IO_RETRY_S", 0)
+    assert radionode._expander_id(_BUS_FD, 0x43, Path("/dev/i2c-1")) == 0xA2
+    assert len(tries) == 3, "it read the ID register again instead of failing on the first error"
 
 
 class _VersionChip:
@@ -304,10 +360,10 @@ def test_an_expander_on_a_missing_bus_is_named(tmp_path: Path) -> None:
     assert err.value.kind == "no-i2c"
 
 
-#: A number that stands for the open I2C bus in the two tests below. The tests put their
-#: own ``os.write`` and ``os.read`` in front of the real ones, and those answer for this
-#: number alone. Each other file in the process, the capture of pytest included, goes
-#: through to the real function.
+#: A number that stands for the open I2C bus in the tests of :func:`_expander_id`. Those
+#: tests put their own ``os.write`` and ``os.read`` in front of the real ones, and those
+#: answer for this number alone. Each other file in the process, the capture of pytest
+#: included, goes through to the real function.
 _BUS_FD = 9001
 
 

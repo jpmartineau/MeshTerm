@@ -48,6 +48,25 @@ version.
   [Configuring MeshTerm](docs/guide/configuration.md#a-gps-on-this-computer) and
   [the Cardputer Zero manual](docs/devices/cardputer-zero.md#a-gps-on-the-side-port).
 
+### Fixed
+
+- **The older Cap LoRa868 of the Cardputer Zero connects without a profile of your own.**
+  Version 1.0.0 taught MeshTerm to drive that Cap, which has no antenna switch and no
+  switch chip at I2C address `0x43`. It was not enough. MeshTerm asked that address what
+  was there, and accepted only two of the answers that mean "nobody is at this address".
+  The Cardputer Zero gives a third one, an input/output error, which MeshTerm read as a
+  broken bus. So an owner of the older Cap read "0x43 on /dev/i2c-1 could not be read" and
+  still could not connect, and the only way through was to write a profile by hand.
+
+  Now each failure to read that address means the Cap with no switch chip, and MeshTerm
+  goes on to ask the radio itself what it is. Nothing is lost by this, because the radio
+  is what proves that a Cap is attached. A Cardputer Zero with no Cap at all still says
+  that no radio answered. MeshTerm also gives a slow power rail its full second before it
+  calls any bus broken, instead of stopping at the first error.
+
+  If you wrote a profile to work around this, you can delete it and let MeshTerm find the
+  Cap. Reported on the M5Stack store by MiljanArt, who found the workaround as well.
+
 ## [1.0.4] - 2026-12-08
 
 ### Fixed

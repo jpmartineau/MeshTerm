@@ -321,6 +321,12 @@ _I2C_SLAVE = 0x0703
 #: two that a Linux I2C adapter gives for an address that nobody answers. EREMOTEIO is on
 #: Linux alone, and this file is imported on each platform, so its number stands in where
 #: the module does not have the name.
+#:
+#: This set holds only for a board whose expander is the proof that the board is attached.
+#: A board with two revisions does not need the proof, and there every error of the read
+#: means an absent expander (refer to :func:`_expander_id`). Not every adapter agrees with
+#: the list above: the Cardputer Zero reports an address that nobody answers as EIO, which
+#: kept an owner of the older Cap LoRa868 from connecting at all.
 _ABSENT_ERRNOS = frozenset(
     {errno.ENXIO, errno.ENODEV, errno.ETIMEDOUT, getattr(errno, "EREMOTEIO", 121)}
 )
@@ -362,7 +368,7 @@ def restore_leds(previous: list[tuple[Path, str]]) -> None:
             log.warning("could not put %s back to %s: %s", path, before, exc)
 
 
-def _expander_id(fd: int, address: int, path: Path) -> int:
+def _expander_id(fd: int, address: int, path: Path, *, strict: bool = True) -> int:
     """Read the ID register of the expander at ``address``, and try again until it answers.
 
     The caller powers the header of the board a short time before this read. A board whose
@@ -374,16 +380,32 @@ def _expander_id(fd: int, address: int, path: Path) -> int:
     carry it, because a refused address and a broken bus are the same thing to that user.
     They are not the same thing to us, and only the log can tell them apart afterwards.
 
+    ``strict`` is what the caller knows about the board, and it decides which errors count
+    as an absent expander. On a board whose expander is the proof that the board is
+    attached, only :data:`_ABSENT_ERRNOS` count, because a broken bus must never read as a
+    board that is not there. On a board with two revisions (``strict=False``) each error
+    counts, because the caller goes on to prove that a radio is on the SPI bus anyway, and
+    an adapter is free to report an address that nobody answers as it likes. The Cardputer
+    Zero reports it as EIO, which is in neither list of ours, so the older Cap LoRa868 gave
+    a hard failure where the revision with no expander was the whole answer.
+
+    An error that is not an absent expander is still retried for the full time above. A
+    power rail that is still settling can give any error of the bus, and one try is too few
+    to call a board absent.
+
     Args:
         fd: The open bus, already pointed at the address.
         address: The address of the expander, for the message.
         path: The bus device file, for the message.
+        strict: Whether an error outside :data:`_ABSENT_ERRNOS` is a broken bus. ``False``
+            makes each error an absent expander.
 
     Returns:
         The byte in the ID register.
 
     Raises:
-        NodeError: ``absent``, when nothing answered in the time above.
+        NodeError: ``absent``, when nothing answered in the time above. ``failed``, when
+            ``strict`` is set and the bus gave an error that is not an absent expander.
     """
     deadline = time.monotonic() + PI4IO_WAIT_S
     while True:
@@ -391,11 +413,12 @@ def _expander_id(fd: int, address: int, path: Path) -> int:
             os.write(fd, bytes([_PI4IO_ID]))
             return os.read(fd, 1)[0]
         except OSError as exc:
-            if exc.errno not in _ABSENT_ERRNOS:
-                raise NodeError(
-                    "failed", f"{address:#04x} on {path} could not be read: {exc}"
-                ) from exc
+            absent = exc.errno in _ABSENT_ERRNOS or not strict
             if time.monotonic() >= deadline:
+                if not absent:
+                    raise NodeError(
+                        "failed", f"{address:#04x} on {path} could not be read: {exc}"
+                    ) from exc
                 log.warning(
                     "no answer at %#04x on %s after %.1fs: %s", address, path, PI4IO_WAIT_S, exc
                 )
@@ -422,7 +445,11 @@ def drive_pi4io(
     A board that has two revisions is the exception (``required=False``). There an absent
     expander is the revision that has none, and the node continues without it. The node
     then proves that a radio is on the bus (refer to :func:`confirm_sx126x`), because
-    "no expander" and "no board at all" are the same thing at this point.
+    "no expander" and "no board at all" are the same thing at this point. Each error of
+    the read is an absent expander on such a board, and not only the errors that say that
+    nobody answered: the proof comes from the radio, so the node needs nothing from this
+    bus, and an adapter that reports an unanswered address in its own way (the Cardputer
+    Zero gives EIO) must not stop a radio that works.
 
     Args:
         bus: The I2C bus of the expander.
@@ -451,7 +478,7 @@ def drive_pi4io(
         except OSError as exc:
             raise NodeError("busy", f"{address:#04x} on {path} is held: {exc}") from None
         try:
-            ident = _expander_id(fd, address, path)
+            ident = _expander_id(fd, address, path, strict=required)
         except NodeError as exc:
             if exc.kind != "absent" or required:
                 raise

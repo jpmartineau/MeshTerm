@@ -145,11 +145,12 @@ class SpiWiring:
         pi4io_high: The pins of the expander (0–7) that MeshTerm drives high before it
             touches the chip. Each other pin stays an input.
         pi4io_required: Whether the radio works only with that expander. ``True``, the
-            default, makes an expander that does not answer an absent board. Set it to
-            ``False`` on a board that has two revisions, one with the expander and one
-            without it. A board that does not answer at that address is then the revision
-            without it, and MeshTerm continues. The Cap LoRa868 of the Cardputer Zero is
-            that revision of the Cap LoRa-1262.
+            default, makes an expander that does not answer an absent board, and an error
+            of the bus a failure. Set it to ``False`` on a board that has two revisions,
+            one with the expander and one without it. Each failure to read that address is
+            then the revision without it, whichever error the I2C adapter gives, and
+            MeshTerm continues and proves the radio on the SPI bus instead. The Cap LoRa868
+            of the Cardputer Zero is that revision of the Cap LoRa-1262.
         use_dio2_rf: Whether DIO2 drives the RF switch.
         use_dio3_tcxo: Whether DIO3 powers a TCXO.
         is_waveshare: The wiring quirks of the Waveshare HAT, which the radio library
