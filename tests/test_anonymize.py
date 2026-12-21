@@ -111,8 +111,8 @@ def test_a_macos_peripheral_id_is_masked_in_the_same_way() -> None:
 
 def test_an_ipv4_address_keeps_its_first_and_last_octets() -> None:
     """The two middle octets go. The first and the last tell two hosts apart."""
-    assert anonymize("no response from 192.168.0.180:5000.") == (
-        "no response from 192.xxx.x.180:5000."
+    assert anonymize("no response from 192.168.1.50:5000.") == (
+        "no response from 192.xxx.x.50:5000."
     )
     assert mask_host("10.0.0.5") == "10.x.x.5"
 
@@ -158,7 +158,7 @@ def test_a_masked_text_masks_to_itself(windows_home: str) -> None:
     remember_host("hilltop.lan")
     text = (
         r"C:\Users\jpmartineau\x C:\Users\JPMART~1\y 00:11:22:33:44:55 "
-        "192.168.0.180 hilltop.lan:5000 1A2B3C4D-1111-2222-3333-444455556666"
+        "192.168.1.50 hilltop.lan:5000 1A2B3C4D-1111-2222-3333-444455556666"
     )
     once = anonymize(text)
     assert anonymize(once) == once

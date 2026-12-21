@@ -10,7 +10,7 @@ log needs each detail as it is, so MeshTerm masks nothing by default. When the
 - **The address of a radio.** A Bluetooth address ``00:11:22:33:44:55`` becomes
   ``00:xx:xx:xx:44:55``. A macOS peripheral id (a UUID) keeps its first two and its last
   four hex digits in the same way.
-- **The address of a host.** An IPv4 address ``192.168.0.180`` becomes ``192.xxx.x.180``.
+- **The address of a host.** An IPv4 address ``192.168.1.50`` becomes ``192.xxx.x.50``.
   The name of a network companion (``meshcore.local``) becomes ``m******e.local``, because
   MeshTerm remembers each host that it opens (:func:`remember_host`).
 
@@ -106,7 +106,7 @@ def mask_name(name: str) -> str:
 def mask_host(host: str) -> str:
     """Mask a host: an IP address as a number, or a host name as a name.
 
-    An IPv4 address keeps its first and its last octets (``192.xxx.x.180``). An IPv6
+    An IPv4 address keeps its first and its last octets (``192.xxx.x.50``). An IPv6
     address keeps its first and its last groups. A host name keeps its last label, which is
     the domain that tells a maintainer what type of network it is (``.local``, ``.lan``),
     and masks each other label as a name. A host name of one label is masked as a name.

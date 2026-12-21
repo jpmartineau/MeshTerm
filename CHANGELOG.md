@@ -653,7 +653,7 @@ demo mesh now looks more like a real one.
   default. When it is on, MeshTerm masks the account name in your home folder, the
   Bluetooth address of your radio, IP addresses, and the name of a network companion. Each
   masked value keeps a few characters, in the way that a card number prints as
-  `51xx xxxx xxxx 4571`: `C:\Users\j*********u`, `00:xx:xx:xx:44:55`, `192.xxx.x.180`, and
+  `51xx xxxx xxxx 4571`: `C:\Users\j*********u`, `00:xx:xx:xx:44:55`, `192.xxx.x.50`, and
   `m******e.local`. Thus a maintainer can still tell two radios apart. The log masks each
   line as MeshTerm writes it, and a change applies at once. A line that MeshTerm wrote
   before you turned the preference on stays as it is.

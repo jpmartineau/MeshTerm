@@ -2370,7 +2370,7 @@ are not secrets, but they are about you and your machine: the home folder in
 | --- | --- | --- |
 | The account name in a home folder | `C:\Users\jpmartineau` | `C:\Users\j*********u` |
 | A Bluetooth address | `00:11:22:33:44:55` | `00:xx:xx:xx:44:55` |
-| An IPv4 address | `192.168.0.180` | `192.xxx.x.180` |
+| An IPv4 address | `192.168.1.50` | `192.xxx.x.50` |
 | The name of a network companion | `meshcore.local` | `m******e.local` |
 
 Each masked value keeps its first and its last characters, and its length. Thus two radios
