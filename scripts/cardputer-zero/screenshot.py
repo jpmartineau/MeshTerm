@@ -7,7 +7,7 @@ display's own size (320×170). The image is exactly what the app wrote, pixel fo
 there is no window, no frame, and no scale. This is the image that M5Stack's app store asks
 for as a screenshot.
 
-    python scripts/cardputer-zero/screenshot.py --host pi@192.168.0.165 menu.png
+    python scripts/cardputer-zero/screenshot.py --host pi@cardputer.local menu.png
 
 The script reads the size, the stride, and the depth of the framebuffer from sysfs. Thus it
 does not assume the layout. It reads only the framebuffer. It does not press a key, and the

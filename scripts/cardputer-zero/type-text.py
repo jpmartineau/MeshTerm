@@ -8,7 +8,7 @@ for you. It writes key events into the keyboard device of the Cardputer. Thus th
 that has the screen (the launcher, MeshTerm, or any app of M5) gets the keys in the same
 way as if a person typed them.
 
-    python scripts/cardputer-zero/type-text.py --host pi@192.168.0.165 -i ~/.ssh/id_ed25519
+    python scripts/cardputer-zero/type-text.py --host pi@cardputer.local -i ~/.ssh/id_ed25519
 
 The script asks for the text and hides what you type. Paste the text, then press Enter. A
 secret never shows on the screen. It never enters your shell history. It never appears on a
