@@ -44,10 +44,12 @@ if TYPE_CHECKING:
     from .services.battery_service import BatteryService
     from .services.chat_service import ChatService
     from .services.clock_sync import ClockSync
+    from .services.contact_budget import ContactBudget
     from .services.courier import CourierService
     from .services.device_routes import RouteKeeper
     from .services.device_state import DeviceState
     from .services.event_hub import EventHub
+    from .services.gps import GpsService
     from .services.monitor_service import MonitorService
     from .services.places import PlaceService
     from .services.rooms import RoomService
@@ -203,11 +205,13 @@ class AppContext:
     _watchtower: WatchtowerService | None = field(default=None, init=False, repr=False)
     _clock_sync: ClockSync | None = field(default=None, init=False, repr=False)
     _courier: CourierService | None = field(default=None, init=False, repr=False)
+    _gps: GpsService | None = field(default=None, init=False, repr=False)
     _battery: BatteryService | None = field(default=None, init=False, repr=False)
     _sound: SoundService | None = field(default=None, init=False, repr=False)
     _places: PlaceService | None = field(default=None, init=False, repr=False)
     _site_suggest: SiteSuggester | None = field(default=None, init=False, repr=False)
     _routes: RouteKeeper | None = field(default=None, init=False, repr=False)
+    _budget: ContactBudget | None = field(default=None, init=False, repr=False)
     _devstate: DeviceState | None = field(default=None, init=False, repr=False)
     _basemap_source: BasemapSource | None = field(default=None, init=False, repr=False)
     _ui: Ui | None = field(default=None, init=False, repr=False)
@@ -548,6 +552,22 @@ class AppContext:
         return self._routes
 
     @property
+    def budget(self) -> ContactBudget:
+        """Return the contact-budget service of the session, and create it at first use.
+
+        The interactive session starts it with the other always-on services. Then it
+        measures the room on the contact table of the radio at each connection, and in
+        ``auto`` mode it makes room (refer to :mod:`meshterm.services.contact_budget`).
+        Scripted CLI runs never start it: there the caller states its own policy, with
+        ``meshterm contacts sweep``.
+        """
+        if self._budget is None:
+            from .services.contact_budget import ContactBudget
+
+            self._budget = ContactBudget(self)
+        return self._budget
+
+    @property
     def battery(self) -> BatteryService:
         """Return the battery poller of the session, and create it at first use.
 
@@ -560,6 +580,23 @@ class AppContext:
 
             self._battery = BatteryService(self)
         return self._battery
+
+    @property
+    def gps(self) -> GpsService:
+        """Return the GPS service of the session, and create it at first use.
+
+        The property creates it idle. The interactive session starts it with the other
+        always-on services. It opens no port and writes nothing while the
+        ``gps_sets_location`` preference is off, which is its default (refer to
+        :mod:`meshterm.services.gps`). Scripted CLI runs never start it. Thus a one-shot
+        command cannot power the port of a board, and cannot move a radio that it was
+        asked only to read.
+        """
+        if self._gps is None:
+            from .services.gps import GpsService
+
+            self._gps = GpsService(self)
+        return self._gps
 
     @property
     def sound(self) -> SoundService:
@@ -981,8 +1018,15 @@ class AppContext:
         await self._reconcile_channels()
         if self._device is not None:
             self.clock_sync.on_connected(self._device)
+        # A radio on the SPI bus runs a node that reads the GPS of its own board. The GPS
+        # service gives that port back here, and not some seconds later at its next pass,
+        # because two readers on one port each get part of the sentences.
+        if self._device is not None and self._gps is not None:
+            self._gps.on_connected(self._device)
         if self._device is not None and self._routes is not None:
             self._routes.on_connected(self._device)
+        if self._device is not None and self._budget is not None:
+            self._budget.on_connected(self._device)
 
     async def _reconcile_channels(self) -> None:
         """Replay the remembered channels that the device does not report.
@@ -1135,10 +1179,17 @@ class AppContext:
             await self._site_suggest.aclose()
         if self._routes is not None:
             await self._routes.aclose()
+        if self._budget is not None:
+            await self._budget.aclose()
         if self._watchtower is not None:
             await self._watchtower.aclose()
         if self._clock_sync is not None:
             await self._clock_sync.aclose()
+        # The GPS service holds a serial port and, on a handheld, the power switch of
+        # that port. It stops before the link closes, so the switches go back as they
+        # were, also on an exit that nobody planned.
+        if self._gps is not None:
+            await self._gps.aclose()
         if self._adverts is not None:
             await self._adverts.aclose()
         if self._monitor is not None:

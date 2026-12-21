@@ -60,6 +60,16 @@ because it does not hold the recipient
 (:class:`~meshterm.core.connection.ContactNotOnDeviceError`). Thus, if you send a message
 to an archived contact, MeshTerm puts the contact back as part of the send, and the send
 does not fail.
+
+**The one loss that no write repairs is an inbound direct message.** The firmware decrypts
+one through the shared secret of a **contact row**: it matches the sender by hash, and it
+drops the packet when nothing matches. There is no error, and no record, because the radio
+cannot read a packet that it cannot decrypt. Thus an archived companion can write to you
+and you will never know. The outbound side repairs itself, as the paragraph above says, and
+this side cannot, so it is a protection instead of a repair: a companion that wrote to us is
+never a candidate (refer to :data:`~meshterm.core.contact_score.PROTECT_WROTE_TO_US`). A
+repeater and a room server are a different matter. Their inbound direct message is the
+answer to a command of ours, and losing it costs one command that we can send again.
 """
 
 from __future__ import annotations
@@ -363,17 +373,30 @@ def _rung_row(label: str, kept: int, archived: int, label_w: int) -> Text:
     return row
 
 
-async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list[ScoredContact]:
+async def rank_for_sweep(
+    ctx: AppContext, contacts: list[Contact], self_key: str
+) -> list[ScoredContact]:
     """Collect all the signals of these contacts, and rank the contacts, strongest first.
 
-    The function does five grouped scans of the history
+    The function does six grouped scans of the history
     (:meth:`~meshterm.persistence.repository.Repository.contact_signals`) and one pass over
-    the channel transcript to attribute names. It also reads the three stores that hold the
+    the channel transcript to attribute names. One of the six reads what *we* transmitted:
+    the nodes that a route of ours went through, which earn the relay bonus (refer to
+    :func:`~meshterm.core.contact_score.term_relay`). It also reads the three stores that hold the
     explicit protections: the contacts that you locked, the stars of the Watchtower, and the
-    remembered admin logins. It also reads the mutes, which are the one signal that lowers a
-    score instead of raising it. The position of our node comes from the self-info of the
-    device. On a device that advertises no position, the position is absent, and the
-    distance term reads it as unknown for all contacts.
+    remembered admin logins. It reads the outbox for a fourth, because a contact with a
+    message waiting is the subject of an instruction that is still running (refer to
+    :data:`~meshterm.core.contact_score.PROTECT_QUEUED`). The last protection needs no store,
+    because the transcript already says it: a companion that wrote to us (refer to
+    :data:`~meshterm.core.contact_score.PROTECT_WROTE_TO_US`). It also reads the mutes,
+    which are the one signal that lowers a score instead of raising it. The position of our
+    node comes from the self-info of the device. On a device that advertises no position,
+    the position is absent, and the distance term reads it as unknown for all contacts.
+
+    This is public because the scripted face needs the same ranking
+    (``meshterm contacts sweep``). One ranking, read by two faces: a rung that means one
+    thing in the menu and another on a command line would be a sweep that nobody can
+    check.
 
     Args:
         ctx: The shared application context.
@@ -402,7 +425,14 @@ async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list
             seen[folded] = seen.get(folded, 0) + 1
 
     store = getattr(ctx, "contact_store", None)
-    locked = store.locked_keys(self_key) if store is not None and self_key else frozenset()
+    # The locks hold for every device (refer to :mod:`meshterm.core.contact_store`), so a
+    # contact that the user locked on another radio is protected here too.
+    locked = store.locked_keys() if store is not None else frozenset()
+    # A contact with a message waiting in the outbox is the subject of an instruction that
+    # is still running (refer to :data:`~meshterm.core.contact_score.PROTECT_QUEUED`). The
+    # outbox is a small file that answers from memory, so this costs no query.
+    outbox = getattr(ctx, "courier_store", None)
+    waiting = {m.node_key for m in outbox.pending()} if outbox is not None else set()
     watch = getattr(ctx, "watch_store", None)
     admin = getattr(ctx, "admin_store", None)
     # A mute is the one signal that takes points off a score (refer to
@@ -422,6 +452,7 @@ async def _rank(ctx: AppContext, contacts: list[Contact], self_key: str) -> list
             watched=bool(watch is not None and watch.is_watched(node)),
             has_admin=bool(admin is not None and admin.get(contact)),
             locked=(contact.public_key or "").lower().removeprefix("0x") in locked,
+            queued=node in waiting,
             muted=node_muted(mutes, contact.public_key or contact.key_prefix, contact.name),
         )
 
@@ -448,7 +479,7 @@ async def archive_contacts(ctx: AppContext, self_key: str) -> int:
     the user does not have to start again.
 
     The ranking is calculated **one time**, before the ladder is drawn. All the rungs, of the
-    two types, use it again. The ranking costs five scans of the history. Also, the count of
+    two types, use it again. The ranking costs six scans of the history. Also, the count of
     a rung would be false if it came from a different pass than the preview that the rung
     opens.
 
@@ -468,7 +499,7 @@ async def archive_contacts(ctx: AppContext, self_key: str) -> int:
 
     async with ctx.ui.busy_overlay("Rating contacts"):
         contacts = await ctx.devstate.contacts()
-        ranked = await _rank(ctx, contacts, self_key)
+        ranked = await rank_for_sweep(ctx, contacts, self_key)
 
     sweepable = [scored for scored in ranked if not scored.protected]
     if not sweepable:
@@ -833,6 +864,87 @@ def _count_desc(n: int) -> str:
     return f"{n} contact{'' if n == 1 else 's'}"
 
 
+@dataclass(frozen=True)
+class SweepOutcome:
+    """What one sweep did to the device and to the store.
+
+    Attributes:
+        archived: How many contacts came off the device and were stored as archived. A
+            contact that the device did not hold any more counts here, because the sweep
+            wanted it gone and it is gone.
+        failed: How many could not be removed. The sweep goes on after one failure, so a
+            bad contact costs its own row and nothing more.
+        failures: The public key of each contact that could not be removed, lowercase. The
+            scripted face marks its own rows from this, so a caller reads which contact
+            needs attention and not only how many do.
+    """
+
+    archived: int = 0
+    failed: int = 0
+    failures: tuple[str, ...] = ()
+
+
+async def apply_sweep(
+    ctx: AppContext,
+    self_key: str,
+    victims: list[ScoredContact],
+    *,
+    advance: Callable[[], None] | None = None,
+) -> SweepOutcome:
+    """Remove each contact from the device and archive it here. This is the write itself.
+
+    It is one function for the two faces, because the order of the two writes is the whole
+    safety of the sweep: **the store write comes after each successful removal**, and not in
+    one batch at the end. Thus, if the sweep stops in the middle (an interrupt, a radio that
+    goes away), the state stays consistent, and each contact that is off the device is stored
+    as archived. A second implementation of this loop could archive a contact that is still
+    on the device, or drop one that is off it, and nothing would say so.
+
+    The removal is one command for each contact, local to the companion, with no LoRa
+    traffic. Thus it is not paced (refer to the single-transmission rule, which is about the
+    radio).
+
+    Args:
+        ctx: The shared application context.
+        self_key: The public key of the device (hex). The store keeps an archive stamp
+            under this key, because an archive is the fact of one radio.
+        victims: The contacts to archive, weakest first.
+        advance: Called one time for each contact, however the removal went. The menu
+            advances its progress bar with it. The scripted face passes nothing.
+
+    Returns:
+        The counts (refer to :class:`SweepOutcome`).
+    """
+    dev_pub = (self_key or "").lower().removeprefix("0x")
+    store = ctx.contact_store
+    device = await ctx.device()
+    stamp = int(time.time())
+    archived = 0
+    failures: list[str] = []
+    for scored in victims:
+        contact = scored.contact
+        try:
+            await device.remove_contact(contact)
+        except ContactNotOnDeviceError:
+            # The contact is already absent from the device. Thus the work of the sweep on
+            # the device is done, and the archive here is what removes the row. This is not
+            # a failure.
+            ctx.log.debug("archive: %s was not on the device; archiving ours", contact.name)
+        except Exception as exc:  # noqa: BLE001 - one bad removal must not stop the sweep
+            failures.append((contact.public_key or "").lower().removeprefix("0x"))
+            ctx.log.debug("archive: could not remove %s: %s", contact.name, exc)
+            continue
+        finally:
+            if advance is not None:
+                advance()
+        if store is not None and dev_pub:
+            store.archive(dev_pub, contact, when=stamp)
+        archived += 1
+    if archived:
+        ctx.devstate.invalidate_contacts()
+    return SweepOutcome(archived=archived, failed=len(failures), failures=tuple(failures))
+
+
 async def _sweep(
     ctx: AppContext,
     self_key: str,
@@ -887,29 +999,12 @@ async def _sweep(
 
     archived = failed = 0
     if victims:
-        device = await ctx.device()
-        stamp = int(time.time())
         with ctx.ui.progress("Archive contacts") as progress:
             task = progress.add_task("Archiving", total=len(victims))
-            for scored in victims:
-                contact = scored.contact
-                try:
-                    await device.remove_contact(contact)
-                except ContactNotOnDeviceError:
-                    # The contact is already absent from the device. Thus the work of the
-                    # sweep on the device is done, and the archive here is what removes the
-                    # row. This is not a failure.
-                    ctx.log.debug("archive: %s was not on the device; archiving ours", contact.name)
-                except Exception as exc:  # noqa: BLE001 - one bad removal must not stop the sweep
-                    failed += 1
-                    ctx.log.debug("archive: could not remove %s: %s", contact.name, exc)
-                    continue
-                finally:
-                    progress.advance(task)
-                if store is not None and dev_pub:
-                    store.archive(dev_pub, contact, when=stamp)
-                archived += 1
-        ctx.devstate.invalidate_contacts()
+            outcome = await apply_sweep(
+                ctx, self_key, victims, advance=lambda: progress.advance(task)
+            )
+        archived, failed = outcome.archived, outcome.failed
 
     and_locked = f" and locked {locked}" if locked else ""
     if not victims:

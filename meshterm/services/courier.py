@@ -24,6 +24,32 @@ On purpose, the courier transmits as little as possible, as the advert scheduler
 
 The results (delivered, given up) also become Watchtower alerts. Thus the ``▲`` badge in
 the header comes on when a delivery during the night is at last complete.
+
+**The courier can address what MeshTerm lists, and it repairs what it cannot.** A direct
+message is addressed through the contact row of the *device*, so a recipient with no row
+cannot be reached (refer to :class:`~meshterm.core.connection.ContactNotOnDeviceError`).
+Three states look the same to a queue and are not the same at all:
+
+* The device holds the contact. The usual case.
+* MeshTerm holds the contact and the device forgot it (a radio bridge with no firmware
+  that started again). The merged list of
+  :meth:`~meshterm.services.device_state.DeviceState.contacts` has it, so the courier
+  resolves it and the send puts the row back on its own.
+* A sweep **archived** the contact. Then it is in no list on purpose, and the courier
+  writes it back to the radio itself (refer to :mod:`~meshterm.core.contact_store`, which
+  keeps the full key for exactly this write). The chat screen asks the user first. The
+  courier has no user to ask, and the user already gave the instruction when the message
+  was queued.
+
+Before this, the courier read the contact table of the device directly. The second state
+and the third both resolved to nothing, the entry stayed queued with a line at debug level,
+and it waited for a contact that nothing would ever bring back. A sweep could therefore
+stop a delivery with no word at all.
+
+The sweep does not undo the repair: a contact with a message in the outbox is protected
+(:data:`~meshterm.core.contact_score.PROTECT_QUEUED`). Without that protection the two
+would take turns at each connection, one archiving the contact and the other adding it
+back.
 """
 
 from __future__ import annotations
@@ -88,6 +114,9 @@ class CourierService:
         self._in_flight: int | None = None
         #: The ids of the entries that the user edits now. A pass does not try them.
         self._held: set[int] = set()
+        #: The ids whose recipient MeshTerm could not address, and said so once. A pass
+        #: runs every 30 seconds, so the line would otherwise repeat for the whole session.
+        self._unaddressable: set[int] = set()
 
     @property
     def active(self) -> bool:
@@ -246,9 +275,20 @@ class CourierService:
         try:
             contact = await self._resolve(message)
             if contact is None:
-                # Not addressable (yet): the device does not know the contact. Leave the
-                # entry in the queue, and do not count a try for a send that cannot occur.
-                self._ctx.log.debug("courier: no contact for %r; leaving queued", message.node_name)
+                # Not addressable: no radio holds a row, MeshTerm has no record to write
+                # one from, and a send is impossible. Leave the entry in the queue, and do
+                # not count a try for a send that cannot occur. The first pass that finds
+                # this says so at WARNING, which the log file keeps: an entry that can
+                # never be delivered is a problem to read about, and the passes after it
+                # would repeat the line every 30 seconds.
+                if message.ident not in self._unaddressable:
+                    self._unaddressable.add(message.ident)
+                    self._ctx.log.warning(
+                        "courier: nothing holds a contact for %s (%s); "
+                        "the message waits until one does",
+                        message.node_name,
+                        message.node_key,
+                    )
                 return "unknown contact"
             store.note_attempt(message.ident)
             chat = await self._ctx.chat.send_direct(
@@ -303,13 +343,100 @@ class CourierService:
         self._ctx.log.info("courier: delivered to %s (late ack)", message.node_name)
 
     async def _resolve(self, message: QueuedMessage) -> Contact | None:
-        """Find the recipient in the contact list of the device, by key and then by name."""
+        """Find the recipient, and write an archived one back to the radio.
+
+        The list is the **merged** list of each contact that MeshTerm lists for this device
+        (refer to :meth:`~meshterm.services.device_state.DeviceState.contacts`), and not
+        the contact table of the device. A radio bridge with no firmware forgets its table,
+        and the contacts that MeshTerm keeps for it are exactly what makes the queue work
+        there. The read is from the session cache, so a pass every 30 seconds costs no round
+        trip.
+
+        An archived contact is in no list on purpose, so it is answered by
+        :meth:`_add_back`.
+
+        Returns:
+            The contact to send to, or ``None`` when nothing can address the recipient.
+
+        Raises:
+            DeviceCommandError: If the radio refused to take an archived contact back (most
+                often, a full contact table).
+        """
+        contacts = await self._ctx.devstate.contacts()
+        found = _match(contacts, message)
+        return found if found is not None else await self._add_back(message)
+
+    async def _add_back(self, message: QueuedMessage) -> Contact | None:
+        """Write the archived recipient back to the radio, and return the contact it added.
+
+        The store keeps an archived contact in full, with its public key, which is exactly
+        what :meth:`~meshterm.core.connection.Device.add_contact` must have (refer to
+        :mod:`~meshterm.core.contact_store`). Thus one write makes the recipient
+        addressable again.
+
+        The write is **not** silent. The chat screen asks the user before the same write,
+        and the courier cannot: it runs when nobody is there. So it says what it did in the
+        log and in a Watchtower alert, because the contact table of the radio changed and
+        the user did not press anything.
+
+        The store keeps the archive stamp. The next read of the contacts finds the contact
+        on the device, puts a return stamp next to it, and reports the return in its own
+        line (refer to
+        :meth:`~meshterm.core.contact_store.ContactStore.remember_all`). Thus the whole
+        story stays in the record, and the courier writes nothing to the store itself.
+
+        Returns:
+            The contact that the radio now holds, or ``None`` when the store has no
+            archived record for the recipient.
+
+        Raises:
+            DeviceCommandError: If the radio refused the write.
+        """
+        store = getattr(self._ctx, "contact_store", None)
+        if store is None:
+            return None
+        try:
+            info = await self._ctx.devstate.self_info()
+        except Exception as exc:  # noqa: BLE001 - with no device key there is no archive to read
+            self._ctx.log.debug("courier: no device key for an archive lookup: %s", exc)
+            return None
+        dev = str(info.get("public_key") or "").lower().removeprefix("0x")
+        if not dev:
+            return None
+        record = next(
+            (r for r in store.archived(dev) if r.public_key[:12] == message.node_key), None
+        )
+        if record is None:
+            return None
+        contact = record.to_contact()
         device = await self._ctx.device()
-        contacts = await device.get_contacts()
-        for contact in contacts:
-            ident = (contact.public_key or contact.key_prefix or "").lower()
-            ident = ident.removeprefix("0x")[:12]
-            if ident and ident == message.node_key:
-                return contact
-        needle = message.node_name.casefold()
-        return next((c for c in contacts if c.name.casefold() == needle), None)
+        try:
+            await device.add_contact(contact)
+        except Exception:
+            # Most often a full contact table. The entry stays queued, no try is counted,
+            # and the caller sees the refusal (a dialog for *Send now*, the log for a pass).
+            self._ctx.log.warning(
+                "courier: the radio refused to take %s back; the message waits", contact.name
+            )
+            raise
+        # The table of the device changed under the session cache, exactly as it does when
+        # the chat screen adds a contact back.
+        self._ctx.devstate.invalidate_contacts()
+        self._ctx.watch_store.add_alert(
+            "courier",
+            contact.name,
+            f"added back to this radio to deliver “{_preview(message.text)}”",
+        )
+        self._ctx.log.info("courier: added %s back to the radio to deliver", contact.name)
+        return contact
+
+
+def _match(contacts: list[Contact], message: QueuedMessage) -> Contact | None:
+    """The recipient of ``message`` among ``contacts``, by key and then by name."""
+    for contact in contacts:
+        ident = (contact.public_key or contact.key_prefix or "").lower()
+        ident = ident.removeprefix("0x")[:12]
+        if ident and ident == message.node_key:
+            return contact
+    needle = message.node_name.casefold()
+    return next((c for c in contacts if c.name.casefold() == needle), None)

@@ -56,11 +56,22 @@ class _FakeTransport:
         self.disconnect_calls = 0
         #: The answer of the peripheral to a write: ``None`` accepts it, an exception refuses it.
         self.write_answer: BaseException | None = None
+        #: Each set of arguments that reached the write, as meshcore gave them.
+        self.writes: list[tuple] = []
         _FakeTransport.last = self
 
-    async def _write_locked(self, data) -> None:
+    async def _write_locked(self, client, characteristic, session, data) -> bool:
+        """The write of meshcore 2.3.24 and after, with the arguments that it takes now.
+
+        The arguments are the point of this stand-in. MeshTerm wraps this method, and a
+        wrapper that took only ``data`` made each write raise ``TypeError`` against a real
+        radio while this file stayed green (issue #51). The returned value is the point
+        too: ``send`` reads it as the answer to "was it written".
+        """
+        self.writes.append((client, characteristic, session, data))
         if self.write_answer is not None:
             raise self.write_answer
+        return True
 
     async def disconnect(self) -> None:
         self.disconnect_calls += 1
@@ -119,7 +130,7 @@ class _FakeMeshCore:
         if isinstance(outcome, tuple) and outcome[0] == "refused":
             self.cx.write_answer = outcome[1]
             try:  # send of meshcore: log the failure, return False, and continue
-                await self.cx._write_locked(b"")
+                await self.cx._write_locked(object(), object(), object(), b"")
             except Exception:
                 pass
             return None
@@ -330,6 +341,59 @@ def test_a_write_failing_for_another_reason_still_reads_as_no_answer() -> None:
     dev = _device()
 
     assert asyncio.run(dev._connect_owned_ble(_FakeMeshCore)) is None
+
+
+def test_the_write_wrapper_passes_on_whatever_meshcore_gives_it() -> None:
+    """The wrapper of the write must not name the arguments of one version of meshcore.
+
+    meshcore changed the arguments of its private write in a patch release, from ``(data)``
+    to ``(client, characteristic, session, data)``. A wrapper that named the old ones made
+    each write raise ``TypeError`` before it reached the radio. Then every Bluetooth
+    companion read as "not a MeshCore companion", while this file stayed green (issue #51).
+    """
+    cx = _FakeTransport(address=_ADDR)
+    seen = conn_mod._record_write_refusals(cx)
+    client, characteristic, session = object(), object(), object()
+
+    written = asyncio.run(cx._write_locked(client, characteristic, session, b"hello"))
+
+    assert cx.writes == [(client, characteristic, session, b"hello")]
+    assert written is True  # send reads this as the answer to "was it written"
+    assert list(seen) == []
+
+
+def test_the_write_wrapper_gives_back_a_refusal_and_keeps_it() -> None:
+    """A refused write still reaches the record, and still reaches meshcore."""
+    cx = _FakeTransport(address=_ADDR)
+    refusal = _AuthError("GATT Protocol Error: Insufficient Encryption")
+    cx.write_answer = refusal
+    seen = conn_mod._record_write_refusals(cx)
+
+    with pytest.raises(_AuthError) as caught:
+        asyncio.run(cx._write_locked(object(), object(), object(), b"hello"))
+
+    assert caught.value is refusal
+    assert seen.refusal() is refusal
+
+
+def test_the_write_wrapper_still_fits_an_older_meshcore() -> None:
+    """The write of meshcore 2.3.23 and before took the data alone, and that must still work."""
+
+    class _OldTransport:
+        """The write of meshcore 2.3.23, which took one argument and gave nothing back."""
+
+        def __init__(self) -> None:
+            self.writes: list[bytes] = []
+
+        async def _write_locked(self, data) -> None:  # noqa: ANN001 - bytes-like, as meshcore sends
+            self.writes.append(data)
+
+    cx = _OldTransport()
+    seen = conn_mod._record_write_refusals(cx)
+
+    assert asyncio.run(cx._write_locked(b"hello")) is None
+    assert cx.writes == [b"hello"]
+    assert list(seen) == []
 
 
 def test_a_refused_write_heals_through_the_pin_repair(monkeypatch: pytest.MonkeyPatch) -> None:

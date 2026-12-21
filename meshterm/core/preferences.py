@@ -197,6 +197,18 @@ _FLASH_CHOICES: dict[str, str] = {"off": "off", "on": "on", "silent": "when sile
 #: post. A mention in a DM is never a mention here: it plays the DM sound.
 _MENTION_CHOICES: dict[str, str] = {"always": "always", "on": "on", "regular": "as a message"}
 
+#: What MeshTerm does at connection when the contact table of the radio is nearly full
+#: (refer to :mod:`meshterm.services.contact_budget`). ``propose`` is the default, because
+#: an archive is a decision about who you can still hear from, and the preview is where the
+#: user makes it. ``auto`` is for a radio that nobody watches: it archives the weakest
+#: contacts itself, enough of them to restore the headroom, and writes what it did to the
+#: log. ``off`` does not even look.
+_SWEEP_MODE_CHOICES: dict[str, str] = {
+    "off": "nothing",
+    "propose": "offer a sweep",
+    "auto": "sweep on its own",
+}
+
 #: The sources of the place of a node (refer to :mod:`meshterm.services.places`). With
 #: ``tiles_nominatim``, the map tiles give the first answer at once, and Nominatim corrects it
 #: later, when MeshTerm is online, because only Nominatim knows the boundaries of a place.
@@ -379,6 +391,48 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         # meshterm.ui.public_default.
         default=True,
     ),
+    PrefSpec(
+        key="gps_sets_location",
+        label="Set location from a GPS",
+        help="Set your node's location from a GPS receiver on this computer",
+        group="Device",
+        value_type="bool",
+        # Off: a companion with a GPS of its own needs nothing here, and MeshTerm must
+        # never write to a radio that nobody asked it to write to. The preference also
+        # powers the port of a receiver on a handheld, which is hardware that the owner
+        # decides about. Refer to meshterm.services.gps.
+        default=False,
+    ),
+    PrefSpec(
+        key="gps_interval_s",
+        label="GPS interval",
+        help="Wait at least this long between two location writes",
+        group="Device",
+        value_type="int",
+        # One write each minute. The firmware default for the GPS of a board is each fix,
+        # which is approximately one each second, because that write stays inside the
+        # board. Here each write is a command to a companion over USB or Bluetooth, and a
+        # walking user does not move far in a minute.
+        default=60,
+        minimum=5,  # a floor, not a switch: a write each second buys nothing
+        maximum=86400,
+        unit="s",
+    ),
+    PrefSpec(
+        key="gps_move_m",
+        label="GPS move",
+        help="Write a new location only after your node moves this far",
+        group="Device",
+        value_type="int",
+        # A receiver that does not move still reports a position that moves by some
+        # metres, because each fix carries noise. Without this floor, a radio on a desk
+        # takes a write at each interval forever. Ten metres is under the accuracy of a
+        # consumer receiver, so a real move always passes it. Zero writes each fix.
+        default=10,
+        minimum=0,
+        maximum=10000,
+        unit="m",
+    ),
     # --- Sending -----------------------------------------------------------------
     PrefSpec(
         key="trace_cooldown_s",
@@ -560,6 +614,33 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         minimum=0,
         maximum=3650,
         unit="days",
+    ),
+    PrefSpec(
+        key="contact_headroom",
+        label="Contact headroom",
+        help="Free contact slots to keep on the radio; 0 switches the check off",
+        group="Nodes",
+        value_type="int",
+        # A radio holds a fixed number of contacts, and a busy mesh fills it. A full table
+        # cannot take a new contact, and a contact that the radio does not hold cannot send
+        # you a direct message at all (the firmware decrypts one through the shared secret
+        # of a contact row). Thus the aim is to keep a few slots free, and not to fill the
+        # table and then empty it. Ten is a few adverts of room on a table of 50, and it is
+        # small enough on a table of 300 that it asks for a sweep rarely.
+        default=10,
+        minimum=0,
+        maximum=1000,
+        unit="slots",
+    ),
+    PrefSpec(
+        key="contact_sweep_mode",
+        label="When it fills up",
+        help="What to do when the contact table has less room than that",
+        group="Nodes",
+        value_type="enum",
+        default="propose",
+        choices=_SWEEP_MODE_CHOICES,
+        question="When the contact table of the radio is nearly full",
     ),
     PrefSpec(
         key="place_source",

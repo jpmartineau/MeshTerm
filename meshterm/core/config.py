@@ -145,11 +145,12 @@ class SpiWiring:
         pi4io_high: The pins of the expander (0–7) that MeshTerm drives high before it
             touches the chip. Each other pin stays an input.
         pi4io_required: Whether the radio works only with that expander. ``True``, the
-            default, makes an expander that does not answer an absent board. Set it to
-            ``False`` on a board that has two revisions, one with the expander and one
-            without it. A board that does not answer at that address is then the revision
-            without it, and MeshTerm continues. The Cap LoRa868 of the Cardputer Zero is
-            that revision of the Cap LoRa-1262.
+            default, makes an expander that does not answer an absent board, and an error
+            of the bus a failure. Set it to ``False`` on a board that has two revisions,
+            one with the expander and one without it. Each failure to read that address is
+            then the revision without it, whichever error the I2C adapter gives, and
+            MeshTerm continues and proves the radio on the SPI bus instead. The Cap LoRa868
+            of the Cardputer Zero is that revision of the Cap LoRa-1262.
         use_dio2_rf: Whether DIO2 drives the RF switch.
         use_dio3_tcxo: Whether DIO3 powers a TCXO.
         is_waveshare: The wiring quirks of the Waveshare HAT, which the radio library
@@ -247,6 +248,76 @@ class SpiWiring:
         return f"/dev/spidev{self.bus_id}.{self.cs_id}"
 
 
+@dataclass(frozen=True, slots=True)
+class GpsConfig:
+    """The GPS receiver on this computer, as a ``[gps]`` table names it.
+
+    MeshTerm can read a GPS receiver that is attached to the computer, and write each fix
+    to the companion as its location (:mod:`meshterm.services.gps`). This gives a location
+    to a radio that has no receiver of its own. The **Set location from this computer**
+    preference turns it on, because reading hardware and writing to a radio is a choice of
+    the owner.
+
+    A port is a fact about this machine, as a profile is, so it is here and not with the
+    preferences. MeshTerm already knows the port of each board that carries a receiver on
+    a fixed port (:data:`meshterm.core.hostgps.BUILTIN_RECEIVERS`), and that board needs no
+    table at all. Name a port here for each other receiver, such as one on a USB cable:
+
+    .. code-block:: toml
+
+        [gps]
+        port = "/dev/ttyUSB0"
+        baud = 9600
+
+    Attributes:
+        port: The serial port of the receiver, or empty to use the receiver of this board.
+        baud: Its line speed. The NMEA default is 9600. M5Stack's receivers run at 115200.
+        switches: The LED-class switches that this board needs before the port carries a
+            receiver, each one ``"name=brightness"``. Almost no machine needs them, and a
+            board that MeshTerm knows carries its own (refer to
+            :attr:`meshterm.core.hostgps.GpsSpec.switches`).
+    """
+
+    port: str = ""
+    baud: int = 9600
+    switches: tuple[str, ...] = ()
+
+    @classmethod
+    def from_toml(cls, table: dict[str, Any]) -> GpsConfig:
+        """Build the receiver from a ``[gps]`` table, with defaults for what it does not give.
+
+        The function refuses a key that this dataclass does not know, as
+        :meth:`SpiWiring.from_toml` does and for the same reason: a misspelled ``prt`` that
+        MeshTerm ignores leaves no receiver and says nothing about why.
+
+        Raises:
+            ValueError: For an unknown key, or for a value of the wrong type.
+        """
+        unknown = sorted(set(table) - set(cls.__dataclass_fields__))
+        if unknown:
+            raise ValueError(f"unknown [gps] key(s): {', '.join(unknown)}")
+        values: dict[str, Any] = {}
+        for key, raw in table.items():
+            default = getattr(cls(), key)
+            if isinstance(default, tuple):
+                ok = isinstance(raw, list) and all(isinstance(s, str) for s in raw)
+                raw = tuple(raw) if ok else raw
+            elif isinstance(default, int):
+                ok = isinstance(raw, int) and not isinstance(raw, bool)
+            else:
+                ok = isinstance(raw, str)
+            if not ok:
+                raise ValueError(f"[gps] {key} = {raw!r} is not a {type(default).__name__}")
+            values[key] = raw
+        for entry in values.get("switches", ()):
+            name, sep, brightness = entry.partition("=")
+            if not (name and sep and brightness.isdigit()):
+                raise ValueError(f"[gps] switches entry {entry!r} is not name=brightness")
+        if "baud" in values and values["baud"] <= 0:
+            raise ValueError(f"[gps] baud = {values['baud']!r} is not a line speed")
+        return cls(**values)
+
+
 @dataclass(slots=True)
 class DeviceProfile:
     """Connection defaults for one physical companion.
@@ -331,6 +402,9 @@ class Settings:
             because it is about which device this machine talks to and when, next to the
             profile that names that device. Also, it decides its own question before the
             session that shows a Preferences page exists.
+        gps: The GPS receiver that is attached to this computer, if the user named one.
+            It is here for the same reason as ``connect_on_start``: it says what hardware
+            this machine has, next to the profiles that say the same about the radio.
     """
 
     config_dir: Path = field(default_factory=default_config_dir)
@@ -338,6 +412,7 @@ class Settings:
     default_profile: str | None = None
     profiles: dict[str, DeviceProfile] = field(default_factory=dict)
     connect_on_start: bool = True
+    gps: GpsConfig = field(default_factory=GpsConfig)
 
     def __post_init__(self) -> None:
         """Derive the dependent paths that the caller did not give."""
@@ -413,10 +488,16 @@ class Settings:
                 spi=spi,
             )
 
+        try:
+            gps = GpsConfig.from_toml(data.get("gps") or {})
+        except ValueError as exc:
+            raise ValueError(f"[gps]: {exc}") from exc
+
         return cls(
             config_dir=config_dir,
             db_path=configured_path(data["db_path"], config_dir) if data.get("db_path") else None,
             default_profile=data.get("default_profile"),
             profiles=profiles,
             connect_on_start=bool(data.get("connect_on_start", True)),
+            gps=gps,
         )

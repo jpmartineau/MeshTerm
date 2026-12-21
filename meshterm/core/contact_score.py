@@ -40,6 +40,23 @@ history started) has no arrival time from which to decay. Thus it is protected c
 instead of punished because MeshTerm does not know it (refer to
 :data:`PROTECT_UNOBSERVED`).
 
+**One signal adds points: a relay that carries our own traffic.** The six terms measure
+what a node broadcasts, and what it is to us as a correspondent. None of them asks whether
+our own packets go **through** the node, or out to it. A repeater on the route of our
+messages is infrastructure that we depend on, and an archive of it costs the device route
+to each contact behind it, the admin reach, and the next trace. The evidence is our own and it is
+already stored: the hops that our traces walked, and the routes that our path discoveries
+found (:attr:`ContactSignals.relay_uses`). :attr:`ScoreWeights.relay` adds points for
+them, and the bonus decays with the age of the most recent one, because a route from last
+spring describes a topology that may be gone.
+
+It is a **bonus, and not a seventh term**, for the same reason that the newcomer grace is
+one. A term is an axis on which each contact has a position, and the median fills what
+cannot be measured there. But "our traffic does not go through this node" is true of each
+companion and of most repeaters. As a term it would move the whole population, and take
+weight from the six, to make one claim about a few nodes. A bonus moves only the nodes that
+earn it.
+
 **One signal takes points off: a mute.** Each term above rewards evidence that the node
 collected, and a mute is the opposite kind of fact. It is the user saying that this node is
 not wanted (JP, 2026-12-03), so an unlocked muted contact should be near the front of the
@@ -49,11 +66,22 @@ contact also loses its newcomer grace. This is still only a score: the protectio
 come first, so a muted contact that the user locked is never swept.
 
 **Some contacts are never candidates.** A score is a heuristic, and a heuristic must not
-overrule an explicit choice. Thus :func:`protection_for` short-circuits five cases before
-any arithmetic: a contact that you locked, a watched node, each contact that you sent a
-direct message to, a repeater whose admin credentials are stored, and the unobserved
-contact above. These contacts still get a score and a rank, because they are real
-contacts and the percentile scale is the whole population. But the sweep never takes them.
+overrule an explicit choice. Thus :func:`protection_for` short-circuits seven cases before
+any arithmetic: a contact that you locked, a watched node, a contact with a message waiting
+in the outbox (:data:`PROTECT_QUEUED`), each contact that you sent a direct message to, a
+repeater whose admin credentials are stored, a companion that wrote to us
+(:data:`PROTECT_WROTE_TO_US`, one of the two protections that are not a choice of the user
+but a fact about the radio), and the unobserved contact above. These contacts still get a score
+and a rank, because they are real contacts and the percentile scale is the whole
+population. But the sweep never takes them.
+
+**A lock can say what MeshTerm already says.** The protections overlap on purpose, and the
+lock is the one that the user makes by hand. A user who locks each contact that the user
+recognizes soon holds locks on contacts that a rule keeps anyway, and those locks hide what
+the rule would do. :func:`covering_protection` asks the question without the lock, which is
+the only way to get an answer: the lock is the first protection, and it hides each other
+one behind it. The review of the locks reads it (refer to
+:mod:`~meshterm.ui.locked_screen`).
 
 **The score is never shown.** A raw ``47.3`` means nothing without the distribution that it
 came from. Instead, this module gives a screen a rank. The list comes back in order, and
@@ -73,7 +101,7 @@ from dataclasses import dataclass, replace
 from statistics import median
 
 from .geo import haversine_km
-from .models import Contact
+from .models import Contact, is_direct_messageable
 
 #: Protection reason: the user locked this contact on its page. This is the most explicit
 #: claim of all (a lock says only "never archive this one"), so the code checks it first.
@@ -84,16 +112,43 @@ PROTECT_LOCKED = "locked"
 #: node is important.
 PROTECT_WATCHED = "watched"
 
+#: Protection reason: a message to this contact waits in the outbox (refer to
+#: :mod:`~meshterm.services.courier`). The user wrote it and MeshTerm has not delivered it
+#: yet, so the contact is the subject of an instruction that is still running. The radio
+#: addresses a direct message through a **contact row**, so an archive of this contact stops
+#: the delivery until something puts the row back.
+#:
+#: The courier does put it back: it cannot ask a user who is not there, so it writes the
+#: contact to the radio and delivers. Without this protection the two would undo each other
+#: at each connection, one archiving the contact and the other adding it back. The
+#: protection ends when the message is delivered or given up, which is also when the contact
+#: stops being the subject of an instruction.
+PROTECT_QUEUED = "queued"
+
 #: Protection reason: you sent a direct message to this contact. A decision to talk to a
 #: person is the strongest statement of intent that the app can observe, and a score must
-#: not undo it. (Traffic that is only inbound does not protect a contact, because anyone
-#: can send you a message.)
+#: not undo it. Inbound traffic alone protects a **companion** only, and for another reason
+#: (refer to :data:`PROTECT_WROTE_TO_US`).
 PROTECT_MESSAGED = "messaged"
 
 #: Protection reason: a repeater or a room server whose admin password is stored. If the
 #: sweep archives it, the login is lost. That loss is much larger than the gain of one
 #: contact slot.
 PROTECT_ADMIN = "admin"
+
+#: Protection reason: a companion wrote to us. This is the one protection that the user did
+#: not set, and it is here because of what the radio does. The firmware decrypts an inbound
+#: direct message only through the shared secret of a **contact row**: it matches the sender
+#: by hash, and it drops the packet when nothing matches. Thus an archived companion cannot
+#: write to you, and nobody is told that it tried. A companion that wrote to us one time is
+#: likely to write again, so the sweep must not be the reason that the next message is lost.
+#:
+#: The rule holds for a companion only (:func:`~meshterm.core.models.is_direct_messageable`,
+#: the one place that the "a DM goes to a companion" rule lives, which also gives the benefit
+#: of the doubt to a contact that advertised no type). The inbound direct message of a
+#: repeater or of a room server is its answer to a command of ours, not somebody writing, and
+#: a repeater that we manage is protected by :data:`PROTECT_ADMIN` instead.
+PROTECT_WROTE_TO_US = "wrote"
 
 #: Protection reason: MeshTerm never heard this contact. Thus each evidence term is empty,
 #: for a reason that tells nothing about the node. The contact came from the table of the
@@ -106,17 +161,41 @@ PROTECT_UNOBSERVED = "unobserved"
 PROTECTION_ORDER = (
     PROTECT_LOCKED,
     PROTECT_WATCHED,
+    PROTECT_QUEUED,
     PROTECT_MESSAGED,
     PROTECT_ADMIN,
+    PROTECT_WROTE_TO_US,
     PROTECT_UNOBSERVED,
+)
+
+#: The protections that make a lock unnecessary: another rule already keeps the contact,
+#: so the lock says what MeshTerm says on its own (refer to :func:`covering_protection`).
+#:
+#: Three protections are not here. :data:`PROTECT_LOCKED` is the lock itself, which is the
+#: question and not an answer to it. The other two are **temporary**, and a lock is not.
+#: :data:`PROTECT_UNOBSERVED` ends at the moment that it starts to matter: it keeps a
+#: contact that MeshTerm never heard, and the first transmission from that node takes it
+#: away, so a lock that only "never heard here" stands beside becomes the one protection of
+#: the node as soon as the node speaks. :data:`PROTECT_QUEUED` ends when the outbox entry
+#: is delivered or given up, which can be in the next minute.
+#:
+#: Each protection that is here is a fact that stays: a sent message, a stored admin
+#: password, a star, and a direct message in the transcript are all still true tomorrow.
+COVERING_PROTECTIONS = (
+    PROTECT_WATCHED,
+    PROTECT_MESSAGED,
+    PROTECT_ADMIN,
+    PROTECT_WROTE_TO_US,
 )
 
 #: The UI text of each protection, keyed by the constants above.
 PROTECTION_LABELS = {
     PROTECT_LOCKED: "locked",
     PROTECT_WATCHED: "watched",
+    PROTECT_QUEUED: "a message waits",
     PROTECT_MESSAGED: "you messaged",
     PROTECT_ADMIN: "admin login",
+    PROTECT_WROTE_TO_US: "wrote to you",
     PROTECT_UNOBSERVED: "never heard here",
 }
 
@@ -143,6 +222,14 @@ class ScoreWeights:
         hops: The weight of topological closeness (fewer relays are better).
         distance: The weight of geographic closeness. This is the least reliable term,
             because approximately half of a real mesh advertises no position at all.
+        relay: The bonus points for a node that carries our own traffic, at
+            :attr:`relay_saturation` uses and no age. It is large enough to lift a relay
+            that our messages ride on clear of the repeaters that only broadcast, and
+            small enough that a conversation (:attr:`dm`) still outranks it.
+        relay_saturation: The number of uses at which the relay bonus is whole.
+        relay_half_life_days: The half-life of the relay bonus, measured from the most
+            recent use. Two months: long enough that a relay keeps its value between
+            traces, and short enough that a route which stopped working fades.
         grace: The bonus points that a new contact starts with. They decay linearly to
             zero over :attr:`grace_days`. The bonus is large enough to put the contact
             above most of the field, because a newcomer has no evidence yet, and that is
@@ -177,6 +264,10 @@ class ScoreWeights:
     channel: float = 12.0
     hops: float = 10.0
     distance: float = 8.0
+
+    relay: float = 20.0
+    relay_saturation: float = 10.0
+    relay_half_life_days: float = 60.0
 
     grace: float = 25.0
     grace_days: float = 14.0
@@ -216,7 +307,8 @@ class ContactSignals:
             before it acts.
         dm_total: The direct messages exchanged with this contact, in the two directions.
         dm_outbound: How many of those messages we sent. A value that is not zero
-            protects the contact completely.
+            protects the contact completely. The rest of :attr:`dm_total` is what the
+            contact wrote to us (refer to :attr:`dm_inbound`).
         dm_age_days: The age in days of the most recent direct message in either
             direction, or ``None``.
         channel_posts: The messages that this contact posted on a configured channel. The
@@ -230,12 +322,23 @@ class ContactSignals:
             packet.
         distance_km: The great-circle distance from our node, or ``None`` when one of the
             two ends advertises no position.
+        relay_uses: How many times this node was a hop of a route of **our own**: a hop
+            that one of our traces walked, or a relay of a route that one of our path
+            discoveries found. A trace goes out to its target and comes back through it,
+            so a node that we traced *to* also counts, which is wanted: a node that we
+            probe is a node that we use. Zero is a real answer here, not an unknown,
+            because the relay bonus only ever adds (refer to :func:`term_relay`).
+        relay_age_days: The age in days of the most recent of those uses, or ``None`` when
+            the node carried nothing of ours.
         known_days: The age in days of the first time that MeshTerm heard this node, or
             ``None`` if it was never heard. :data:`PROTECT_UNOBSERVED` uses this ``None``.
         watched: Whether the node is starred in the Watchtower.
         has_admin: Whether admin credentials are stored for it.
         locked: Whether the user locked the contact, so that the sweep cannot archive it
             (refer to :meth:`~meshterm.core.contact_store.ContactStore.set_locked`).
+        queued: Whether a message to this contact waits in the outbox (refer to
+            :data:`PROTECT_QUEUED`). It is the one protection that MeshTerm can give and
+            take back in the same hour.
         muted: Whether the user silenced the node (refer to
             :class:`~meshterm.core.mute_store.MuteStore`). This is the one signal that
             takes points *off* a score, because it is the user saying that this node is not
@@ -254,11 +357,24 @@ class ContactSignals:
     channel_attributed: bool = False
     hops: float | None = None
     distance_km: float | None = None
+    relay_uses: int = 0
+    relay_age_days: float | None = None
     known_days: float | None = None
     watched: bool = False
     has_admin: bool = False
     locked: bool = False
+    queued: bool = False
     muted: bool = False
+
+    @property
+    def dm_inbound(self) -> int:
+        """The direct messages that this contact sent to us.
+
+        The two stored counts are the total and our own share of it, because that is what
+        one grouped scan of the transcript gives. This is the remainder, and it is what
+        :data:`PROTECT_WROTE_TO_US` asks about.
+        """
+        return max(0, self.dm_total - self.dm_outbound)
 
 
 @dataclass(frozen=True)
@@ -416,6 +532,27 @@ def term_distance(signals: ContactSignals, midpoint_km: float | None) -> float |
     return 1.0 / (1.0 + max(0.0, signals.distance_km) / midpoint_km)
 
 
+def term_relay(signals: ContactSignals, weights: ScoreWeights) -> float:
+    """The bonus, in points, for a node that carries our own traffic.
+
+    The volume part saturates, as each count term does: the important difference is between
+    a relay that we used one time and one that we use, not between forty uses and four
+    hundred. The age part decays from the most recent use, because the evidence is a route
+    that worked then, and a mesh changes.
+
+    Returns ``0.0`` for a node that carried nothing of ours. That is the usual answer, and
+    it is a real one: a bonus that nobody earns moves nobody (refer to the module
+    docstring for why this is a bonus and not a term). A use whose date cannot be read
+    keeps all of its value, because the uses themselves are the evidence and a bonus must
+    not punish a node for a stamp that MeshTerm cannot parse.
+    """
+    if signals.relay_uses <= 0:
+        return 0.0
+    volume = _saturating(signals.relay_uses, weights.relay_saturation)
+    age = _decay(signals.relay_age_days, weights.relay_half_life_days)
+    return weights.relay * volume * (1.0 if age is None else age)
+
+
 def term_grace(signals: ContactSignals, weights: ScoreWeights) -> float:
     """The newcomer bonus, in points (not ``0..1``), which decays linearly to zero.
 
@@ -436,13 +573,19 @@ def term_grace(signals: ContactSignals, weights: ScoreWeights) -> float:
 # -- protections ------------------------------------------------------------------------
 
 
-def protection_for(signals: ContactSignals) -> str | None:
+def protection_for(contact: Contact, signals: ContactSignals) -> str | None:
     """Why the sweep can never take this contact, or ``None`` if the score decides.
 
     The function checks in :data:`PROTECTION_ORDER` (the most deliberate claim first). Thus
     a contact that is watched and also messaged is explained by the star that the user set.
 
+    The contact itself is an argument, and not only its evidence, because one protection
+    asks what the node **is**: an inbound direct message protects a companion and not a
+    repeater (refer to :data:`PROTECT_WROTE_TO_US`). The type is read from the contact
+    record, which is the one place that holds it, so the two can never disagree.
+
     Args:
+        contact: The contact to explain. Only its advert type is read.
         signals: The collected evidence of the contact.
 
     Returns:
@@ -451,14 +594,42 @@ def protection_for(signals: ContactSignals) -> str | None:
     claims = {
         PROTECT_LOCKED: signals.locked,
         PROTECT_WATCHED: signals.watched,
+        PROTECT_QUEUED: signals.queued,
         PROTECT_MESSAGED: signals.dm_outbound > 0,
         PROTECT_ADMIN: signals.has_admin,
+        PROTECT_WROTE_TO_US: (signals.dm_inbound > 0 and is_direct_messageable(contact.node_type)),
         PROTECT_UNOBSERVED: signals.known_days is None,
     }
     for reason in PROTECTION_ORDER:
         if claims[reason]:
             return reason
     return None
+
+
+def covering_protection(contact: Contact, signals: ContactSignals) -> str | None:
+    """Which other rule already keeps this contact, if the lock were not there.
+
+    This is the review of the locks (refer to :mod:`~meshterm.ui.locked_screen`). A user who
+    locks each contact that the user recognizes builds a list of claims, and MeshTerm learns
+    some of the same claims on its own: you wrote to that node, you manage it, you starred
+    it, or it wrote to you. The lock on such a contact holds nothing up. To see which locks
+    those are, the question must be asked **without** the lock, because a lock is itself the
+    first protection and it hides every answer behind it.
+
+    A protection that is not in :data:`COVERING_PROTECTIONS` is not an answer here. Refer to
+    that tuple for the reason why "never heard here" is left out.
+
+    Args:
+        contact: The contact to examine. Only its advert type is read.
+        signals: The collected evidence of the contact, with or without its lock.
+
+    Returns:
+        One of the ``PROTECT_*`` constants of :data:`COVERING_PROTECTIONS`, the most
+        deliberate first, or ``None`` when the lock is the only thing that keeps the
+        contact.
+    """
+    found = protection_for(contact, replace(signals, locked=False))
+    return found if found in COVERING_PROTECTIONS else None
 
 
 # -- the population pass ----------------------------------------------------------------
@@ -537,10 +708,10 @@ def rank_contacts(
 
     One pass calculates each term (and leaves the unknowns as ``None``). One pass fills the
     gaps of each term with the population median of that term. Then the function adds the
-    weighted sum and the grace, and takes off the penalty of a muted node. The percentile
-    uses the **whole** population, protected contacts included. The reason: they are real
-    contacts, and a rank that silently excludes them is not a rank against your contacts at
-    all.
+    weighted sum, the grace, and the relay bonus, and takes off the penalty of a muted
+    node. The percentile uses the **whole** population, protected contacts included. The
+    reason: they are real contacts, and a rank that silently excludes them is not a rank
+    against your contacts at all.
 
     Args:
         contacts: The contacts to rank (our node is not one of them).
@@ -590,6 +761,7 @@ def rank_contacts(
             + terms["hops"] * weights.hops
             + terms["distance"] * weights.distance
             + term_grace(sig, weights)
+            + term_relay(sig, weights)
             - (weights.muted_penalty if sig.muted else 0.0)
         )
         scores.append(total)
@@ -600,7 +772,7 @@ def rank_contacts(
             signals=sig,
             score=score,
             percentile=percentile_rank(score, scores),
-            protection=protection_for(sig),
+            protection=protection_for(contact, sig),
         )
         for contact, sig, score in zip(contacts, gathered, scores, strict=True)
     ]

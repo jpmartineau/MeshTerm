@@ -106,7 +106,7 @@ radios from two directories in the same shell.
 | `courier.json` | The outbox: queued messages, both waiting and finished. |
 | `admin.json` | The repeater-admin passwords that MeshTerm remembers. |
 | `devices.json` | The default companion that MeshTerm remembers, and each device that spoke the protocol correctly. |
-| `contacts.json`, `channels.json`, `settings.json` | The caches of each device. They hold what the radio last told MeshTerm, so a screen opens without a round trip to the radio. |
+| `contacts.json`, `channels.json`, `settings.json` | The caches of each device. They hold what the radio last told MeshTerm, so a screen opens without a round trip to the radio. `contacts.json` also holds what MeshTerm says about a contact: which contacts a sweep archived off each radio, and which nodes you locked, with the time of each lock. A lock is one claim about a node, so it holds on every radio. |
 | `adverts.json` | The clock of the weekly flood advert: when the advert was switched on, and when the week of each device began. |
 | `mutes.json`, `watchtower.json`, `remote.json` | The muted channels, the muted nodes, and the muted sender names. The watched nodes and their alerts. The remote-admin cache of each node, and the CLI history. |
 | `regions.json` | The regions that MeshTerm knows by name, and the repeaters that carry each region. Also the send scope of each channel, and the last answer of each repeater to "which regions do you carry?". MeshTerm uses this file to name the region of a scoped packet. |
@@ -891,7 +891,8 @@ because it is a second rendering of `url`.
 
 #### `meshterm contacts`
 
-The contacts that your device knows.
+The contacts that your device knows. `meshterm contacts sweep` archives the weakest of
+them to make room on a full radio.
 
 | Option | What it does |
 | --- | --- |
@@ -935,6 +936,72 @@ in more detail than a row can hold.
 | `position` | object \| null | The `position` shape. |
 
 The command returns `5` and `[]` when the device does not know a contact yet.
+
+##### `meshterm contacts sweep`
+
+A radio holds a fixed number of contacts, and a busy mesh fills it. The sweep makes room:
+it rates every contact, takes the weakest ones off the radio, and keeps each of them here
+with its key, its reception history, and its messages. **Archived is not deleted.** The
+Archived contacts list is one row away in the menu, and sending a message to an archived
+contact puts it back on the radio as part of the send.
+
+In the menu this is a flow that asks you one question at a time. On the command line you
+state the whole policy at once, so three rules hold:
+
+- **It needs a limit.** With no `--keep`, `--keep-percent`, or `--older-than-days`, it is a
+  usage error and nothing is swept. There is no default.
+- **It needs a decision.** `--dry-run` reports what it would take. `--yes` takes it. One of
+  the two is needed, and both together are a usage error.
+- **A protection always holds.** A contact that you locked, starred in the Watchtower, have
+  a message waiting for in the outbox, sent a message to, store an admin password for, that
+  wrote to you (a companion), or that MeshTerm never heard is never swept, whatever the
+  flags say.
+
+| Option | What it does |
+| --- | --- |
+| `--keep N` | Keep this many of the sweepable contacts, the strongest first. |
+| `--keep-percent P` | Keep this share of them instead, `1` to `100`. This is the ladder of the menu. |
+| `--older-than-days D` | Take only the contacts that have not been heard for `D` days. |
+| `--type ROLE` | Take only these roles: `companion`, `repeater`, `room`, or `sensor`. Repeat the flag for more than one. A contact that advertised no role is never taken. |
+| `--max N` | Take at most `N`, the weakest first. |
+| `--dry-run` | Report what it would take. The radio is not touched. |
+| `--yes` | Archive them. |
+
+The limits **intersect**: each flag that you add can only make the sweep smaller. "The
+weakest of them, and only those that have been silent for three months" takes fewer
+contacts than either half alone.
+
+```console
+$ meshterm contacts sweep --keep 100 --older-than-days 90 --dry-run
+NAME          TYPE         HEARD  PKTS  ARCHIVED  PLACE  KEY
+Alice         companion      28w     2  no        -      d4e5f6a700000000000000000000000000000000000000000000000000000000
+Lakeside BBS  room server    21w     2  no        -      f6a7b8c900000000000000000000000000000000000000000000000000000000
+```
+
+The rows are weakest first, so the top of the list is where the sweep is most sure of
+itself. `ARCHIVED` says whether the contact came off the radio. In a dry run it is `no`
+on every row, which is what occurred.
+
+**`--json`** holds the counts and then the rows.
+
+```json
+{"selected":2,"archived":2,"failed":0,"kept":98,"dry_run":false,"contacts":[{"node":{"name":"Alice","key":"d4e5f6a700000000000000000000000000000000000000000000000000000000","hash":"d4","type":"companion","place":null,"self":false},"heard_at":"2026-05-26T05:11:56Z","packets":2,"archived":true,"percentile":10}]}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `selected` | integer | How many contacts the limits took. |
+| `archived` | integer | How many came off the radio and were stored. |
+| `failed` | integer | How many could not be removed. Each one has `archived: false` in its row. |
+| `kept` | integer | How many contacts the radio holds now. |
+| `dry_run` | boolean | Whether the run archived nothing on purpose. |
+| `contacts` | array | One record for each selected contact, weakest first. |
+| `contacts[].archived` | boolean | Whether this contact went. |
+| `contacts[].percentile` | integer | Its rank among all your contacts, `0` to `100`. The plain face has no column for it, because the order of the rows says the same thing. |
+
+The exit status is the report: `0` when it archived, `5` when no contact matched the
+limits, `4` when not one of them could be removed, and `2` for a command line that states
+no clear intention.
 
 #### `meshterm monitor`
 
@@ -2094,6 +2161,8 @@ tx_snr_tolerance_db          1                                     1            
 watch_silence_hours          12                                    12                                    Warn when a watched node goes quiet this long
 watch_alerts_kept            200                                   200                                   How many past alerts to keep
 name_overlap_days            7                                     7                                     Grey a name two nodes used within this many days
+contact_headroom             10                                    10                                    Free contact slots to keep on the radio; 0 switches the check off
+contact_sweep_mode           propose                               propose                               What to do when the contact table has less room than that
 place_source                 tiles_nominatim                       tiles_nominatim                       Where the place of a node comes from
 nominatim_url                https://nominatim.openstreetmap.org   https://nominatim.openstreetmap.org   The server that finds places by their boundaries
 map_view_fraction            0.5                                   0.5                                   Share of nodes to fit on screen; 1 shows them all
@@ -2301,8 +2370,8 @@ are not secrets, but they are about you and your machine: the home folder in
 | Detail | As it is | Masked |
 | --- | --- | --- |
 | The account name in a home folder | `C:\Users\jpmartineau` | `C:\Users\j*********u` |
-| A Bluetooth address | `DA:C5:21:6B:7C:7C` | `DA:xx:xx:xx:7C:7C` |
-| An IPv4 address | `192.168.0.180` | `192.xxx.x.180` |
+| A Bluetooth address | `00:11:22:33:44:55` | `00:xx:xx:xx:44:55` |
+| An IPv4 address | `192.168.1.50` | `192.xxx.x.50` |
 | The name of a network companion | `meshcore.local` | `m******e.local` |
 
 Each masked value keeps its first and its last characters, and its length. Thus two radios

@@ -341,3 +341,115 @@ def test_node_type_is_the_last_type_that_a_node_announced(repo: Repository) -> N
     assert repo.node_type("aa99") == NODE_TYPE_CHAT
     assert repo.node_type("dd44") == NODE_TYPE_REPEATER
     assert repo.node_type("ee") is None
+
+
+def test_contact_signals_counts_the_nodes_that_carried_our_own_traffic(
+    repo: Repository,
+) -> None:
+    """A trace hop and a discovered route both count as one use of a relay.
+
+    A trace stores a path **hash** for each hop, so the hash is matched as a prefix of
+    the node id. A discovered route stores canonical ids, so they match exactly.
+    """
+    relay = "3d63c6429436"
+    other = "aa11bb22cc33"
+    run = repo.start_run("trace", {})
+    repo.record_trace(
+        run,
+        TraceResult(
+            target=PATH_TRACE_TARGET,
+            success=True,
+            hops=[Hop(index=0, node="3d63", snr=6.0), Hop(index=1, node="aa11", snr=5.0)],
+            timestamp=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+        ),
+    )
+    repo.record_discovery(
+        "fastest",
+        1,
+        "3d,aa",
+        (relay, other),
+        score=1.0,
+        stats={},
+        app_version="test",
+        at=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
+    )
+
+    signals = repo.contact_signals([relay, other, "dd44ee55ff66"])
+
+    # One trace hop and one route hop for each of the two.
+    assert signals[relay].relay_uses == 2
+    assert signals[other].relay_uses == 2
+    assert signals["dd44ee55ff66"].relay_uses == 0
+    assert signals["dd44ee55ff66"].relay_age_days is None
+
+
+def test_contact_signals_dates_a_relay_use_from_the_most_recent_of_them(
+    repo: Repository,
+) -> None:
+    """The age of the use is the age of the latest one, whichever source gave it."""
+    old_only = "3d63c6429436"
+    recent_too = "aa11bb22cc33"
+    long_ago = datetime(2024, 1, 1, 12, 0, tzinfo=timezone.utc)
+    run = repo.start_run("trace", {})
+    repo.record_trace(
+        run,
+        TraceResult(
+            target=PATH_TRACE_TARGET,
+            success=True,
+            hops=[Hop(index=0, node="3d63", snr=6.0), Hop(index=1, node="aa11", snr=5.0)],
+            timestamp=long_ago,
+        ),
+    )
+    repo.record_discovery(
+        "fastest",
+        1,
+        "aa",
+        (recent_too,),
+        score=1.0,
+        stats={},
+        app_version="test",
+        at=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
+    )
+
+    signals = repo.contact_signals([old_only, recent_too])
+
+    # Both were a hop of the same old trace. Only one was a hop of the new route, so
+    # only that one has a recent use.
+    assert signals[old_only].relay_age_days > signals[recent_too].relay_age_days
+
+
+def test_contact_signals_credits_no_node_when_a_trace_hash_fits_two_of_them(
+    repo: Repository,
+) -> None:
+    """A hash that cannot name one node names none. A bonus on the wrong node is worse."""
+    run = repo.start_run("trace", {})
+    repo.record_trace(
+        run,
+        TraceResult(
+            target=PATH_TRACE_TARGET,
+            success=True,
+            hops=[Hop(index=0, node="3d63", snr=6.0)],
+            timestamp=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+        ),
+    )
+
+    signals = repo.contact_signals(["3d63c6429436", "3d6300000000"])
+
+    assert signals["3d63c6429436"].relay_uses == 0
+    assert signals["3d6300000000"].relay_uses == 0
+
+
+def test_contact_signals_ignores_the_hops_of_a_trace_that_failed(repo: Repository) -> None:
+    """A trace that did not come back is no evidence that the node carried anything."""
+    run = repo.start_run("trace", {})
+    repo.record_trace(
+        run,
+        TraceResult(
+            target=PATH_TRACE_TARGET,
+            success=False,
+            hops=[Hop(index=0, node="3d63", snr=6.0)],
+            timestamp=datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+        ),
+    )
+
+    assert repo.contact_signals(["3d63c6429436"])["3d63c6429436"].relay_uses == 0

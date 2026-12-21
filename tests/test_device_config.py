@@ -1523,6 +1523,67 @@ async def test_archiving_one_contact_takes_it_off_the_device_and_keeps_it() -> N
     assert invalidated == [True]
 
 
+async def test_the_archive_confirm_says_when_a_message_waits_in_the_outbox() -> None:
+    """A queued message to this contact is part of what the archive costs.
+
+    The courier adds an archived recipient back to the radio to deliver, because the
+    firmware cannot decrypt a direct message with no contact row. That write-back would
+    undo the archive, so the confirm says it before the user agrees. Each automated path
+    is protected instead (refer to :data:`~meshterm.core.contact_score.PROTECT_QUEUED`).
+    A person watches this one, so it gets a sentence and not a refusal.
+    """
+    import logging
+    from types import SimpleNamespace
+
+    from meshterm.core.models import Contact
+    from meshterm.ui.node_detail_screen import _archive_contact
+    from meshterm.ui.surface import TuiUi
+    from meshterm.ui.tui.session import TuiSession
+
+    hub = Contact(name="Hub", public_key="3d" * 32, key_prefix="3d" * 6)
+
+    class _Device:
+        async def remove_contact(self, contact) -> None:  # noqa: ANN001
+            return None
+
+    def _context(pending: list[str]) -> tuple[SimpleNamespace, list]:
+        asked: list = []
+        ui = TuiUi(TuiSession())
+
+        async def _dialog(prompt, buttons, **kw):  # noqa: ANN001
+            asked.append(prompt)
+            return False
+
+        ui.dialog = _dialog  # type: ignore[method-assign]
+        return (
+            SimpleNamespace(
+                ui=ui,
+                log=logging.getLogger("test.queued"),
+                contact_store=SimpleNamespace(
+                    locked_keys=lambda *a: frozenset(),
+                    is_locked=lambda *a: False,
+                    archive=lambda dev, contact, when: None,
+                ),
+                courier_store=SimpleNamespace(
+                    pending=lambda: [SimpleNamespace(node_key=key) for key in pending]
+                ),
+                devstate=SimpleNamespace(invalidate_contacts=lambda: None),
+                device=lambda: _device(_Device()),
+            ),
+            asked,
+        )
+
+    ctx, asked = _context(["3d" * 6])
+    assert await _archive_contact(ctx, hub, "cc" * 32, "Hub") is False
+    assert "waits in the outbox" in asked[0].plain
+    assert "add it back to this radio" in asked[0].plain
+
+    # Another node's queued message says nothing about this one.
+    other, nothing = _context(["aa" * 6])
+    assert await _archive_contact(other, hub, "cc" * 32, "Hub") is False
+    assert "outbox" not in nothing[0].plain
+
+
 async def test_restoring_writes_the_contact_back_before_clearing_the_mark() -> None:
     """A refused write leaves the contact archived.
 
@@ -2073,13 +2134,13 @@ def test_a_locked_contact_leads_its_row_with_a_padlock_left_of_its_type_glyph() 
 
 
 async def test_a_locked_contact_is_never_offered_to_the_sweep() -> None:
-    """The ranking reads the locks in the store, so a locked contact is protected, not a victim."""
+    """The ranking reads the stores, so a locked contact and a queued one are both protected."""
     import logging
     from types import SimpleNamespace
 
     from meshterm.core.contact_score import PROTECT_LOCKED, ContactSignals
     from meshterm.core.models import Contact
-    from meshterm.ui.sweep_screen import _rank
+    from meshterm.ui.sweep_screen import rank_for_sweep
 
     contacts = [
         Contact(name="Kept", public_key="aa" * 32, key_prefix="aa" * 6),
@@ -2101,14 +2162,26 @@ async def test_a_locked_contact_is_never_offered_to_the_sweep() -> None:
     ctx = SimpleNamespace(
         repo=_Repo(),
         log=logging.getLogger("test.lock"),
-        contact_store=SimpleNamespace(locked_keys=lambda dev: frozenset({"aa" * 32})),
+        contact_store=SimpleNamespace(locked_keys=lambda: frozenset({"aa" * 32})),
         watch_store=None,
         admin_store=None,
         devstate=SimpleNamespace(self_info=_self_info),
     )
-    ranked = {s.contact.name: s for s in await _rank(ctx, contacts, "cc" * 32)}
+    ranked = {s.contact.name: s for s in await rank_for_sweep(ctx, contacts, "cc" * 32)}
     assert ranked["Kept"].protection == PROTECT_LOCKED
     assert not ranked["Loose"].protected
+
+    # The same ranking reads the outbox: a contact with a message waiting is the subject of
+    # an instruction that is still running, so the sweep cannot take it. Without this, the
+    # sweep and the courier would take turns, one archiving the contact and the other
+    # adding it back to deliver.
+    from meshterm.core.contact_score import PROTECT_QUEUED
+
+    waiting = SimpleNamespace(pending=lambda: [SimpleNamespace(node_key="bb" * 6)])
+    ctx.courier_store = waiting
+    ranked = {s.contact.name: s for s in await rank_for_sweep(ctx, contacts, "cc" * 32)}
+    assert ranked["Loose"].protection == PROTECT_QUEUED
+    assert ranked["Kept"].protection == PROTECT_LOCKED  # the lock is the stronger claim
 
 
 async def test_contacts_screen_l_opens_the_map_on_the_highlighted_node() -> None:
@@ -2273,12 +2346,12 @@ async def test_k_on_the_contacts_list_toggles_the_lock_in_place(tmp_path) -> Non
         return next(c for c in listed._choices() if c.value == alice).title.plain
 
     listed.handle("lock")
-    await _step_until_screen(session, lambda s: store.is_locked(dev, "aa" * 32))
+    await _step_until_screen(session, lambda s: store.is_locked("aa" * 32))
     await _step_until_screen(session, lambda s: alice_row().startswith("\U0001f512"))
     assert session.top is listed
 
     listed.handle("lock")
-    await _step_until_screen(session, lambda s: not store.is_locked(dev, "aa" * 32))
+    await _step_until_screen(session, lambda s: not store.is_locked("aa" * 32))
     await _step_until_screen(session, lambda s: not alice_row().startswith("\U0001f512"))
 
     listed.handle("escape")

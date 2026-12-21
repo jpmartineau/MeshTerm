@@ -3751,7 +3751,7 @@ def test_k_locks_and_unlocks_the_author_of_the_selected_message(tmp_path: Path) 
     lane = screen.picocalc_lyra_lane
     assert (lane[1].opp_label, lane[1].opp_action, lane[1].opp_enabled) == ("Lock", "lock", False)
     screen.handle("lock")
-    assert store.locked_keys(dev) == frozenset()
+    assert store.locked_keys() == frozenset()
 
     # Our own message, then Bob, who is not a contact: nothing to lock.
     for _ in range(2):
@@ -3768,14 +3768,14 @@ def test_k_locks_and_unlocks_the_author_of_the_selected_message(tmp_path: Path) 
     assert lane[1].opp_enabled is True
     assert fkeys.PICOCALC_LYRA_DECK.action_for(lane, 7) == "lock"
     screen.handle("lock")
-    assert store.is_locked(dev, "a1" * 32)
+    assert store.is_locked("a1" * 32)
     assert "Locked Alice" in screen._status
     assert "^K unlock" in screen.footer_hint
     assert screen.picocalc_lyra_lane[1].opp_label == "Unlock"
 
     # The same key reverses it.
     screen.handle("lock")
-    assert not store.is_locked(dev, "a1" * 32)
+    assert not store.is_locked("a1" * 32)
     assert screen._status == "Unlocked Alice"
     assert "^K lock" in screen.footer_hint
 
@@ -3938,7 +3938,7 @@ async def test_ctrl_k_unarchives_the_author_that_it_cannot_lock(
     assert "^K lock" in screen.footer_hint
     assert screen.picocalc_lyra_lane[1].opp_label == "Lock"
     screen.handle("lock")
-    assert store.is_locked(dev, alice.public_key)
+    assert store.is_locked(alice.public_key)
 
 
 @pytest.mark.parametrize("chips", [True, False])
@@ -4064,7 +4064,7 @@ def test_the_lock_atom_never_pushes_another_key_out_of_the_hint(tmp_path: Path) 
     assert screen.footer_hint == without
     assert screen.picocalc_lyra_lane[1].opp_enabled is True
     screen.handle("lock")
-    assert store.is_locked(dev, "a1" * 32)
+    assert store.is_locked("a1" * 32)
 
 
 def test_a_chat_without_a_lock_store_has_no_lock_chip() -> None:

@@ -215,7 +215,17 @@ class DeviceState:
             return fetched
         if not pubkey:
             return fetched
-        store.remember_all(pubkey, fetched)
+        for came_back in store.remember_all(pubkey, fetched):
+            # A sweep took this contact off the radio, and the radio holds it again. The
+            # radio added it from an advert, or another program wrote it. Either way the
+            # slot that the sweep freed is in use again, and a sweep that the radio undid
+            # is a problem to read about, not a narration of a session that works. Thus the
+            # level is WARNING, which the log file keeps by default (the ``log_level``
+            # preference). Each contact passes here one time: the record holds its return
+            # stamp after this, so no later read repeats the line.
+            self._ctx.log.warning(
+                "contacts: %s was archived and is on the device again", came_back.name
+            )
         return merge_contacts(store, pubkey, fetched)
 
     def _merge_heard(self, contacts: list[Contact]) -> list[Contact]:

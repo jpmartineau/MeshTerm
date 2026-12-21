@@ -13,12 +13,77 @@ version.
 
 ### Added
 
+- **A GPS on your computer can set the location of your radio.** Most MeshCore companions
+  have no GPS. Their location is whatever somebody typed, and it is wrong as soon as you
+  carry the radio to another place. If the computer that runs MeshTerm has a GPS receiver,
+  MeshTerm now reads it and sets the location of your node from each fix. Your node then
+  tells the mesh where you are, as a radio with its own GPS does.
+
+  Switch it on with the **Set location from a GPS** preference. It is off until you ask,
+  because MeshTerm never reads the hardware of your machine, and never writes to your
+  radio, without your word. Two more preferences hold back how often MeshTerm writes:
+  **GPS interval** is the shortest time between two writes, and **GPS move** is how far
+  you must travel before the next one. The first fix is always written, because it is the
+  one that corrects a location from last week.
+
+  Any receiver with a serial port works, and none of them needs a driver. Name the port in
+  a `[gps]` table in `config.toml`. MeshTerm also knows the side port of M5Stack's
+  Cardputer Zero, which needs no configuration: it powers that port, sets it to carry a
+  serial line, and reads a unit such as M5Stack's **Unit GPS v1.1** that you plug into it.
+  It puts the port back as it found it when you quit.
+
+  On the Cardputer Zero, a GPS unit on the side port and a Cap LoRa cannot both work. The
+  side port and the header that a Cap goes on are the same serial port, and each Cap
+  carries a GPS of its own. MeshTerm never opens a port that the node of the radio you are
+  connected to already reads. So while a Cap drives your radio, MeshTerm leaves the side
+  port alone and uses the GPS of the Cap. Connect to a companion instead and the side port
+  is yours, even with the Cap still fitted, and MeshTerm hands the port straight back if
+  you connect to the Cap again.
+  MeshTerm also says in the log what the port gave, twenty seconds after it opens it: that
+  nothing answered, that something answered which is not a GPS at that speed, or that the
+  receiver works and has no fix yet. A port that opens proves nothing by itself, and
+  without those lines a receiver that is absent and one at the wrong speed look the same.
+
+  This needs Linux or macOS. Refer to
+  [Configuring MeshTerm](docs/guide/configuration.md#a-gps-on-this-computer) and
+  [the Cardputer Zero manual](docs/devices/cardputer-zero.md#a-gps-on-the-side-port).
+
 - **A Powerline preference, for path chips over SSH.** Over SSH, MeshTerm cannot read the
   font of your terminal, so it drew plain arrows also when your font is a Nerd Font. Now you
   can tell MeshTerm. Go to Preferences → Display → Powerline, and set `full` or `off`. `auto`
   is the default, and it reads the font as before. The `MESHTERM_POWERLINE` environment
   variable still has priority, for one run. Diagnostics shows the source of the decision, for
   example `powerline full (preference)`. ([#46](https://github.com/jpmartineau/MeshTerm/issues/46))
+
+### Fixed
+
+- **Bluetooth works again with the newest MeshCore library.** Version 2.3.24 of that
+  library changed how it writes to a radio, and MeshTerm did not follow the change. The
+  link opened, no command ever left your computer, and MeshTerm reported that your
+  companion is not a MeshCore companion at all. Anybody who installed MeshTerm from source
+  or with `pip` after 2026-12-09 met this on every Bluetooth radio. The downloaded
+  programs of version 1.0.4 were built before that library came out, so they never had it.
+  MeshTerm now also names the oldest and the newest version of that library that a radio
+  has answered. Each downloaded program is built with the exact version that was tested.
+  Thus a new version of the library cannot reach you before somebody has tried it on a
+  radio. Thank you to **maxlover55**, who found this and who named the version that works.
+
+- **The older Cap LoRa868 of the Cardputer Zero connects without a profile of your own.**
+  Version 1.0.0 taught MeshTerm to drive that Cap, which has no antenna switch and no
+  switch chip at I2C address `0x43`. It was not enough. MeshTerm asked that address what
+  was there, and accepted only two of the answers that mean "nobody is at this address".
+  The Cardputer Zero gives a third one, an input/output error, which MeshTerm read as a
+  broken bus. So an owner of the older Cap read "0x43 on /dev/i2c-1 could not be read" and
+  still could not connect, and the only way through was to write a profile by hand.
+
+  Now each failure to read that address means the Cap with no switch chip, and MeshTerm
+  goes on to ask the radio itself what it is. Nothing is lost by this, because the radio
+  is what proves that a Cap is attached. A Cardputer Zero with no Cap at all still says
+  that no radio answered. MeshTerm also gives a slow power rail its full second before it
+  calls any bus broken, instead of stopping at the first error.
+
+  If you wrote a profile to work around this, you can delete it and let MeshTerm find the
+  Cap. Reported on the M5Stack store by MiljanArt, who found the workaround as well.
 
 ## [1.0.4] - 2026-12-08
 
@@ -595,7 +660,7 @@ demo mesh now looks more like a real one.
   default. When it is on, MeshTerm masks the account name in your home folder, the
   Bluetooth address of your radio, IP addresses, and the name of a network companion. Each
   masked value keeps a few characters, in the way that a card number prints as
-  `51xx xxxx xxxx 4571`: `C:\Users\j*********u`, `DA:xx:xx:xx:7C:7C`, `192.xxx.x.180`, and
+  `51xx xxxx xxxx 4571`: `C:\Users\j*********u`, `00:xx:xx:xx:44:55`, `192.xxx.x.50`, and
   `m******e.local`. Thus a maintainer can still tell two radios apart. The log masks each
   line as MeshTerm writes it, and a change applies at once. A line that MeshTerm wrote
   before you turned the preference on stays as it is.

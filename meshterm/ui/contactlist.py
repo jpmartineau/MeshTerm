@@ -19,7 +19,8 @@ starts with the name and ends with the key. These two lanes are what a contact *
 flexible widths are built around them. Each list declares the middle lanes that it wants as
 a tuple of :class:`ContactLane` (:data:`DEFAULT_LANES` for ``NAME · HEARD · PKTS · KEY``,
 :data:`TRACE_LANES` for the extra ``TRACED`` of the Trace picker, :data:`ARCHIVED_LANES` for
-the ``PLACE`` and ``ARCHIVED`` of the Archived list).
+the ``PLACE`` and ``ARCHIVED`` of the Archived list, :data:`LOCKED_LANES` for the ``LOCKED``
+and ``COVERED`` of the Locked list).
 
 A lane has its own sort ring id, header label, width, and the way to read its value from a
 row. Thus to add a lane is a declaration, not a branch: the header, the row builder, the
@@ -170,6 +171,20 @@ SNR_LANE = ContactLane("snr", "SNR", 5, "snr", kind="snr")
 #: the neighbour, and it did not say when.
 NEIGHBOUR_HEARD_LANE = ContactLane("heard", "HEARD", 5, "heard_by_node", absent="—")
 
+#: How long ago the user locked the node: the lane of the Locked list. It is drawn exactly
+#: as ``HEARD`` is, with the recency heat, because it is the same question (how long ago did
+#: this occur) about a different event. It draws ``—`` and not ``never`` where it has no
+#: time: a lock that MeshTerm made before it stored the time is still a lock, and ``never``
+#: would say that the node was never locked (refer to
+#: :meth:`~meshterm.core.contact_store.ContactStore.locks`).
+LOCKED_LANE = ContactLane("locked", "LOCKED", 6, "locked_at", absent="—")
+
+#: Which other rule already keeps the contact, so that the lock adds nothing to it (refer to
+#: :func:`~meshterm.core.contact_score.covering_protection`). It is text, so the list sizes it
+#: to its widest value. A faint ``—`` is the usual answer, and it is the answer that means
+#: *this lock is the only thing holding the contact*.
+COVERED_LANE = ContactLane("covered", "COVERED", 7, "covered_by", kind="text")
+
 #: The middle lanes of the usual contact list: ``NAME · HEARD · PKTS · KEY``.
 DEFAULT_LANES: tuple[ContactLane, ...] = (HEARD_LANE, PKTS_LANE)
 
@@ -194,6 +209,14 @@ MUTED_HEARD_LANE = ContactLane("heard", "HEARD", 5, "last_seen", absent="—")
 #: heard lane above. The question of the screen is *who did I silence, and are they still
 #: talking*, so the traffic of the node is what the lanes answer.
 MUTED_LANES: tuple[ContactLane, ...] = (MUTED_HEARD_LANE, PKTS_LANE)
+
+#: The middle lanes of the Locked list: ``NAME · HEARD · LOCKED · COVERED · KEY``. The
+#: screen asks one question of each row, *should this lock stay?*, and the three lanes are
+#: the three halves of the answer: whether the node still transmits, how old the claim is,
+#: and whether MeshTerm keeps the contact anyway. There is no ``PKTS``: the heard age
+#: already says whether the node is still there, and the ``COVERED`` lane needs the cells
+#: more than a second traffic number does.
+LOCKED_LANES: tuple[ContactLane, ...] = (HEARD_LANE, LOCKED_LANE, COVERED_LANE)
 
 #: The middle lanes of the Archived list: ``NAME · PLACE · ARCHIVED · KEY``. There is no
 #: ``HEARD`` and no ``PKTS``. An archived contact is not on the device, so this screen is not
@@ -290,6 +313,20 @@ NEIGHBOUR_SORT_OPENS_ASCENDING: dict[str, bool] = {
     "hash": True,
 }
 
+#: The sort ring of the Locked list: ``NAME · HEARD · LOCKED · COVERED · KEY``, the same as
+#: :data:`LOCKED_LANES`. It opens on ``covered`` *ascending*, so that the locks that another
+#: rule already covers are at the top: those are the locks that the screen exists to find. A
+#: text lane sorts a blank value after each value (refer to :func:`_ordered`), so the rows
+#: that only the lock holds collect at the bottom.
+LOCKED_SORT_COLUMNS: tuple[str, ...] = ("name", "heard", "locked", "covered", "hash")
+LOCKED_SORT_OPENS_ASCENDING: dict[str, bool] = {
+    "name": True,
+    "heard": True,
+    "locked": True,
+    "covered": True,
+    "hash": True,
+}
+
 #: The sort ring of the Archived list: ``NAME · PLACE · ARCHIVED · KEY``, the same as
 #: :data:`ARCHIVED_LANES`. ``archived`` opens *ascending* on the age of the lane, so the
 #: most recently archived contacts come first. This screen answers the question "what did
@@ -347,6 +384,15 @@ class ContactRow:
         archived_at: When this contact was archived and removed from the device (aware
             UTC). It fills the ``ARCHIVED`` lane (:data:`ARCHIVED_LANES`). Lists without
             that lane ignore it.
+        locked_at: When the user locked this node (aware UTC). It fills the ``LOCKED``
+            lane (:data:`LOCKED_LANES`). ``None`` renders ``—``, which on that lane means
+            that the time of the lock is not known, and never that the node is not locked.
+            Lists without that lane ignore it.
+        covered_by: The label of the other rule that already keeps this contact, so that
+            its lock adds nothing (refer to
+            :func:`~meshterm.core.contact_score.covering_protection`). It fills the
+            ``COVERED`` lane (:data:`LOCKED_LANES`). ``None`` renders a faint ``—``. Lists
+            without that lane ignore it.
         snr: The signal reading that a remote node measured for this one, in dB. It fills
             the ``SNR`` lane (:data:`NEIGHBOUR_LANES`). ``None`` renders a muted ``—``.
             Lists that do not declare the lane ignore it.
@@ -381,6 +427,8 @@ class ContactRow:
     count: int | None = None
     last_traced: datetime | None = None
     archived_at: datetime | None = None
+    locked_at: datetime | None = None
+    covered_by: str | None = None
     snr: float | None = None
     heard_by_node: datetime | None = None
     place: str | None = None

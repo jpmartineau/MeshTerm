@@ -30,6 +30,8 @@ from meshterm.ui.node_detail_screen import (
     _Action,
     _bearing,
     _range_text,
+    _returned_record,
+    _returned_text,
     _Route,
     _route_line,
     _routes_view,
@@ -649,6 +651,44 @@ def _screen(**over) -> NodeDetailScreen:
     )
     kwargs.update(over)
     return NodeDetailScreen(**kwargs)
+
+
+def test_the_page_says_when_an_archived_contact_came_back(tmp_path) -> None:  # noqa: ANN001
+    """The ``archive`` row names the return and the sweep that took the contact.
+
+    No list can say it: the contact is live, so the Archived list does not hold it any
+    more. The row is the only place where the user can read what happened.
+    """
+    from meshterm.core.contact_store import ContactStore
+
+    dev = "dd" * 32
+    alice = Contact(name="Alice", public_key="a1" * 32, key_prefix="a1" * 6)
+    store = ContactStore(tmp_path / "contacts.json")
+    store.archive(dev, alice, when=1_700_000_000)
+    assert store.remember_all(dev, [alice], when=1_700_086_400)
+
+    ctx = SimpleNamespace(contact_store=store)
+    record = _returned_record(ctx, alice, dev)
+    assert record is not None and record.archived_at == 1_700_000_000
+    # A contact that no sweep ever took has no row, and neither has our own node.
+    assert _returned_record(ctx, Contact(name="Bob", public_key="bb" * 32), dev) is None
+    assert _returned_record(ctx, None, dev) is None
+
+    text = _returned_text(record).plain
+    assert "came back" in text and "archived" in text
+    for stamp in (1_700_086_400, 1_700_000_000):
+        from datetime import datetime, timezone
+
+        local = datetime.fromtimestamp(stamp, tz=timezone.utc).astimezone()
+        assert f"{local:%Y-%m-%d}" in text
+
+    # The row goes on the page in the same shape as the vitals beside it.
+    screen = _screen(info_rows=[("archive", _returned_text(record))])
+    screen.note_viewport(30)
+    body = _plain(screen.render_body(72))
+    assert "archive" in body and "came back" in body
+    for line in screen.render_body(72):
+        assert len(_plain([line])) <= 72
 
 
 def test_node_detail_screen_renders_its_sections() -> None:
@@ -1540,7 +1580,7 @@ def test_contact_pages_read_and_write_the_lock_of_a_live_contact(tmp_path) -> No
     assert pages.can_lock
     assert pages.lock_state(alice) is False
     pages.set_locked(alice, True)
-    assert pages.lock_state(alice) is True and store.is_locked(dev, "a1" * 32)
+    assert pages.lock_state(alice) is True and store.is_locked("a1" * 32)
     assert pages.lock_state(prefix_only) is None
 
     # An archived contact has no lock: the lock exists to keep a contact out of the archive.

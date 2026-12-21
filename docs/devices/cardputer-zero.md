@@ -16,6 +16,7 @@ handheld: the Cardputer Zero and the Cardputer Zero Lite.
 - [Installing it on the device](#installing-it-on-the-device)
 - [Trying it in the emulator](#trying-it-in-the-emulator)
 - [Radios](#radios)
+- [A GPS on the side port](#a-gps-on-the-side-port)
 
 ---
 
@@ -165,6 +166,9 @@ text for you, into the app that has the display:
 python scripts/cardputer-zero/type-text.py --host pi@cardputer.local
 ```
 
+Put your own login and your own device name in place of `pi@cardputer.local`. Add
+`-i ~/.ssh/your_key` if your key is not the one that SSH tries first.
+
 1. On the Cardputer, open the field that you want to fill.
 2. Run the command above on your computer.
 3. Paste the text when the tool asks for it, and press Enter. The tool does not show your
@@ -287,25 +291,36 @@ MeshTerm finds out which Cap you have each time it connects:
 2. It looks for the switch chip at `0x43`, for one second.
 3. If the chip answers, the Cap is a Cap LoRa-1262, and MeshTerm turns the antenna
    switch on.
-4. If nothing answers, MeshTerm starts the radio and asks the radio what it is. An
-   SX1262 that gives its name is the older Cap, and MeshTerm continues.
+4. If the chip does not answer, MeshTerm starts the radio and asks the radio what it is.
+   An SX1262 that gives its name is the older Cap, and MeshTerm continues.
 
-Step 4 is the reason why a Cap that is absent, or that is not pushed fully onto the
+Step 4 runs for **each** answer that is not the switch chip, and not only for a silent
+address. Different Raspberry Pi modules report an address that nobody answers in
+different ways, and the Cardputer Zero calls it an input/output error. The radio itself
+is the proof that a Cap is attached, so MeshTerm needs nothing from the I2C bus to go on.
+
+Step 4 is also the reason why a Cap that is absent, or that is not pushed fully onto the
 header, is still reported as absent. Only a radio that answers for itself is accepted.
 
 #### If MeshTerm says that it cannot find the radio
 
-Two messages are possible, and they mean different things.
+Three messages are possible, and they mean different things.
+
+**"No radio answered on the SPI bus"** means what it says. Turn the Cardputer
+Zero off, push the Cap fully onto the header at the back, and check that no row of pins
+is left over at either end. Then turn it on again. Never add or remove a Cap while the
+device is on.
 
 **"Nothing answers at 0x43 on /dev/i2c-1"** comes from a profile of your own that
 requires the switch chip. MeshTerm's own wiring for the Cap does not require it. Set
 `pi4io_required = false` in your profile, or remove the `pi4io_bus` line from it (refer
 to [Board wiring](uconsole.md#board-wiring)).
 
-**"No radio answered on the SPI bus"** means what it says. Turn the Cardputer
-Zero off, push the Cap fully onto the header at the back, and check that no row of pins
-is left over at either end. Then turn it on again. Never add or remove a Cap while the
-device is on.
+**"0x43 on /dev/i2c-1 could not be read"** is the same thing with an older MeshTerm.
+Versions up to 1.0.4 read an input/output error at that address as a broken bus, and
+stopped there, so an owner of the older Cap LoRa868 could not connect at all. Install the
+newest MeshTerm from the store. A profile of your own gives this message as well, and the
+correction for it is the one above.
 
 The node writes what it did to `~/.meshterm/radio/spidev0.1/node.log`. That file names
 the wiring it used and the answer it got from the bus. Send it with a problem report.
@@ -335,4 +350,73 @@ means each fix, approximately one each second. MeshTerm remembers your last fix 
 quits. Thus the next start begins where you were.
 
 The GPS talks to the Cardputer over a serial port, as a companion on a USB cable does. But
-it is not a companion, thus the device screen does not list it.
+it is not a companion, thus the device screen does not list it. That port is also the side
+port of the handheld, so a Cap and a GPS unit on the side port cannot both work (refer to
+[A GPS on the side port](#a-gps-on-the-side-port)).
+
+---
+
+## A GPS on the side port
+
+The Cardputer Zero has one four-pin port on its side (M5Stack calls the connector
+HY2.0-4P, and the Grove port). You can plug a GPS receiver into it, such as M5Stack's
+**Unit GPS v1.1**. MeshTerm reads that receiver and sets the location of your node from
+each fix.
+
+**Switch it on** with the **Set location from a GPS** preference, in the Device group of
+the Preferences page. You name no port: MeshTerm knows this one. The two preferences below
+it hold back how often MeshTerm writes a location, and
+[Configuring MeshTerm](../guide/configuration.md#a-gps-on-this-computer) explains all
+three.
+
+MeshTerm does three things when you switch it on, and puts all three back when you quit:
+
+1. It powers the side port, which has no power until something asks for it.
+2. It sets the port to carry a serial line, and not I2C.
+3. It opens the port and reads the NMEA sentences of the receiver.
+
+A receiver needs no driver. In the open air, the first fix usually takes approximately one
+minute. Indoors, the fix may never come, and the receiver then reports nothing. This is
+not a failure.
+
+### It does not work together with a Cap
+
+**The side port and the header that a Cap goes on are the same serial port.** M5Stack
+wires one serial line of the computer to both connectors. Each Cap LoRa carries a GPS
+receiver of its own on that line, and the board gives MeshTerm no way to silence it.
+
+So you cannot use a GPS unit on the side port and a Cap LoRa at the same time. Two
+receivers on one line each put part of their sentences on it, and nothing gets a fix.
+
+MeshTerm does not try. While your radio is a Cap on the header, MeshTerm leaves the side
+port alone, writes one line in the log, and uses the GPS of the Cap instead (refer to
+[The Cap's GPS](#the-caps-gps)). The side port is for the other case: your radio is a
+MeshCore companion over USB or Bluetooth, and that companion has no GPS.
+
+MeshTerm looks at the radio that is connected, and not at the header. So a Cap that is
+fitted but not driving your radio takes nothing away: connect to a companion, and the side
+port works. If you then connect to the Cap, MeshTerm gives the port back to it at once.
+
+### If the receiver reports nothing
+
+The log of MeshTerm says what happened. Read it on the **Log** page, or in
+`~/.meshterm/meshterm.log`.
+
+- **"the receiver of the radio of this board"** means that a Cap is fitted, and the Cap
+  owns the port. This is the paragraph above.
+- **"no write permission"** means that your user is not in the `gpio` group. The system
+  of the Cardputer Zero puts the first user in that group. Run `groups` to check.
+- **"nothing answered"** means that the port is live and empty. Check that the unit is
+  pushed fully into the side port, and that its cable is not damaged.
+- **"gave N bytes and no NMEA sentence"** means that something answered and it is not a
+  GPS at this speed. MeshTerm reads this port at 115200 baud, which is what M5Stack's Unit
+  GPS v1.1 sends.
+- **"answers and has no fix yet"** means that the receiver works and the sky does not. In
+  the open air the first fix usually takes approximately one minute. Indoors, and behind
+  coated window glass, it may never come.
+
+A ceramic patch antenna points in one direction. The flat face of the unit must look up at
+open sky. On its side, or face-down on a table, it loses most of its signal.
+
+One message is normal and is not a fault. The receiver reports `ANTENNA OPEN` in a `$GPTXT`
+sentence whenever it uses a passive antenna, and the antenna of this unit is passive.

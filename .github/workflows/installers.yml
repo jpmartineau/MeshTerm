@@ -66,7 +66,10 @@ jobs:
           # stay on ubuntu-22.04 rather than ubuntu-latest.
           python-version: "3.14"
 
-      - run: pip install . pyinstaller
+      # `-c` pins each library that MeshTerm names to the version that a person tested,
+      # so the programs of a release can be made again and a build cannot take a library
+      # that nobody tried. Read `packaging/constraints.txt` before you change a version.
+      - run: pip install -c packaging/constraints.txt . pyinstaller
 
       - name: Build
         working-directory: packaging

@@ -25,6 +25,14 @@ device, and MeshTerm keeps them. The flow, its ladder, and its preview are in
 :mod:`~meshterm.ui.sweep_screen`. Our node is pinned above the list and is never a
 candidate, because it is not in the contact table of the device.
 
+The row also carries the **proposal** of the contact budget. The budget service measures
+the room that is left at each connection (refer to
+:mod:`~meshterm.services.contact_budget`), and when the radio has less room than the user
+asked to keep, the row ends with the free slots in amber. Thus the row that makes room is
+the row that says how little is left, and MeshTerm needs no place of its own to say it. The
+row says nothing while there is room, and nothing at all on firmware that does not report
+how many contacts it holds.
+
 MeshTerm never hides what a sweep took. **View archived contacts** is directly under the
 archive action. It opens the archived list (refer to :mod:`~meshterm.ui.archived_screen`).
 This is its own screen, with the same lane layout, sorted on its own ``NAME · PLACE ·
@@ -40,6 +48,14 @@ list above carries the ``🙊``, so the user can find it here. But a mute on a n
 that is not a contact has no row in this list at all, and a mute on a **name** has no node
 to make a row from. Those two can be seen in no other screen, and the one screen that shows
 them is also the one that undoes them. The row appears only while something is muted.
+
+The fourth row is **Locked contacts**, and it is there for the same reason again. A lock
+holds on every radio (refer to :class:`~meshterm.core.contact_store.ContactStore`), so a
+node that another radio locked has no row in the list above, and the padlocks in this list
+cannot show it. The screen also answers the question that no single row can: which of the
+locks MeshTerm would keep anyway, because you wrote to the node, you manage it, you starred
+it, or it wrote to you (refer to :mod:`~meshterm.ui.locked_screen`). The row appears only
+while something is locked.
 
 To remove *one* named contact for good belongs to that contact and not to the list. It is
 the last action on the Node detail page of the contact, where the user already looks at
@@ -57,6 +73,7 @@ from typing import TYPE_CHECKING
 from ..core.mutes import Mutes, muted_entries, node_muted
 from .archived_screen import open_archived
 from .contactlist import CONTACTS_LANES, ContactListScreen, ContactRow
+from .locked_screen import open_locked
 from .menus import icon_lane, marked_label, splice_if_room
 from .muted_screen import open_muted
 from .sweep_screen import archive_contacts
@@ -77,16 +94,17 @@ YOU = ("you",)
 
 #: The sentinels of the tail of the contact list (different from each
 #: :class:`~meshterm.core.models.Contact` and from :data:`YOU`): the sweep, the way to what
-#: it already took, and the way to the nodes that the user silenced.
+#: it already took, the way to the nodes that the user silenced, and the way to the locks.
 _ARCHIVE = ("archive",)
 _ARCHIVED = ("archived",)
 _MUTED = ("muted",)
+_LOCKED = ("locked",)
 
 #: Each mark that a maintenance row of the tail starts with. MeshTerm measures the icon
 #: column over this set (refer to :func:`~meshterm.ui.menus.icon_lane`). The set is
 #: declared and not found from the rows. Thus the column has one width for the whole tail,
 #: for each of the two rows that a visit draws.
-_TAIL_ICONS = ("💾", "📂", "🙊")
+_TAIL_ICONS = ("💾", "📂", "🙊", "🔒")
 
 
 class ContactsScreen(ContactListScreen):
@@ -132,6 +150,8 @@ class ContactsScreen(ContactListScreen):
         sort: ContactsSort,
         archived: int = 0,
         muted_count: int = 0,
+        locked_count: int = 0,
+        slots_free: int | None = None,
         locked: frozenset[str] = frozenset(),
         locator: Locator | None = None,
         can_lock: bool = False,
@@ -162,6 +182,16 @@ class ContactsScreen(ContactListScreen):
                 zero, the screen adds the ``Muted nodes`` row and shows the count on it.
                 If it is zero, the screen draws no row, for the same reason as the archived
                 row above: a screen must not offer a way into an empty list.
+            locked_count: The number of locked nodes, on each radio. If it is not zero, the
+                screen adds the ``Locked contacts`` row and shows the count on it (refer to
+                :mod:`~meshterm.ui.locked_screen`). If it is zero, the screen draws no row,
+                for the same reason as the two rows above.
+            slots_free: The free contact slots on the radio, when the contact budget found
+                the table with less room than the user asked to keep (refer to
+                :mod:`meshterm.services.contact_budget`). The ``Archive contacts`` row then
+                ends with the count in amber, which is the proposal of the ``propose`` mode:
+                the row that makes room says how little is left. ``None``, which is the
+                usual answer, adds nothing to the row.
             locked: The full keys (lowercase hex) of the contacts that are locked against
                 archiving. Each of those rows ends its name lane with a padlock.
             locator: The located nodes, for ^L: the map on the highlighted node (refer to
@@ -204,13 +234,16 @@ class ContactsScreen(ContactListScreen):
         lane = icon_lane(_TAIL_ICONS)
         tail: list = []
         if contacts:
+            sweep_label = marked_label("💾", "Archive contacts…", "", lane=lane)
+            if slots_free is not None:
+                # Amber, because it is a warning and not a count of what the row leads to
+                # (the two rows below use the muted style for that). The plural is written
+                # out: "1 slots free" on a radio with one slot left reads as a bug.
+                word = "slot" if slots_free == 1 else "slots"
+                sweep_label.append(f"  ·  {slots_free} {word} free", style="warn")
             tail = [
                 Separator(" "),
-                Choice(
-                    title=marked_label("💾", "Archive contacts…", "", lane=lane),
-                    value=_ARCHIVE,
-                    always_shown=True,
-                ),
+                Choice(title=sweep_label, value=_ARCHIVE, always_shown=True),
             ]
         if archived:
             tail = tail or [Separator(" ")]
@@ -229,6 +262,15 @@ class ContactsScreen(ContactListScreen):
             label = marked_label("🙊", "Muted nodes", "", lane=lane)
             label.append(f"  ·  {muted_count}", style="muted")
             tail.append(Choice(title=label, value=_MUTED, always_shown=True))
+        if locked_count:
+            # The fourth maintenance row, next to the mute row: both are claims that the
+            # user made about nodes, and both are undone in the screen that lists them. A
+            # lock holds on every radio, so a lock from another radio is in no other list
+            # here. The 🔒 is the mark that a locked row of the list above wears.
+            tail = tail or [Separator(" ")]
+            label = marked_label("🔒", "Locked contacts", "", lane=lane)
+            label.append(f"  ·  {locked_count}", style="muted")
+            tail.append(Choice(title=label, value=_LOCKED, always_shown=True))
         # The title counts both halves of the contacts of this device: those that are on it
         # and those that a sweep moved off it. If the frame is too narrow for the words, the
         # numbers stay and the words go (``Contacts · 198 + 123``).
@@ -428,6 +470,8 @@ async def open_contacts(
             sort,
             archived=_archived_count(ctx, self_key),
             muted_count=_muted_count(ctx),
+            locked_count=len(_locked_keys(ctx, self_key)),
+            slots_free=_slots_free(ctx),
             locked=_locked_keys(ctx, self_key),
             locator=locator,
             can_lock=_can_lock(ctx, self_key),
@@ -490,6 +534,15 @@ async def open_contacts(
                         rebuild = True
                         break
                     continue
+                if chosen == _LOCKED:
+                    # The locked list nests above this screen, as the two lists above do.
+                    # An unlock changes no contact, so the rows here stay. But a padlock
+                    # has gone from a row and the count on this row is stale, so the screen
+                    # is built again: the same deliberate reset as the mute row.
+                    if await open_locked(ctx, self_key, prefix_bytes):
+                        rebuild = True
+                        break
+                    continue
                 # The sentinel of our node opens the page of our node. Each other value is a
                 # Contact. The page nests above this list and has the verbs that manage one
                 # contact: archive, unarchive, and delete. When one of them runs, the page
@@ -531,6 +584,23 @@ def _archived_count(ctx: AppContext, self_key: str) -> int:
     return len(store.archived(dev_pub))
 
 
+def _slots_free(ctx: AppContext) -> int | None:
+    """The free contact slots on the radio, when the budget found the table tight.
+
+    It is a report of a measurement, and never a guess: the budget service measures at each
+    connection, and the number is ``None`` until it has (refer to
+    :mod:`meshterm.services.contact_budget`). Thus the row says nothing on firmware that
+    does not report a capacity, with the mode ``off``, and before the first connection
+    settles. It also says nothing while the radio has the room that the user asked to keep,
+    because then there is nothing to tell.
+    """
+    budget = getattr(ctx, "_budget", None)
+    report = getattr(budget, "last_report", None) if budget is not None else None
+    if report is None or not report.tight:
+        return None
+    return report.free
+
+
 def _muted_count(ctx: AppContext) -> int:
     """How many nodes and names the user silenced: the count and the gate of the tail row.
 
@@ -548,10 +618,10 @@ def _can_lock(ctx: AppContext, self_key: str) -> bool:
 
 
 def _toggle_lock(ctx: AppContext, self_key: str, contact: Contact) -> None:
-    """Lock ``contact`` on this device, or unlock it when it is locked (^K)."""
+    """Lock ``contact``, or unlock it when it is locked (^K). The lock holds on each device."""
     store = ctx.contact_store
     dev_pub = self_key.lower().removeprefix("0x")
-    store.set_locked(dev_pub, contact, not store.is_locked(dev_pub, contact.public_key))
+    store.set_locked(dev_pub, contact, not store.is_locked(contact.public_key))
 
 
 def managed_keys(ctx: AppContext, contacts: list[Contact]) -> frozenset[str]:
@@ -575,9 +645,10 @@ def managed_keys(ctx: AppContext, contacts: list[Contact]) -> frozenset[str]:
 
 
 def _locked_keys(ctx: AppContext, self_key: str) -> frozenset[str]:
-    """The keys of the contacts locked on this device. These rows draw a padlock."""
+    """The keys of the locked nodes. These rows draw a padlock.
+
+    A lock holds for every device, so the answer names none. The list has no archived row,
+    so there is no archive mark here for a lock to meet.
+    """
     store = getattr(ctx, "contact_store", None)
-    dev_pub = (self_key or "").lower().removeprefix("0x")
-    if store is None or not dev_pub:
-        return frozenset()
-    return store.locked_keys(dev_pub)
+    return frozenset() if store is None else store.locked_keys()

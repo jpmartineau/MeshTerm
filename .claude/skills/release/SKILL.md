@@ -54,6 +54,38 @@ python -m pytest -q && ruff check . && ruff format --check .
 
 A release does not go out on a red suite. If something fails, stop and say so.
 
+### The libraries that each download is built with
+
+The preflight ends with the pins of `packaging/constraints.txt`, the exact version of each
+library that the build of the downloadable programs takes (`-c` in
+`.github/workflows/installers.yml`). Each line says what can be done with the news:
+
+- `ok` — the pin is the newest version there is, so there is nothing to do.
+- `warn` — a newer version sits inside the range that `pyproject.toml` names. It can be
+  pinned, **after** a radio has answered it.
+- no mark — a newer version is outside that range. To take it, the range in
+  `pyproject.toml` has to move as well, which needs the same hardware test.
+
+**A pin never moves without a Bluetooth connect, and a `warn` line never stops a release.**
+A library that breaks the radio does not break the tests. meshcore 2.3.24 killed every
+Bluetooth connect while the whole suite stayed green (issue #51), which is why these pins
+exist at all. A release that goes out on pins a few weeks behind is the safe direction.
+
+To raise a pin, when JP asks for it:
+
+1. Install MeshTerm in an empty environment **with no constraints file**, then `pip freeze`.
+2. Write the new version in `packaging/constraints.txt`. Move the range in
+   `pyproject.toml` as well if the new version sits outside it.
+3. Run `python -m pytest -q`. It includes `tests/test_constraints.py`, the gate that holds
+   the two documents together: a pin outside its range would otherwise appear as a failed
+   resolve in the middle of a release build.
+4. Connect to a radio over Bluetooth: `meshterm --ble <address> --ble-pin <pin> info`. The
+   device must answer, and the log must carry no "BLE write failed" line. The addresses and
+   PINs are in the session memory, never in the repository.
+5. Commit both files, with the old and the new version in the message.
+
+Never raise a pin as a tidy-up. It is a change that only a radio can approve.
+
 ## 2. Decide the version
 
 **Always ask, as a multiple choice**, whenever JP asks for a release — even when his

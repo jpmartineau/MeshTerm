@@ -46,6 +46,7 @@ MeshCore companion on USB, Bluetooth, or Wi-Fi does not need them.
 | [How the code is laid out](development/architecture.md) | The layers of the code, and where to put a new feature. |
 | [How we write](development/writing-style.md) | How we write: the ASD-STE100 rules and the glossary for docstrings, comments, and documents. |
 | [CLAUDE.md](../CLAUDE.md) | The real style guide: the terms, the UX standards, and the building blocks that you can use again. It is written for AI assistants, and it has the house rules for everyone. |
+| [Claude's standards](../.claude/standards/) | The long form of three parts of CLAUDE.md, which points to each one where it applies: the QR share screen and the written pages, the two faces of the command line, and the interior of the handheld platforms. |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to propose a change, the rules for the use of AI, the dev install, the three checks that a change must pass, and what happens to the licensing of your contribution. |
 
 ### Historical record

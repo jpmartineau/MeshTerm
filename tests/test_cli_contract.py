@@ -76,6 +76,12 @@ def _leaf_commands() -> list[tuple[str, ...]]:
     that is added later is not in the list. Two rule violations shipped in commands that
     were not in the list: a rule of 16384 cells in ``about`` and markup tags in
     ``config export-key``.
+
+    A **group that runs with no subcommand** is one of the commands, as well as each of its
+    own subcommands. ``meshterm contacts`` prints the contact list and
+    ``meshterm config`` prints every setting, so each is an answer that these rules apply
+    to. Before, a group was only a path to walk through, and the five groups of this kind
+    were covered by the list above or by nothing.
     """
     from typer.main import get_command
 
@@ -85,7 +91,12 @@ def _leaf_commands() -> list[tuple[str, ...]]:
         found: list[tuple[str, ...]] = []
         for name, sub in sorted(getattr(command, "commands", {}).items()):
             here = (*prefix, name)
-            found.extend(walk(sub, here) if getattr(sub, "commands", None) else [here])
+            if not getattr(sub, "commands", None):
+                found.append(here)
+                continue
+            if getattr(sub, "invoke_without_command", False):
+                found.append(here)
+            found.extend(walk(sub, here))
         return found
 
     return walk(get_command(app))

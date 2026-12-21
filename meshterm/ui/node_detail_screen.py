@@ -103,7 +103,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -168,6 +168,7 @@ from .widgets import (
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..context import AppContext
+    from ..core.contact_store import RememberedContact
 
 #: Whether the route graph has a caption ("node → you, as heard  ·  white = selected route"),
 #: and whether it can keep the empty canvas row that its top space leaves. The PicoCalc has
@@ -1500,17 +1501,22 @@ class ContactPages:
         key = (contact.public_key or "").lower().removeprefix("0x")
         if len(key) != 64 or _is_archived(self._ctx, contact, self._self_key):
             return None
-        return self._ctx.contact_store.is_locked(self._dev_pub, key)
+        return self._ctx.contact_store.is_locked(key)
 
     def locked_keys(self) -> frozenset[str]:
-        """The full keys of the contacts locked on this device, or none where no lock is stored.
+        """The full keys of the locked nodes, less the ones archived off *this* device.
 
         A conversation compares it at each paint, to draw again the sender chips that gained
         or lost their padlock (refer to :class:`~meshterm.ui.chat.ChatScreen`).
+
+        A lock holds for every device and an archive belongs to one, so a node can carry
+        both: locked on the radio that holds it, archived on this one. A chip wears one mark,
+        and the archive is the one that says what this radio can do, so the archive wins
+        here. Thus the padlock and the archive mark can still never meet on a chip.
         """
         if not self.can_lock:
             return frozenset()
-        return self._ctx.contact_store.locked_keys(self._dev_pub)
+        return self._ctx.contact_store.locked_keys() - self.archived_keys()
 
     def set_locked(self, contact: Contact, locked: bool) -> None:
         """Lock or unlock ``contact``. The caller asked :meth:`lock_state` first."""
@@ -1924,6 +1930,12 @@ async def open_node_detail(
             # The device drops each advert of the node until this date (refer to
             # ``Contact.adverts_refused_until``). The row says why the node looks silent.
             info_rows.append(("adverts", _refused_text(refused)))
+        # A sweep archived this contact, and the device reported it again (refer to
+        # ``ContactStore.remember_all``). The row says so, because no list can: the contact
+        # is live, so the Archived list does not hold it any more.
+        came_back = _returned_record(ctx, contact, self_key)
+        if came_back is not None:
+            info_rows.append(("archive", _returned_text(came_back)))
         # A room whose clock went back past its newest post sends us no new post (refer to
         # ``room_posts_blocked``). The row says why the board looks quiet.
         if node_type == NODE_TYPE_ROOM and node_id:
@@ -2103,7 +2115,7 @@ async def open_node_detail(
             muted=bool(mutable and node_muted(mutes, mute_key, mute_name)),
         )
 
-    locked = bool(lockable and store.is_locked(dev_pub, contact.public_key))
+    locked = bool(lockable and store.is_locked(contact.public_key))
     info_actions = management(locked)
     try:
         adv_type = int(node_type) if node_type is not None else 1
@@ -2493,6 +2505,15 @@ def _is_archived(ctx: AppContext, contact: Contact | None, self_key: str) -> boo
     return any(c.public_key == key for c in store.archived(dev_pub))
 
 
+def _queued_for(ctx: AppContext, contact: Contact) -> bool:
+    """Whether a message to this contact waits in the outbox (refer to the courier)."""
+    store = getattr(ctx, "courier_store", None)
+    key = (contact.public_key or contact.key_prefix or "").lower().removeprefix("0x")[:12]
+    if store is None or not key:
+        return False
+    return any(message.node_key == key for message in store.pending())
+
+
 async def _archive_contact(ctx: AppContext, contact: Contact, self_key: str, label: str) -> bool:
     """Confirm and archive one contact off the device. ``True`` when it is off the device.
 
@@ -2549,6 +2570,17 @@ async def _archive_contact(ctx: AppContext, contact: Contact, self_key: str, lab
         "it at any time.",
         style="warn",
     )
+    # The sweep can never take a contact with a message in the outbox (refer to
+    # :data:`~meshterm.core.contact_score.PROTECT_QUEUED`), because nobody is watching it.
+    # Here somebody is, and the outbox is on another screen, so the dialog says it. The
+    # courier writes the contact back to the radio to deliver, and the archive then undoes
+    # itself. The user should hear that from MeshTerm and not from the log.
+    if _queued_for(ctx, contact):
+        prompt.append(
+            " A message to it waits in the outbox, and the courier will add it back to "
+            "this radio to deliver that message.",
+            style="warn",
+        )
     if not await ctx.ui.dialog(
         prompt,
         [("Cancel", False), ("Archive", True)],
@@ -2979,6 +3011,49 @@ def _refused_text(until: datetime) -> Text:
     text = Text(f"refused until {until.astimezone():%Y-%m-%d}", style="warn")
     text.append("  ·  its clock was ahead", style="muted")
     return text
+
+
+def _returned_text(record: RememberedContact) -> Text:
+    """The value of the ``archive`` row: a sweep took this contact, and the radio has it again.
+
+    The row is here for the same reason as the ``adverts`` row above. It says why the page
+    does not read as the user expects: the contact is live, although the Archived list once
+    held it, and the slot that the sweep freed is in use again. Only this store knows it
+    (refer to :attr:`~meshterm.core.contact_store.RememberedContact.returned_at`).
+    """
+    text = Text("came back", style="warn")
+    when = _stamp_date(record.returned_at)
+    if when:
+        text.append(f" {when}", style="warn")
+    taken = _stamp_date(record.archived_at)
+    text.append(f"  ·  archived {taken}" if taken else "  ·  was archived", style="muted")
+    return text
+
+
+def _stamp_date(stamp: int | None) -> str:
+    """One stored Unix stamp as a local ``2026-12-11`` date, or ``""`` if it is not valid."""
+    if not stamp:
+        return ""
+    try:
+        return f"{datetime.fromtimestamp(int(stamp), tz=timezone.utc).astimezone():%Y-%m-%d}"
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def _returned_record(ctx: AppContext, contact: Contact | None, self_key: str):  # noqa: ANN201
+    """The record of ``contact`` if a sweep took it and the device holds it again, else ``None``.
+
+    Args:
+        ctx: The shared application context, for the contact store.
+        contact: The contact that the page draws, if it has a contact record.
+        self_key: The public key of the device, under which the store files its contacts.
+    """
+    store = getattr(ctx, "contact_store", None)
+    key = (contact.public_key or "").lower().removeprefix("0x") if contact else ""
+    dev_pub = (self_key or "").lower().removeprefix("0x")
+    if store is None or not key or not dev_pub:
+        return None
+    return next((c for c in store.returned(dev_pub) if c.public_key == key), None)
 
 
 def _hop_hash(key: str | None, fallback: str, hash_bytes: int) -> str:

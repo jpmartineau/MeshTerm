@@ -29,6 +29,19 @@ connect_on_start = true
 # so the database stays in one place wherever you start MeshTerm from.
 # db_path = "~/meshterm/meshterm.db"
 
+# A GPS receiver that is attached to this computer. MeshTerm reads it and sets the
+# location of your node from each fix, so a radio with no GPS of its own still tells the
+# mesh where you are. Switch it on with the "Set location from a GPS" preference, which
+# is off until you ask.
+#
+# You need this block only where MeshTerm cannot find the receiver by itself. It knows the
+# side port of M5Stack's Cardputer Zero, and that handheld needs no block at all. Name the
+# port of each other receiver, such as one on a USB cable. Most receivers send NMEA at
+# 9600 baud, and M5Stack's send at 115200.
+# [gps]
+# port = "/dev/ttyUSB0"
+# baud = 9600
+
 # Make one [profiles.<name>] block for each physical companion device.
 [profiles.s3]
 port = "COM5"

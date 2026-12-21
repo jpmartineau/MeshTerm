@@ -85,8 +85,8 @@ def test_any_account_in_a_standard_home_is_masked(posix_home: str) -> None:
 
 def test_a_bluetooth_address_keeps_two_digits_at_the_start_and_four_at_the_end() -> None:
     """Two radios stay two radios, as the last four digits of two cards do."""
-    assert anonymize("BLE link to DA:C5:21:6B:7C:7C failed") == (
-        "BLE link to DA:xx:xx:xx:7C:7C failed"
+    assert anonymize("BLE link to 00:11:22:33:44:55 failed") == (
+        "BLE link to 00:xx:xx:xx:44:55 failed"
     )
     assert anonymize("da-c5-21-6b-7c-7c") == "da-xx-xx-xx-7c-7c"
 
@@ -111,8 +111,8 @@ def test_a_macos_peripheral_id_is_masked_in_the_same_way() -> None:
 
 def test_an_ipv4_address_keeps_its_first_and_last_octets() -> None:
     """The two middle octets go. The first and the last tell two hosts apart."""
-    assert anonymize("no response from 192.168.0.180:5000.") == (
-        "no response from 192.xxx.x.180:5000."
+    assert anonymize("no response from 192.168.1.50:5000.") == (
+        "no response from 192.xxx.x.50:5000."
     )
     assert mask_host("10.0.0.5") == "10.x.x.5"
 
@@ -157,8 +157,8 @@ def test_a_masked_text_masks_to_itself(windows_home: str) -> None:
     """A text can go through the mask two times with no change. Each mask is idempotent."""
     remember_host("hilltop.lan")
     text = (
-        r"C:\Users\jpmartineau\x C:\Users\JPMART~1\y DA:C5:21:6B:7C:7C "
-        "192.168.0.180 hilltop.lan:5000 1A2B3C4D-1111-2222-3333-444455556666"
+        r"C:\Users\jpmartineau\x C:\Users\JPMART~1\y 00:11:22:33:44:55 "
+        "192.168.1.50 hilltop.lan:5000 1A2B3C4D-1111-2222-3333-444455556666"
     )
     once = anonymize(text)
     assert anonymize(once) == once
@@ -180,17 +180,17 @@ def test_the_log_is_masked_only_while_the_preference_is_on(
     configure_logging(Console(quiet=True), tmp_path, file_level=logging.WARNING, quiet=True)
     log = get_logger("core.connection")
 
-    log.warning("BLE link to DA:C5:21:6B:7C:7C lost")
+    log.warning("BLE link to 00:11:22:33:44:55 lost")
     prefs.set("anonymize", True)
-    log.warning("BLE link to DA:C5:21:6B:7C:7C lost again")
+    log.warning("BLE link to 00:11:22:33:44:55 lost again")
     try:
         raise OSError(r"cannot read C:\Users\jpmartineau\.meshterm\x")
     except OSError:
         log.exception("read failed")
 
     first, second, *rest = _read(tmp_path).splitlines()
-    assert "DA:C5:21:6B:7C:7C" in first
-    assert "DA:xx:xx:xx:7C:7C" in second
+    assert "00:11:22:33:44:55" in first
+    assert "00:xx:xx:xx:44:55" in second
     traceback = "\n".join(rest)
     assert "jpmartineau" not in traceback
     assert r"C:\Users\j*********u\.meshterm" in traceback

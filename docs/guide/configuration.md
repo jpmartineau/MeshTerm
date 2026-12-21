@@ -82,6 +82,106 @@ heard packets that are older than the `history_days` preference when monitoring 
 This happens one time in each menu session, and at the start of each `meshterm monitor`
 run. MeshTerm deletes no other data in this way.
 
+## A GPS on this computer
+
+Most MeshCore companions have no GPS. The location of such a radio is whatever somebody
+typed on **Device config**, and it is wrong as soon as you carry the radio somewhere else.
+If the **computer** that runs MeshTerm has a GPS receiver, MeshTerm can correct that. It
+reads the receiver, and it sets the location of your node from each fix. Your node then
+tells the mesh where you are, as a radio with its own GPS does.
+
+This works with a companion over USB, Bluetooth, or the network. It needs Linux or macOS,
+because MeshTerm opens the receiver as a serial port.
+
+### Switching it on
+
+Three preferences control it, in the **Device** group of the Preferences page:
+
+| Preference | What it does | Default |
+| --- | --- | --- |
+| Set location from a GPS | Reads the receiver, and writes each fix to the radio | Off |
+| GPS interval | The shortest time between two location writes | 60 s |
+| GPS move | How far your node must move before MeshTerm writes again | 10 m |
+
+The first preference is off until you ask, because MeshTerm never reads the hardware of
+your machine, and never writes to your radio, without your word. The first fix after you
+switch it on is always written, whatever the other two preferences say. It is the fix that
+corrects a location that you typed last week.
+
+The two limits exist because each write is a command to the radio. A walking person does
+not move far in a minute. And a receiver that sits on a desk still reports a position that
+moves by some metres, because each fix carries noise. Without the move limit, a radio that
+never moves takes a write each minute forever.
+
+Two things do not change:
+
+- **You decide if your adverts carry your location.** That is the **Share location**
+  setting on Device config, and it belongs to the radio. With it off, a fix still moves
+  your node on MeshTerm's own map, and nobody else sees where you are.
+- **A location that you set by hand does not stay.** The next fix replaces it. Switch the
+  GPS off first.
+
+### Naming the receiver
+
+MeshTerm knows the built-in port of some handhelds, and finds the receiver there with no
+configuration. The side port of M5Stack's Cardputer Zero is one (refer to
+[the Cardputer Zero manual](../devices/cardputer-zero.md#a-gps-on-the-side-port)).
+
+Name the port of each other receiver, such as one on a USB cable, in a `[gps]` table:
+
+```toml
+[gps]
+port = "/dev/ttyUSB0"
+baud = 9600
+```
+
+A port that you name always wins over the port that MeshTerm would find, because you know
+your hardware better than a table does. Most receivers send NMEA at 9600 baud, and
+M5Stack's send at 115200. If you give the wrong speed, MeshTerm opens the port and reads
+nothing.
+
+A receiver needs no driver and no library. MeshTerm reads the NMEA sentences that each GPS
+receiver with a serial port sends, and it ignores everything else on the port.
+
+### When MeshTerm will not read a receiver
+
+MeshTerm never opens a port that a software node already reads. A board whose radio is on
+the SPI bus runs such a node, and that node reads the GPS of its own board. Two readers on
+one port each get part of the sentences, so neither gets a fix.
+
+This is about **the radio that is connected now**, and not about the boards that your
+machine could carry. So a handheld whose radio slot is empty, or whose radio you reach over
+Bluetooth, can still use a receiver on its own port. When you connect to a radio on the SPI
+bus, MeshTerm gives the port back to it at once.
+
+M5Stack's Cardputer Zero is where this matters: its side port and the header that a Cap
+goes on are the same serial port, and each Cap LoRa carries a GPS. So while a Cap drives
+your radio, a receiver on the side port cannot work. MeshTerm writes one line in the log
+and leaves the port alone. Connect to a companion instead, with no Cap powered, and the
+side port is yours.
+
+The log also says when this machine has no receiver that MeshTerm knows, and what to write
+in `config.toml`.
+
+One reader MeshTerm cannot see is the standalone `meshterm-spi-bridge` service. It holds a
+radio all the time, in a process of its own, and you reach it over the network. MeshTerm
+cannot tell that connection from any other network companion. If you run the bridge on a
+board that has a GPS, do not point this feature at that board's GPS port.
+
+### What the log says about a port
+
+MeshTerm opens the port that you named, or the port of a board that it knows, whether or
+not a receiver is on it. So a port that opens proves nothing. Twenty seconds later,
+MeshTerm writes one line that says what the port gave:
+
+| The log says | What it means | What to do |
+| --- | --- | --- |
+| nothing answered | The port is live and empty | Check the cable and the receiver |
+| gave N bytes and no NMEA sentence | Something answered, and it is not a GPS at this speed | Correct `baud` in the `[gps]` table |
+| answers and has no fix yet | The receiver works, and the sky does not | Take it outside, with its antenna facing up |
+
+MeshTerm says nothing more once a fix arrives, because the location writes are the report.
+
 ## Adding a radio on the SPI bus
 
 Some boards put the LoRa chip directly on the SPI bus of the computer, with no firmware in

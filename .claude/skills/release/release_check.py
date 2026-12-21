@@ -13,14 +13,19 @@ It changes nothing. Every finding is a line a person acts on, not a gate that bl
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 INIT = ROOT / "meshterm" / "__init__.py"
 CHANGELOG = ROOT / "CHANGELOG.md"
+PYPROJECT = ROOT / "pyproject.toml"
+CONSTRAINTS = ROOT / "packaging" / "constraints.txt"
 SITE = ROOT.parent / "meshterm.net"
 
 OK, WARN, INFO = "ok  ", "warn", "    "
@@ -126,6 +131,88 @@ def report_ci() -> None:
         say(WARN, f"{len(unseen)} commit(s) here that CI has not run - push, or run the gates")
 
 
+def pypi_versions(name: str) -> list[str]:
+    """Every published version of one library, in the order that PyPI gives them.
+
+    An empty answer covers each way this can be unavailable: no network, a name PyPI does
+    not know, an answer that is not JSON. The caller says so and moves on, because a
+    preflight reports and never blocks.
+    """
+    try:
+        with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/json", timeout=15) as answer:
+            data = json.load(answer)
+    except (OSError, urllib.error.URLError, ValueError):
+        return []
+    return [version for version, files in data.get("releases", {}).items() if files]
+
+
+def project_ranges() -> dict:
+    """The range that ``pyproject.toml`` names for each runtime dependency, by name."""
+    try:
+        import tomllib
+        from packaging.requirements import Requirement
+        from packaging.utils import canonicalize_name
+    except ImportError:  # pragma: no cover - a Python or an environment without either
+        return {}
+    data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    found = {}
+    for raw in data.get("project", {}).get("dependencies", []):
+        req = Requirement(raw)
+        found[canonicalize_name(req.name)] = req.specifier
+    return found
+
+
+def report_pins() -> None:
+    """Say whether the pinned libraries of the frozen build are behind PyPI.
+
+    It raises no pin and changes no file. A new version of a library reaches a download
+    only after somebody has connected to a radio with it, because a Bluetooth break is
+    invisible to the tests: meshcore 2.3.24 killed every Bluetooth connect while the whole
+    suite stayed green (issue #51). Thus this is a report, and a radio is the gate.
+
+    Each line says what can be done with the news. A newer version **inside** the range of
+    ``pyproject.toml`` can be pinned once a radio has answered it. A newer version outside
+    that range needs the range moved first, which is the same hardware test and a change to
+    ``pyproject.toml`` as well.
+    """
+    if not CONSTRAINTS.exists():
+        say(WARN, "no packaging/constraints.txt: a build takes whatever pip resolves that day")
+        return
+    try:
+        from packaging.requirements import Requirement
+        from packaging.utils import canonicalize_name
+        from packaging.version import InvalidVersion, Version
+    except ImportError:  # pragma: no cover - an environment without the library
+        say(INFO, "the packaging library is absent, so the pins cannot be compared")
+        return
+
+    ranges = project_ranges()
+    for raw in CONSTRAINTS.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        req = Requirement(line)
+        pinned = Version(str(req.specifier).removeprefix("=="))
+        published = []
+        for version in pypi_versions(req.name):
+            try:
+                published.append(Version(version))
+            except InvalidVersion:
+                continue
+        if not published:
+            say(INFO, f"{req.name} {pinned}: PyPI did not answer")
+            continue
+        newer = sorted(v for v in published if v > pinned and not v.is_prerelease)
+        allowed = ranges.get(canonicalize_name(req.name))
+        inside = [v for v in newer if allowed is None or allowed.contains(v)]
+        if not newer:
+            say(OK, f"{req.name} {pinned} is the newest there is")
+        elif inside:
+            say(WARN, f"{req.name} {pinned} -> {inside[-1]} is newer and inside the range")
+        else:
+            say(INFO, f"{req.name} {pinned}: {newer[-1]} is newer, and outside the range")
+
+
 def main() -> int:
     """Print the report. Nothing here blocks; every line is for a person to act on."""
     version, tag = current_version(), latest_tag()
@@ -205,6 +292,9 @@ def main() -> int:
             # These go out with the release's site push, before the tag.
             for subject in git("log", "--format=%s", "origin/main..HEAD", repo=SITE).splitlines():
                 say(INFO, f"ahead: {subject}")
+
+    print("\nPinned libraries (packaging/constraints.txt, what each download is built with)")
+    report_pins()
 
     print("\nRun the gates before tagging:")
     print("      python -m pytest -q && ruff check . && ruff format --check .\n")
