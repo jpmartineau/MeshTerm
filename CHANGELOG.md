@@ -56,9 +56,10 @@ version.
   companion is not a MeshCore companion at all. Anybody who installed MeshTerm from source
   or with `pip` after 2026-12-09 met this on every Bluetooth radio. The downloaded
   programs of version 1.0.4 were built before that library came out, so they never had it.
-  MeshTerm now also names the highest version of the library that a radio has answered.
-  Thus a new version of it cannot break a build before we have tried it on hardware. Thank
-  you to **maxlover55**, who found this and who named the version that works.
+  MeshTerm now also names the oldest and the newest version of that library that a radio
+  has answered. Each downloaded program is built with the exact version that was tested.
+  Thus a new version of the library cannot reach you before somebody has tried it on a
+  radio. Thank you to **maxlover55**, who found this and who named the version that works.
 
 - **The older Cap LoRa868 of the Cardputer Zero connects without a profile of your own.**
   Version 1.0.0 taught MeshTerm to drive that Cap, which has no antenna switch and no

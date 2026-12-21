@@ -1,0 +1,37 @@
+# The libraries that a release of MeshTerm was built and tested with.
+#
+# `pyproject.toml` names a range for each library, because somebody who installs MeshTerm
+# with pip has other programs in the same environment, and a range lets their resolver do
+# its work. A build of the downloadable programs wants the opposite. It wants one exact
+# version of each library, written down, so that the programs of a release can be made
+# again, and so that a build never quietly differs from what was tested.
+#
+# The build of the installers reads this file (`.github/workflows/installers.yml`). CI
+# does not, on purpose: the tests resolve freely, so that they meet a new version of a
+# library early, while a release stays on the versions that a person proved.
+#
+# Only the libraries that MeshTerm names itself are here. What those libraries bring with
+# them is not pinned, because the five legs of the build (Windows, two Macs, and two Linux
+# machines) each resolve a set of their own, and a list made on one machine cannot speak
+# for the others. `tomli` is also absent: it is for Python 3.10 alone, and the build uses
+# Python 3.14.
+#
+# To refresh this file: install MeshTerm in an empty environment, run `pip freeze`, and
+# take the version of each library below. Then run the tests **and** connect to a radio
+# over Bluetooth before you commit the new versions. A Bluetooth break is invisible to the
+# tests. meshcore 2.3.24 changed a private method, every Bluetooth connect died, and the
+# whole suite stayed green (issue #51).
+#
+# Proven on 2026-12-20: the full test suite, and `meshterm info` over Bluetooth against a
+# Seeed Tracker T1000-E companion on firmware v1.17.1.
+
+meshcore==2.3.25
+bleak==3.1.0
+pycryptodome==4.8.0
+pyserial==3.5
+typer==0.29.5
+rich==15.0.0
+markdown-it-py==4.4.0
+prompt_toolkit==3.0.53
+segno==1.6.6
+tomli_w==1.2.0
