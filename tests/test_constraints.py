@@ -9,6 +9,7 @@ find it. These tests hold them together.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -27,9 +28,19 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _CONSTRAINTS = _REPO_ROOT / "packaging" / "constraints.txt"
 _INSTALLERS = _REPO_ROOT / ".github" / "workflows" / "installers.yml"
 
-#: The Python that `.github/workflows/installers.yml` freezes each program with. A
-#: dependency that this Python does not install (``tomli``) is not pinned, and must not be.
-_BUILD_PYTHON = "3.14"
+
+def build_python() -> str:
+    """The Python that `.github/workflows/installers.yml` freezes each program with.
+
+    It is read from the workflow and never written down twice. A dependency that this
+    Python does not install (``tomli``) is not pinned, and must not be, so a constant of
+    our own would decide that question from a version the build had stopped using.
+    """
+    found = re.findall(
+        r'^\s*python-version:\s*"([^"]+)"', _INSTALLERS.read_text(encoding="utf-8"), re.M
+    )
+    assert len(found) == 1, f"installers.yml names {len(found)} Python versions: {found}"
+    return found[0]
 
 
 def _pins() -> dict[str, Version]:
@@ -62,7 +73,8 @@ def _runtime_requirements() -> dict[str, Requirement]:
 
 def _applies(marker: Marker) -> bool:
     """Whether a marker holds for the Python of the build."""
-    return marker.evaluate({"python_version": _BUILD_PYTHON, "python_full_version": "3.14.0"})
+    version = build_python()
+    return marker.evaluate({"python_version": version, "python_full_version": f"{version}.0"})
 
 
 def test_every_pin_is_a_library_that_meshterm_asks_for() -> None:

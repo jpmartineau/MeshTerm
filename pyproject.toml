@@ -45,6 +45,12 @@ dependencies = [
     # version proven on hardware, and the ceiling is the newest. Move either end only
     # after a real connect over Bluetooth, and record the new version in
     # `packaging/constraints.txt`, which the build of the downloadable programs reads.
+    #
+    # The ceiling decides one more thing. `meshcore-cli` asks for `meshcore>=2.3.24`, so
+    # somebody who installs it and MeshTerm into the same environment can use only the
+    # versions that both allow, which today are 2.3.24 and 2.3.25. A ceiling that stands
+    # still for months closes that door. This is a second reason to move both ends soon
+    # after a radio has answered a new version, rather than to leave them where they are.
     "meshcore>=2.3.19,<2.3.26",
     "pycryptodome>=3.20", # AES/HMAC for decrypting overheard channel packets
     "pyserial>=3.5",      # serial-port enumeration for device discovery

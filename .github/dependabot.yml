@@ -8,6 +8,14 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      # Only a radio can approve this one, so no robot may raise it. meshcore changes
+      # private methods in a patch release and MeshTerm wraps one of them, so 2.3.24 killed
+      # every Bluetooth connect while the whole suite stayed green (issue #51). A test
+      # cannot see that break, and a Monday group PR would carry it in. The range in
+      # `pyproject.toml` and the pins in `packaging/constraints.txt` move together, by hand,
+      # after a real connect over Bluetooth. Refer to the release skill, section 1.
+      - dependency-name: meshcore
     groups:
       # One PR for the routine noise; anything major still arrives on its own so it
       # gets read on its own.
