@@ -222,11 +222,11 @@ def test_the_snapshot_folds_in_the_device_query_frame() -> None:
 
     ``ble_pin`` is only in the device-query payload, so the snapshot must read it.
     """
-    device = _InfoDevice({"name": "Homestead"}, {"ble_pin": 701307, "model": "T1000-E"})
+    device = _InfoDevice({"name": "Homestead"}, {"ble_pin": 123456, "model": "T1000-E"})
 
     snapshot = asyncio.run(build_snapshot(device))
 
-    assert snapshot["ble_pin"] == 701307
+    assert snapshot["ble_pin"] == 123456
     assert snapshot["model"] == "T1000-E"
     assert snapshot["name"] == "Homestead"
 
@@ -250,7 +250,7 @@ def test_the_device_pin_row_reads_the_firmware_s_own_name() -> None:
     """
     spec = get_spec("device_pin")
 
-    assert spec.getter({"ble_pin": 701307}) == 701307
+    assert spec.getter({"ble_pin": 123456}) == 123456
     assert spec.getter({"device_pin": 424242}) == 424242  # the getter accepts the canonical key
     assert spec.getter({}) is None  # an unknown value stays unknown
 

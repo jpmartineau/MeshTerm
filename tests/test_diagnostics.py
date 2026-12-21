@@ -468,7 +468,7 @@ def test_the_observation_span_is_absent_until_something_is_heard(tmp_path: Path)
 # --- anonymized -------------------------------------------------------------------------
 
 #: A Bluetooth address, in the words of a radio that failed to connect.
-_RADIO = "DA:C5:21:6B:7C:7C"
+_RADIO = "00:11:22:33:44:55"
 
 
 @pytest.fixture
@@ -507,7 +507,7 @@ def test_the_preference_masks_the_home_folder_and_the_radio(ctx: AppContext, hom
     assert values["anonymized"] is True
     assert values["config_dir"].name == ".meshterm"
     assert "j*********u" in str(values["config_dir"])
-    assert "DA:xx:xx:xx:7C:7C" in values["error"]
+    assert "00:xx:xx:xx:44:55" in values["error"]
     for face in (_plain(report), _machine(report), markdown_source(report)):
         assert "jpmartineau" not in face
         assert _RADIO not in face

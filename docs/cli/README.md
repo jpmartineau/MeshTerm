@@ -2369,7 +2369,7 @@ are not secrets, but they are about you and your machine: the home folder in
 | Detail | As it is | Masked |
 | --- | --- | --- |
 | The account name in a home folder | `C:\Users\jpmartineau` | `C:\Users\j*********u` |
-| A Bluetooth address | `DA:C5:21:6B:7C:7C` | `DA:xx:xx:xx:7C:7C` |
+| A Bluetooth address | `00:11:22:33:44:55` | `00:xx:xx:xx:44:55` |
 | An IPv4 address | `192.168.0.180` | `192.xxx.x.180` |
 | The name of a network companion | `meshcore.local` | `m******e.local` |
 
