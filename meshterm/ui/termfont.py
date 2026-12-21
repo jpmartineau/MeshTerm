@@ -34,7 +34,7 @@ cell, so even a probe of the cursor position sees nothing. Thus this is a proble
 out-of-band detection. MeshTerm identifies the terminal, reads its configuration, and
 matches the configured face against fonts that are known to have the powerline block.
 
-There are four sources of truth, in the order of confidence:
+There are five sources of truth, in the order of confidence:
 
 * **An explicit override.** ``MESHTERM_POWERLINE`` (``1``/``full``, ``core``,
   ``0``/``off``) always wins. It is the same gate pattern as ``MESHTERM_FULL_WIDTH``. The
@@ -47,6 +47,10 @@ There are four sources of truth, in the order of confidence:
   PicoCalc draws the two chevrons in two donor slots. Thus the paths are chips on both
   handhelds. MeshTerm does not probe: :data:`~meshterm.ui.fontset.FONTS` already says
   what each font can draw.
+* **The preference.** ``powerline`` (``auto``, ``full``, ``off``) is the decision of the
+  user that stays from one session to the next. ``full`` and ``off`` stop the font probe
+  below. This is necessary over SSH, where the font is on the far client. ``auto``
+  continues to the next step. The font of a handheld is a fact, thus it comes first.
 * **The configured font**, found for each terminal. The terminals are Windows Terminal
   (``WT_SESSION`` + ``WT_PROFILE_ID`` → the ``font.face`` of the profile in
   ``settings.json``), the integrated terminal of VS Code (``TERM_PROGRAM=vscode`` →
@@ -212,7 +216,8 @@ class PowerlineSupport:
     Attributes:
         level: :data:`FULL`, :data:`CORE`, :data:`NONE`, or :data:`UNKNOWN`.
         source: What decided the verdict. ``"env"`` is the override. ``"platform:<name>"``
-            is the font inventory of a handheld. ``"font:<terminal>"`` is a configured
+            is the font inventory of a handheld. ``"preference"`` is the ``powerline``
+            preference. ``"font:<terminal>"`` is a configured
             face that matched, or that definitely did not match. ``"renderer:<terminal>"``
             is a terminal that draws the glyphs itself. ``"ssh"`` is a font on the far
             client, which MeshTerm cannot know. ``"unknown"`` is all other cases.
@@ -627,6 +632,7 @@ def _powerline_support(
     cwd: Path | None = None,
     conhost_probe: Callable[[], str | None] = _conhost_face,
     handheld: tuple[str, frozenset[int]] | None = None,
+    preference: str = "auto",
 ) -> PowerlineSupport:
     """The verdict without the cache (refer to :func:`powerline_support` for the ladder).
 
@@ -638,6 +644,8 @@ def _powerline_support(
             parameter, so that tests can replace it).
         handheld: The name and the glyph inventory of the platform, where the font of
             a handheld itself draws the screen. ``None`` on a terminal.
+        preference: The value of the ``powerline`` preference: ``"auto"``, ``"full"``, or
+            ``"off"``. A value other than ``"auto"`` stops the font probe.
     """
     env = os.environ if environ is None else environ
     override = (env.get("MESHTERM_POWERLINE") or "").strip().lower()
@@ -650,6 +658,10 @@ def _powerline_support(
     if handheld is not None:
         name, inventory = handheld
         return PowerlineSupport(_inventory_coverage(inventory), f"platform:{name}")
+    if preference == "full":
+        return PowerlineSupport(FULL, "preference")
+    if preference == "off":
+        return PowerlineSupport(NONE, "preference")
 
     detected = detect_terminal_font(env, cwd=cwd, conhost_probe=conhost_probe)
     matched = match_recommended(detected.face) if detected else None
@@ -672,7 +684,10 @@ def powerline_support() -> PowerlineSupport:
     The ladder has these steps, in this order:
 
     * The ``MESHTERM_POWERLINE`` override.
-    * The own font inventory of a handheld platform.
+    * The own font inventory of a handheld platform. The font of the panel is a fact, and
+      not a probe, thus the preference does not change it.
+    * The ``powerline`` preference, when it is ``full`` or ``off``. This step is for the
+      user who knows the font when MeshTerm cannot read it, for example over SSH.
     * The configured font, matched against :data:`RECOMMENDED_FONTS`.
     * A renderer that draws the glyphs itself.
     * ``none`` (MeshTerm read the face, but there is no match and no fallback) or
@@ -685,7 +700,11 @@ def powerline_support() -> PowerlineSupport:
     Returns:
         The :class:`PowerlineSupport` verdict.
     """
-    return _powerline_support(os.environ, handheld=_HANDHELD_FONT)
+    from ..core.preferences import current as current_preferences
+
+    return _powerline_support(
+        os.environ, handheld=_HANDHELD_FONT, preference=current_preferences().powerline
+    )
 
 
 def powerline_enabled() -> bool:

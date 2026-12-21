@@ -38,5 +38,27 @@ MeshTerm offers to switch to that font instead. In each case, MeshTerm asks firs
 To keep the console that you have, turn all of this off. Go to Preferences → Display →
 Console setup.
 
+## Path chips over SSH
+
+MeshTerm draws the path of a message as powerline chips only when it knows that the font has
+the powerline glyphs. It reads the font from the settings of Windows Terminal, VS Code, or
+the Windows console. Over SSH, the font is on your own computer, and MeshTerm cannot read
+it. Thus MeshTerm draws plain arrows, and Diagnostics shows `powerline unknown (ssh)`.
+
+If your terminal uses a Nerd Font (for example MesloLGS NF), tell MeshTerm. Go to
+Preferences → Display → Powerline, and set it to `full`. The change applies at the next
+launch. Set it to `off` if the chips show as empty boxes. `auto` is the default, and it reads
+the font as before.
+
+For one run only, set the `MESHTERM_POWERLINE` environment variable (`full`, `core`, or
+`off`). It has priority over the preference:
+
+```bash
+MESHTERM_POWERLINE=full meshterm
+```
+
+Diagnostics shows where the decision came from: `powerline full (preference)` or
+`powerline full (env)`.
+
 [Configuring MeshTerm](configuration.md) tells where MeshTerm keeps its state, and how to
 point a trial run to another place.

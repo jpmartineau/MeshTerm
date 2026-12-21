@@ -48,6 +48,13 @@ version.
   [Configuring MeshTerm](docs/guide/configuration.md#a-gps-on-this-computer) and
   [the Cardputer Zero manual](docs/devices/cardputer-zero.md#a-gps-on-the-side-port).
 
+- **A Powerline preference, for path chips over SSH.** Over SSH, MeshTerm cannot read the
+  font of your terminal, so it drew plain arrows also when your font is a Nerd Font. Now you
+  can tell MeshTerm. Go to Preferences → Display → Powerline, and set `full` or `off`. `auto`
+  is the default, and it reads the font as before. The `MESHTERM_POWERLINE` environment
+  variable still has priority, for one run. Diagnostics shows the source of the decision, for
+  example `powerline full (preference)`. ([#46](https://github.com/jpmartineau/MeshTerm/issues/46))
+
 ### Fixed
 
 - **Bluetooth works again with the newest MeshCore library.** Version 2.3.24 of that
