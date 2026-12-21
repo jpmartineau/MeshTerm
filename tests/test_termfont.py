@@ -423,3 +423,30 @@ def test_identifying_the_host_never_raises() -> None:
     raise" prevents an unusual host from stopping the app.
     """
     assert _is_classic_console() in (True, False, None)
+
+
+def test_the_powerline_row_is_offered_only_where_a_terminal_owns_the_font() -> None:
+    """A handheld paints its own console, so the preference cannot act there.
+
+    ``_powerline_support`` reads the font of a handheld before it reads the preference,
+    because that font is a fact and the inventory of its glyphs is known. A row on the
+    PicoCalc or the Cardputer Zero would therefore ask a question that MeshTerm already
+    answered, and its help text names SSH, which neither handheld does.
+
+    The key stays in the registry on every platform. Thus a file written on a desktop
+    still parses on a handheld, and the handheld gives the value back unchanged.
+    """
+    from meshterm.core.preferences import Preferences, by_group, get_spec
+
+    spec = get_spec("powerline")
+    assert spec.offered_on("regular") is True
+    assert spec.offered_on("picocalc-lyra") is False
+    assert spec.offered_on("cardputer-zero") is False
+
+    drawn = {s.key for _, specs in by_group("picocalc-lyra") for s in specs}
+    assert "powerline" not in drawn
+    assert "powerline" in {s.key for _, specs in by_group("regular") for s in specs}
+
+    prefs = Preferences()
+    prefs.set("powerline", "full")
+    assert prefs.get("powerline") == "full"

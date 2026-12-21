@@ -317,6 +317,15 @@ _POWERLINE_CHOICES: dict[str, str] = {
     "off": "off",
 }
 
+#: The platforms whose font belongs to the terminal, and not to MeshTerm
+#: (:attr:`~meshterm.platforms.Platform.font` is empty). The Preferences page offers
+#: ``powerline`` only there. A handheld paints its own console with a font whose glyphs
+#: MeshTerm counted, so the verdict there is a fact and the preference cannot change it
+#: (:func:`meshterm.ui.termfont.powerline_support` reads the handheld font before it reads
+#: this value). The set is derived, so a future platform that brings its own font drops the
+#: row by naming that font, and nobody must remember this line.
+_TERMINAL_FONT_PLATFORMS: frozenset[str] = frozenset(p.name for p in ALL_PLATFORMS if not p.font)
+
 #: What MeshTerm can offer when it starts in a console that cannot draw it. MeshTerm reads
 #: this value only on the classic Windows console. That console is the only host with no
 #: font fallback of its own.
@@ -941,6 +950,7 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         # MeshTerm reads the verdict one time for each session, thus the next launch.
         default="auto",
         choices=_POWERLINE_CHOICES,
+        platforms=_TERMINAL_FONT_PLATFORMS,
         relaunch=True,
     ),
     PrefSpec(

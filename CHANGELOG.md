@@ -53,7 +53,9 @@ version.
   can tell MeshTerm. Go to Preferences → Display → Powerline, and set `full` or `off`. `auto`
   is the default, and it reads the font as before. The `MESHTERM_POWERLINE` environment
   variable still has priority, for one run. Diagnostics shows the source of the decision, for
-  example `powerline full (preference)`. ([#46](https://github.com/jpmartineau/MeshTerm/issues/46))
+  example `powerline full (preference)`. The row is not on the PicoCalc or the Cardputer
+  Zero. MeshTerm draws the console of those two with a font of its own, so it already knows
+  what they can draw. ([#46](https://github.com/jpmartineau/MeshTerm/issues/46))
 
 ### Fixed
 
