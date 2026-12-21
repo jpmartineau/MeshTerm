@@ -50,6 +50,16 @@ version.
 
 ### Fixed
 
+- **Bluetooth works again with the newest MeshCore library.** Version 2.3.24 of that
+  library changed how it writes to a radio, and MeshTerm did not follow the change. The
+  link opened, no command ever left your computer, and MeshTerm reported that your
+  companion is not a MeshCore companion at all. Anybody who installed MeshTerm from source
+  or with `pip` after 2026-12-09 met this on every Bluetooth radio. The downloaded
+  programs of version 1.0.4 were built before that library came out, so they never had it.
+  MeshTerm now also names the highest version of the library that a radio has answered.
+  Thus a new version of it cannot break a build before we have tried it on hardware. Thank
+  you to **maxlover55**, who found this and who named the version that works.
+
 - **The older Cap LoRa868 of the Cardputer Zero connects without a profile of your own.**
   Version 1.0.0 taught MeshTerm to drive that Cap, which has no antenna switch and no
   switch chip at I2C address `0x43`. It was not enough. MeshTerm asked that address what

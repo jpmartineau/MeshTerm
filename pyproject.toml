@@ -38,7 +38,11 @@ classifiers = [
 ]
 
 dependencies = [
-    "meshcore>=2.3",     # companion-device protocol (serial/BLE/TCP)
+    # Companion-device protocol (serial/BLE/TCP). The highest version is one that a
+    # Bluetooth radio answered, and not a guess. meshcore changes private methods in a
+    # patch release, and MeshTerm wraps one of them, so 2.3.24 killed every Bluetooth
+    # connect (issue #51). Raise this ceiling only after a real connect over Bluetooth.
+    "meshcore>=2.3,<2.3.26",
     "pycryptodome>=3.20", # AES/HMAC for decrypting overheard channel packets
     "pyserial>=3.5",      # serial-port enumeration for device discovery
     "bleak>=0.22",        # Bluetooth LE scanning + companion connection

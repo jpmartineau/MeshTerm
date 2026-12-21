@@ -1136,6 +1136,17 @@ def _record_write_refusals(connection) -> _WriteRefusals:  # noqa: ANN001
     :meth:`MeshCoreDevice._connect_owned_ble` raises the stored refusal when the handshake
     returned empty. Both firmwares then use the same pairing path.
 
+    ``_write_locked`` is private to meshcore, and meshcore changed its arguments in a patch
+    release. Version 2.3.23 took ``(data)``. Version 2.3.24 takes
+    ``(client, characteristic, session, data)``. Thus this wrapper names no argument of its
+    own: it passes on what it is given, and it gives back what the write gave back. The
+    returned value matters, because ``send`` reads it as the answer to "was it written".
+
+    A wrapper that named the arguments of one version broke every Bluetooth connect on the
+    other. Each write raised ``TypeError``, ``send`` caught it and returned ``False``, the
+    handshake stayed empty, and the user read "not a MeshCore companion" about a healthy
+    radio on an open link (issue #51).
+
     Args:
         connection: The ``meshcore.BLEConnection`` that will connect.
 
@@ -1147,9 +1158,9 @@ def _record_write_refusals(connection) -> _WriteRefusals:  # noqa: ANN001
     if write is None:  # a meshcore without the hook: the handshake operates as before
         return seen
 
-    async def _write_locked(data) -> None:  # noqa: ANN001 - bytes-like, as meshcore sends
+    async def _write_locked(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202 - meshcore's own
         try:
-            await write(data)
+            return await write(*args, **kwargs)
         except Exception as exc:
             seen.append(exc)
             raise
