@@ -7,7 +7,11 @@ display's own size (320×170). The image is exactly what the app wrote, pixel fo
 there is no window, no frame, and no scale. This is the image that M5Stack's app store asks
 for as a screenshot.
 
-    python scripts/cardputer-zero/screenshot.py --host pi@cardputer.local menu.png
+    python scripts/cardputer-zero/screenshot.py menu.png
+
+The Cardputer comes from `.dev.env` at the root of the repository (the
+`DEV_CARDPUTER_*` keys). ``--host`` and ``-i`` win over it, and are how another
+person without that file names a device.
 
 The script reads the size, the stride, and the depth of the framebuffer from sysfs. Thus it
 does not assume the layout. It reads only the framebuffer. It does not press a key, and the
@@ -25,6 +29,8 @@ import subprocess
 import sys
 import zlib
 from pathlib import Path
+
+import _dev_env
 
 #: The program that runs on the Cardputer: the geometry from sysfs on the first line, then
 #: the raw bytes of the visible part of the framebuffer.
@@ -75,10 +81,26 @@ def main() -> int:
     """Read the framebuffer over SSH, and write the PNG."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output", type=Path, help="the PNG file to write")
-    parser.add_argument("--host", required=True, help="the Cardputer, as user@host for ssh")
-    parser.add_argument("-i", "--identity", help="the private key for ssh")
+    env = _dev_env.load_env()
+    parser.add_argument(
+        "--host",
+        default=_dev_env.target(env),
+        help="the Cardputer, as user@host for ssh (default: the one in .dev.env)",
+    )
+    parser.add_argument(
+        "-i",
+        "--identity",
+        default=_dev_env.identity(env),
+        help="the private key for ssh (default: the one in .dev.env)",
+    )
     parser.add_argument("--fb", default="/dev/fb0", help="the framebuffer (default /dev/fb0)")
     args = parser.parse_args()
+    if not args.host:
+        sys.stderr.write(
+            "screenshot: no Cardputer. Give --host user@host, or put\n"
+            "DEV_CARDPUTER_HOST and DEV_CARDPUTER_USER in .dev.env.\n"
+        )
+        return 2
 
     command = ["ssh", "-o", "BatchMode=yes"]
     if args.identity:

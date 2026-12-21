@@ -166,6 +166,9 @@ text for you, into the app that has the display:
 python scripts/cardputer-zero/type-text.py --host pi@cardputer.local
 ```
 
+Put your own login and your own device name in place of `pi@cardputer.local`. Add
+`-i ~/.ssh/your_key` if your key is not the one that SSH tries first.
+
 1. On the Cardputer, open the field that you want to fill.
 2. Run the command above on your computer.
 3. Paste the text when the tool asks for it, and press Enter. The tool does not show your

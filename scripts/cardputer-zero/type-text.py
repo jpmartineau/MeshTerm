@@ -8,7 +8,11 @@ for you. It writes key events into the keyboard device of the Cardputer. Thus th
 that has the screen (the launcher, MeshTerm, or any app of M5) gets the keys in the same
 way as if a person typed them.
 
-    python scripts/cardputer-zero/type-text.py --host pi@cardputer.local -i ~/.ssh/id_ed25519
+    python scripts/cardputer-zero/type-text.py
+
+The Cardputer comes from `.dev.env` at the root of the repository (the
+`DEV_CARDPUTER_*` keys). ``--host`` and ``-i`` win over it, and are how another
+person without that file names a device.
 
 The script asks for the text and hides what you type. Paste the text, then press Enter. A
 secret never shows on the screen. It never enters your shell history. It never appears on a
@@ -33,6 +37,8 @@ import json
 import os
 import subprocess
 import sys
+
+import _dev_env
 
 #: The event device of the keyboard, in the place that the launcher gives.
 KEYBOARD = "/dev/input/by-path/platform-3f804000.i2c-event"
@@ -112,15 +118,28 @@ def read_text(show: bool) -> str:
 def main() -> int:
     """Read the text, then type it on the Cardputer over SSH."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    env = _dev_env.load_env()
     parser.add_argument(
         "--host",
-        default=os.environ.get("CARDPUTER_HOST", "pi@cardputer.local"),
-        help="user@host of the Cardputer (default: $CARDPUTER_HOST, else pi@cardputer.local)",
+        default=_dev_env.target(env),
+        help="user@host of the Cardputer (default: the one in .dev.env)",
     )
-    parser.add_argument("-i", dest="identity", help="SSH private key to log in with")
+    parser.add_argument(
+        "-i",
+        dest="identity",
+        default=_dev_env.identity(env),
+        help="SSH private key to log in with (default: the one in .dev.env)",
+    )
     parser.add_argument("--enter", action="store_true", help="press Enter after the text")
     parser.add_argument("--show", action="store_true", help="show the text as you type it")
     args = parser.parse_args()
+    if not args.host:
+        print(
+            "type-text: no Cardputer. Give --host user@host, or put "
+            "DEV_CARDPUTER_HOST and DEV_CARDPUTER_USER in .dev.env.",
+            file=sys.stderr,
+        )
+        return 2
 
     text = read_text(args.show)
     if not text:
