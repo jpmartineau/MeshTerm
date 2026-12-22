@@ -275,10 +275,12 @@ def test_the_histogram_names_the_step_of_our_own_radio() -> None:
     text = _strip_ansi(hash_widths_screen([_width_row("Mathilde", 3)], ours=3).render_body(72))
 
     assert "3 bytes  ·  ours" in text
-    # Each width has a step, also a width that no node uses: an absent step cannot answer
-    # the question "is anybody still on one byte?".
-    for words in ("1 byte", "2 bytes", "4 bytes"):
+    # A width under the widest in use has a step even where no node uses it: an absent step
+    # cannot answer the question "is anybody still on one byte?". A width above it has none
+    # (refer to :func:`~meshterm.ui.hashwidths_screen._steps`).
+    for words in ("1 byte", "2 bytes"):
         assert words in text
+    assert "4 bytes" not in text
 
 
 def test_a_mesh_above_our_width_blames_our_own_radio() -> None:
@@ -449,3 +451,36 @@ def test_the_title_leaves_room_for_the_way_out_on_the_picocalc() -> None:
         assert _strip_ansi([bar]).endswith("Esc back"), f"the way out was lost: {bar!r}"
     finally:
         set_platform(REGULAR)
+
+
+def test_the_histogram_drops_a_width_above_the_widest_in_use() -> None:
+    """A step of zero under the top answers a question. One above it answers nothing.
+
+    ``1 byte  0`` says that nobody is behind any more, which is what the reader came to
+    find out, so the step stays. ``4 bytes  0`` says that nobody has moved to four bytes,
+    which the steps under it already say, so the row is a line of the screen that states
+    nothing and it goes.
+    """
+    from meshterm.ui.hashwidths_screen import hash_widths_screen
+
+    on_three = [_width_row("Mathilde", 3), _width_row("Olivier.T", 3)]
+    text = _strip_ansi(hash_widths_screen(on_three, ours=3).render_body(72))
+    assert "1 byte" in text  # nobody is behind, and that is worth a step
+    assert "2 bytes" in text
+    assert "3 bytes" in text
+    assert "4 bytes" not in text
+
+    # One node on four bytes brings the step back, with each width under it.
+    text = _strip_ansi(
+        hash_widths_screen([*on_three, _width_row("Ahead", 4)], ours=3).render_body(72)
+    )
+    assert "4 bytes" in text
+
+
+def test_our_own_width_is_always_a_step_of_the_histogram() -> None:
+    """The page says where we sit, so our width is a step even where no node carries it."""
+    from meshterm.ui.hashwidths_screen import hash_widths_screen
+
+    rows = [_width_row("Mathilde", 1), _width_row("Olivier.T", 1)]
+    text = _strip_ansi(hash_widths_screen(rows, ours=4).render_body(72))
+    assert "4 bytes  ·  ours" in text

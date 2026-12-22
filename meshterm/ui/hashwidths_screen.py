@@ -6,10 +6,10 @@ writes it from its own setting (refer to :mod:`~meshterm.services.hash_widths`).
 must agree about that width, and this page is where the user reads the agreement:
 
 * **All widths** is on top, as the histogram of the Clock drift page is: one step for each
-  of the four widths that the two-bit field can hold, with the count of the nodes on it and
-  a bar. The step of our own radio is named, so the page says where we sit before it says
-  anything about anybody else. One glance answers *what does this mesh use*, which is the
-  question that makes any single node right or wrong.
+  width in use, with the count of the nodes on it and a bar. The step of our own radio is
+  named, so the page says where we sit before it says anything about anybody else. One
+  glance answers *what does this mesh use*, which is the question that makes any single
+  node right or wrong.
 * **One section for each width**, in order, narrowest first. The heading says the width and
   how it compares to ours (``1 byte · narrower than us``), because the width alone is only
   a number. Enter opens the node page of a row.
@@ -56,9 +56,8 @@ if TYPE_CHECKING:
     from ..core.models import Contact
 
 #: The widths that the field can hold. It is two bits, and the width is the value plus one
-#: (refer to :data:`~meshterm.core.device_config._PATH_HASH_CHOICES`). The page lists each
-#: one, also a width that no node uses: a step with no bar is the answer to "is anybody
-#: still on one byte?", and an absent step is not.
+#: (refer to :data:`~meshterm.core.device_config._PATH_HASH_CHOICES`). The histogram draws
+#: a step for each of them up to the widest that something uses (refer to :func:`_steps`).
 WIDTHS: tuple[int, ...] = (1, 2, 3, 4)
 
 #: The cells of the label lane of the histogram (``3 bytes · ours``).
@@ -127,6 +126,27 @@ def compare_words(width: int, ours: int) -> str:
 def counts(rows: Sequence[WidthRow]) -> list[tuple[int, int]]:
     """The number of nodes on each width of :data:`WIDTHS`, narrowest first."""
     return [(width, sum(1 for row in rows if row.width == width)) for width in WIDTHS]
+
+
+def _steps(counted: Sequence[tuple[int, int]], ours: int) -> list[tuple[int, int]]:
+    """The steps of the histogram: each width up to the widest that something uses.
+
+    A step of zero is kept **under** that top, because it answers a question that the user
+    came with. "Is anybody still on one byte?" is answered by ``1 byte  0``, and an absent
+    step answers nothing. A step of zero **above** it answers no question: nobody has moved
+    to four bytes yet, which the three steps under it already say, so the row is a line of
+    the screen that states nothing. Our own width is always a step, even where no node
+    carries it, because saying where we sit is one of the jobs of the page.
+
+    Args:
+        counted: The tally of each width of :data:`WIDTHS`, from :func:`counts`.
+        ours: The width of our own radio, 0 when it could not be read.
+
+    Returns:
+        The steps to draw, narrowest first.
+    """
+    top = max([width for width, count in counted if count] + [ours, WIDTHS[0]])
+    return [(width, count) for width, count in counted if width <= top]
 
 
 def own_width_note(rows: Sequence[WidthRow], ours: int) -> str | None:
@@ -240,10 +260,11 @@ def hash_widths_screen(
     # The histogram is on top: the shape of all the widths, before the lists of single
     # nodes. It is a lead block, so it sits above the column header of the table.
     counted = counts(rows)
-    peak = max((count for _width, count in counted), default=0) or 1
+    steps = _steps(counted, ours)
+    peak = max((count for _width, count in steps), default=0) or 1
     lead.append(section_heading("All widths"))
     lead.append(Separator(lambda _w: _histogram_header(peak)))
-    for width, count in counted:
+    for width, count in steps:
         lead.append(Separator(lambda w, b=width, c=count: _bar_row(b, c, peak, ours, w)))
 
     sections = []
