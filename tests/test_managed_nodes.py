@@ -133,9 +133,9 @@ def test_the_mark_column_holds_the_padlock_and_the_key() -> None:
         ContactRow(value=3, name="Both", locked=True, managed=True),
     ]
     width = _lock_lane_width(rows)
-    assert _lock_cell(rows[0], width).strip() == ""
-    assert _lock_cell(rows[1], width).strip() == glyph(MANAGED_ICON)
-    assert _lock_cell(rows[2], width).strip() == glyph(LOCK_ICON) + glyph(MANAGED_ICON)
+    assert _lock_cell(rows[0], width).plain.strip() == ""
+    assert _lock_cell(rows[1], width).plain.strip() == glyph(MANAGED_ICON)
+    assert _lock_cell(rows[2], width).plain.strip() == glyph(LOCK_ICON) + glyph(MANAGED_ICON)
     assert _lock_lane_width(rows[:1]) == 0  # no marks, no cells
 
 

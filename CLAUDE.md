@@ -555,7 +555,7 @@ the colophon, and the live `{version}` placeholders are in
 - Concept icons: 📡 advert · 🕒 clock/sync · 🔄 reboot · 💾 backup/archive (the sweep row, `Archive contact`, and an archived contact's chip) · 📂 restore/unarchive ·
   🔑 channel/credential key · 🔐 identity/auth secret ·
   🔒 lock (a locked contact, a private channel) · 🔓 unlock · 🗑 clear/delete · ✎ compose/edit ·
-  ⚙ parameter · `#` count · ▶ run · ⚡ explore/probe · ★ best/winner · ⭐ watch ·
+  ⚙ parameter · 📏 hash width (the Hash widths page) · `#` count · ▶ run · ⚡ explore/probe · ★ best/winner · ⭐ watch ·
   📤 send now · 📨 courier/queue · 💬 chat · 🔔 notify · 🔕 mute (a *channel's*
   notifications off) · 🙊 a muted *node* (Contacts mark, node page row) ·
   🔊 sounds on · 🔇 sounds muted (header, menu row) ·

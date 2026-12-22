@@ -71,6 +71,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ..core.mutes import Mutes, muted_entries, node_muted
+from ..services import hash_widths
+from ..services.hash_widths import HashWidths
 from .archived_screen import open_archived
 from .contactlist import CONTACTS_LANES, ContactListScreen, ContactRow
 from .locked_screen import open_locked
@@ -158,6 +160,7 @@ class ContactsScreen(ContactListScreen):
         managed: frozenset[str] = frozenset(),
         places: PlaceService | None = None,
         mutes: Mutes | None = None,
+        widths: HashWidths | None = None,
     ) -> None:
         """Create the contacts screen over contact data that MeshTerm already got.
 
@@ -211,6 +214,10 @@ class ContactsScreen(ContactListScreen):
                 :data:`~meshterm.ui.marks.MUTED_ICON`). The screen reads the store at each
                 rebuild of its rows, so a mute set on a node page shows as soon as the page
                 closes. With ``None``, no row is marked.
+            widths: How many bytes of a key each node routes on, and how many we route on
+                (refer to :mod:`~meshterm.services.hash_widths`). A contact under our own
+                width has the ``⚠`` last in its mark column. With ``None``, no row is
+                marked.
         """
         self._self_name, self._self_key = self_name, self_key
         self._locator = locator
@@ -218,6 +225,7 @@ class ContactsScreen(ContactListScreen):
         self._locked = locked
         self._managed = managed
         self._mutes = mutes
+        self._widths = widths
         self._contacts, self._counts = contacts, counts
         rows = self._contact_rows_for(locked)
         # The maintenance actions close the list, after each contact, for each sort. A typed
@@ -311,6 +319,8 @@ class ContactsScreen(ContactListScreen):
                     # Read live from the store, and not from a set given at build time, so
                     # that a mute set on a node page shows when that page closes.
                     muted=node_muted(self._mutes, c.public_key or c.key_prefix, c.name),
+                    narrow=self._widths is not None
+                    and self._widths.narrow(c.public_key or c.key_prefix),
                 )
             )
         return rows
@@ -458,6 +468,10 @@ async def open_contacts(
         raise RuntimeError("the interactive contacts list is only available in the menu")
     session = ctx.ui.session
     locator = await Locator.gather(ctx)
+    # How many bytes of a key each contact routes on, against our own width. A contact
+    # under it has the warn mark in its mark column (refer to
+    # :mod:`~meshterm.services.hash_widths`).
+    widths = await hash_widths.load(ctx)
 
     def build() -> ContactsScreen:
         """The screen over the current contacts, with the live archived count on its tail."""
@@ -478,6 +492,7 @@ async def open_contacts(
             managed=managed_keys(ctx, contacts),
             places=getattr(ctx, "places", None),
             mutes=getattr(ctx, "mute_store", None),
+            widths=widths,
         )
 
     screen = build()

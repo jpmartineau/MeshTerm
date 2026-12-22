@@ -887,6 +887,7 @@ _GLYPH_MAP: dict[str, str] = {
     "🎧": "≈",   # monitor: listening to the waveform
     "🗼": "▲",   # repeater admin: the repeater mark itself
     "📌": "■",   # rooms: the room server mark itself
+    "📏": "↔",   # hash widths: the span that a measure covers
     "🔌": "~",   # serial port: the cable
     "📍": "╨",   # a radio on the SPI bus of the host: the antenna on its board
     "🔖": "╬",   # region/scope: the label of a flood. It is the grid square of an area

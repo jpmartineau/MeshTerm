@@ -234,7 +234,14 @@ def test_main_menu_sections_answer_the_menus_own_question() -> None:
     assert list(sections) == _CATEGORY_ORDER  # all_tools already sorts them in this order
     assert sections == {
         "Message": ["chat", "channels", "rooms", "courier", "contacts"],
-        "Watch": ["dashboard", "livefeed", "watchtower", "clocks", "timemachine"],
+        "Watch": [
+            "dashboard",
+            "livefeed",
+            "watchtower",
+            "clocks",
+            "hashwidths",
+            "timemachine",
+        ],
         "Explore": ["map", "walk", "trace", "trace-path", "outbound", "records"],
         "This node": ["info", "config", "advert"],
         "Managed nodes": ["repeater-admin", "tx-optimize", "forget-admin-passwords"],

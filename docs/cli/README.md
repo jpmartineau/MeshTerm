@@ -1169,6 +1169,65 @@ The command returns `5` and `[]` when the window has no sample.
 
 ---
 
+#### `meshterm hashwidths`
+
+How many bytes of a key each node routes on. The command reads the database. It needs a
+device only to learn the width of your own radio, and it never transmits.
+
+Every MeshCore packet header declares a **path-hash width**: the number of bytes of a
+public key that the relays of the mesh address each other by. The node that starts a
+packet writes the field from its own setting. A mesh must agree about that width. One
+byte gives 256 values for all the nodes in radio range of each other, so two of them share
+a hash often, and then a relay cannot tell which of them a route means. Areas that grew
+past that limit moved to two bytes or three. A node that stayed behind is the node whose
+routes go wrong, and nothing on its own screen says so. This listing tells you which
+owners to tell.
+
+Only an **advert** can say what a node uses. An advert names the node that sent it, and
+each other packet is relayed by nodes that did not write the field. A node that MeshTerm
+never heard advertise is not in the listing.
+
+```console
+$ meshterm --demo hashwidths
+ours      3
+nodes     40
+narrower  6
+
+NAME             TYPE         HASH    BYTES  NARROW  HEARD
+Mobile Node      companion    b216ae      1  yes        3h
+Olivier.T        companion    335bb8      1  yes        2d
+T1000-E          companion    4c111f      1  yes       13h
+Wio Tracker      companion    a09028      1  yes        1d
+Raphaël          companion    0b9fb3      2  yes        3h
+Steve K.         companion    220c44      2  yes       24m
+Ahuntsic         repeater     055686      3  no         6h
+```
+
+The three lines above the table are about **your** radio: `ours` is the width that it
+uses, `nodes` is how many other nodes are in the table, and `narrower` is how many of them
+are under your width. Your own node is not a row, because a radio never hears itself.
+
+`BYTES` is the width of the node. `NARROW` is `yes` when that width is under yours.
+`HEARD` is how long ago MeshTerm last heard the node. With no device, `ours` is empty and
+`NARROW` is `no` on each row: MeshTerm has nothing to compare against, so it makes no
+claim.
+
+**`--json`** is an object with your own widths, then an array of rows.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `ours_bytes` | integer \| null | The width that your own radio uses. `null` with no device. |
+| `nodes` | integer | The number of rows in the listing. |
+| `narrower` | integer | How many of them are under your own width. |
+| `node` | object | The `node` shape. |
+| `width_bytes` | integer | The width of the node, 1 to 4. |
+| `narrower` | boolean | `true` when the width of the node is under your own. |
+| `last_seen` | timestamp \| null | When MeshTerm last heard the node. `null` is the `never` of the plain face. |
+
+The command returns `5` and `[]` when no stored advert carries a width.
+
+---
+
 ### Messaging
 
 #### `meshterm chat`

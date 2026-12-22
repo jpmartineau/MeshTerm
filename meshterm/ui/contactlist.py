@@ -55,7 +55,14 @@ from typing import TYPE_CHECKING, Any
 from rich.cells import cell_len
 from rich.text import Text
 
-from .marks import LOCK_ICON, MANAGED_ICON, MUTED_ICON, SELF_MARK, UNKNOWN_MARK
+from .marks import (
+    LOCK_ICON,
+    MANAGED_ICON,
+    MUTED_ICON,
+    NARROW_HASH_MARK,
+    SELF_MARK,
+    UNKNOWN_MARK,
+)
 from .menus import fit_cells
 from .theme import glyph, name_style, snr_style
 from .tui.select import Choice, SelectScreen, Separator
@@ -228,15 +235,21 @@ ARCHIVED_LANES: tuple[ContactLane, ...] = (PLACE_LANE, ARCHIVED_LANE)
 def _row_marks(row: ContactRow) -> str:
     """The marks of a row before its type glyph, in one fixed order.
 
-    The padlock of a locked contact, the key of a managed node, then the ``🙊`` of a muted
-    node. The order never changes with the row, so the marks of a list stand in columns that
-    the eye can read down. A muted contact can also be locked (JP, 2026-12-03): the two say
-    different things about the same node, and both marks are drawn.
+    The padlock of a locked contact, the key of a managed node, the ``🙊`` of a muted
+    node, then the ``⚠`` of a node that routes on fewer bytes of a key than we do. The order
+    never changes with the row, so the marks of a list stand in columns that the eye can
+    read down. None of them excludes another (JP, 2026-12-03 for the mute, 2026-12-22 for
+    the width): each says a different thing about the same node, and each is drawn.
+
+    The width is last, because it is the one mark that the user did not set. The three
+    before it are states that the user chose for this contact, and a glance down the column
+    reads them as a group.
     """
     return (
         (glyph(LOCK_ICON) if row.locked else "")
         + (glyph(MANAGED_ICON) if row.managed else "")
         + (glyph(MUTED_ICON) if row.muted else "")
+        + (NARROW_HASH_MARK if row.narrow else "")
     )
 
 
@@ -244,7 +257,8 @@ def _lock_lane_width(rows: list[ContactRow]) -> int:
     """The width of the mark column in cells: the widest marks of a row and a gap, or ``0``.
 
     The column is on the left of the type glyph. It holds the padlock of a locked contact,
-    the key of a managed node, and the ``🙊`` of a muted node (:func:`_row_marks`). It is
+    the key of a managed node, the ``🙊`` of a muted node, and the ``⚠`` of a narrow hash
+    (:func:`_row_marks`). It is
     there only while a row has a mark, so a list with no marks uses no cells for it. On the
     53 cells of the PicoCalc, those cells are for a name.
     """
@@ -252,12 +266,22 @@ def _lock_lane_width(rows: list[ContactRow]) -> int:
     return widest + 1 if widest else 0
 
 
-def _lock_cell(row: ContactRow, lock_w: int) -> str:
-    """The mark column of a row: its marks and the gap, or else blanks."""
+def _lock_cell(row: ContactRow, lock_w: int) -> Text:
+    """The mark column of a row: its marks and the gap, or else blanks.
+
+    The three marks that the user sets are emoji, which carry their own colour. The ``⚠``
+    of a narrow hash is a text mark, so the cell gives it the ``warn`` style, as each other
+    surface draws that mark in. The row highlight leaves it alone: the fold to the cursor
+    white takes the hue of a *name*, and never a colour that says something about a value.
+    """
     if not lock_w:
-        return ""
+        return Text()
     marks = _row_marks(row)
-    return marks + " " * (lock_w - cell_len(marks))
+    text = Text(marks.removesuffix(NARROW_HASH_MARK))
+    if row.narrow:
+        text.append(NARROW_HASH_MARK, style="warn")
+    text.append(" " * (lock_w - cell_len(marks)))
+    return text
 
 
 #: The muted ``(you)`` tag on the lane of our node (refer to :func:`_lane`). Its width is part
@@ -409,6 +433,10 @@ class ContactRow:
             :class:`~meshterm.core.mute_store.MuteStore`). The ``🙊`` then goes in the same
             column, after the two marks above. A muted node can be locked as well, so the
             row can carry both.
+        narrow: Whether the node routes on fewer bytes of a key than our own node does
+            (refer to :mod:`~meshterm.services.hash_widths`). The ``⚠`` then goes last in
+            the same column. It is not exclusive with any mark above it: a locked, managed,
+            muted node can route narrow as well.
         unknown: Whether nothing can place this node: it is not a contact of the device,
             and no stored advert names it. The row then starts with the ``○`` unknown mark
             in place of a type mark, because a type mark would be a claim about a node
@@ -435,6 +463,7 @@ class ContactRow:
     locked: bool = False
     managed: bool = False
     muted: bool = False
+    narrow: bool = False
     unknown: bool = False
     you: bool = False
 
@@ -642,7 +671,8 @@ def _lane(
     mark, mark_style = (
         UNKNOWN_MARK if row.unknown else NODE_GLYPHS.get(row.node_type, DEFAULT_GLYPH)
     )
-    text = Text(_lock_cell(row, lock_w), no_wrap=True, overflow="ellipsis")
+    text = Text(no_wrap=True, overflow="ellipsis")
+    text.append_text(_lock_cell(row, lock_w))
     text.append(mark, style=mark_style)
     text.append(" ")
     text.append(

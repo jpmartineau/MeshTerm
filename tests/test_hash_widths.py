@@ -206,3 +206,107 @@ def test_the_messages_list_marks_the_author_of_its_preview(powerline) -> None:
         assert NARROW_HASH_MARK not in _preview_text(wide, key_of, widths=widths).plain
         # With no widths at hand (no device), the list reads exactly as it did before.
         assert NARROW_HASH_MARK not in _preview_text(narrow, key_of).plain
+
+
+def test_the_contacts_list_marks_a_narrow_contact_last_in_its_column() -> None:
+    """None of the four marks excludes another: each says a different thing about one node."""
+    from meshterm.ui.contactlist import ContactRow, _row_marks
+    from meshterm.ui.marks import LOCK_ICON, MANAGED_ICON, MUTED_ICON, NARROW_HASH_MARK
+
+    plain_row = ContactRow(value=1, name="Mathilde")
+    narrow_row = ContactRow(value=2, name="Olivier.T", narrow=True)
+    every = ContactRow(value=3, name="Steve K.", locked=True, managed=True, muted=True, narrow=True)
+
+    assert _row_marks(plain_row) == ""
+    assert _row_marks(narrow_row) == NARROW_HASH_MARK
+    assert _row_marks(every).endswith(NARROW_HASH_MARK)
+    assert [c in _row_marks(every) for c in (LOCK_ICON, MANAGED_ICON, MUTED_ICON)] == [True] * 3
+
+
+def test_the_mark_column_draws_the_narrow_mark_in_warn() -> None:
+    """The three marks that the user sets are emoji. The warn mark is text, so it needs a style."""
+    from meshterm.ui.contactlist import ContactRow, _lock_cell, _lock_lane_width
+    from meshterm.ui.marks import NARROW_HASH_MARK
+
+    row = ContactRow(value=1, name="Olivier.T", narrow=True)
+    cell = _lock_cell(row, _lock_lane_width([row]))
+    styles = [str(span.style) for span in cell.spans if cell.plain[span.start : span.end].strip()]
+
+    assert NARROW_HASH_MARK in cell.plain
+    assert styles == ["warn"]
+
+
+def _width_row(name: str, width: int, **kw):
+    """One row of the Hash widths page, with a key that gives the name its hue."""
+    from meshterm.ui.hashwidths_screen import WidthRow
+
+    node_id = f"{abs(hash(name)) % (16**12):012x}"
+    return WidthRow(width=width, name=name, key=node_id, node_id=node_id, **kw)
+
+
+def test_the_hash_widths_page_groups_the_nodes_by_width() -> None:
+    """The heading says the width and how it compares to ours: a number alone says nothing."""
+    from meshterm.ui.hashwidths_screen import hash_widths_screen
+
+    rows = [
+        _width_row("Olivier.T", 1),
+        _width_row("Steve K.", 2),
+        _width_row("Mathilde", 3),
+        _width_row("Alex Base", 3, you=True),
+        _width_row("Future", 4),
+    ]
+    text = _strip_ansi(hash_widths_screen(rows, ours=3).render_body(72))
+
+    assert "1 byte  ·  narrower than us" in text
+    assert "2 bytes  ·  narrower than us" in text
+    assert "3 bytes  ·  the same as us" in text
+    assert "4 bytes  ·  wider than us" in text
+    # Our own node leads the group of its own width: it is what the others are measured by.
+    assert text.index("Alex Base") < text.index("Mathilde")
+
+
+def test_the_histogram_names_the_step_of_our_own_radio() -> None:
+    """The page says where we sit before it says anything about anybody else."""
+    from meshterm.ui.hashwidths_screen import hash_widths_screen
+
+    text = _strip_ansi(hash_widths_screen([_width_row("Mathilde", 3)], ours=3).render_body(72))
+
+    assert "3 bytes  ·  ours" in text
+    # Each width has a step, also a width that no node uses: an absent step cannot answer
+    # the question "is anybody still on one byte?".
+    for words in ("1 byte", "2 bytes", "4 bytes"):
+        assert words in text
+
+
+def test_a_mesh_above_our_width_blames_our_own_radio() -> None:
+    """A clear majority above us is the mesh telling us that the odd node is ours."""
+    from meshterm.ui.hashwidths_screen import own_width_note
+
+    mesh = [_width_row(f"n{i}", 3) for i in range(6)]
+    assert own_width_note(mesh, ours=1) == (
+        "⚠ most nodes route on 3 bytes — this radio is on 1 byte"
+    )
+    assert own_width_note(mesh, ours=3) is None
+    assert own_width_note(mesh[:2], ours=1) is None  # too few nodes to judge
+    assert own_width_note(mesh, ours=0) is None  # no width of our own to compare
+
+
+def test_the_page_opens_with_nothing_on_record() -> None:
+    """A screen must open and say why it is empty, never fail to open."""
+    from meshterm.ui.hashwidths_screen import hash_widths_screen
+
+    text = _strip_ansi(hash_widths_screen([], ours=3).render_body(72))
+
+    assert "nothing heard yet" in text
+
+
+def test_the_cli_states_our_own_width_outside_the_table() -> None:
+    """A radio never hears itself, so our node is a fact about this device, not a row."""
+    from meshterm.tools.hashwidths import _facts, _listing
+
+    rows = [_width_row("Olivier.T", 1), _width_row("Mathilde", 3), _width_row("Us", 3, you=True)]
+    facts, listing = _facts(rows, 3), _listing(rows, 3)
+
+    assert facts.values == {"ours_bytes": 3, "nodes": 2, "narrower": 1}
+    assert [r["node"].name for r in listing.rows] == ["Olivier.T", "Mathilde"]
+    assert [r["narrower"] for r in listing.rows] == [True, False]

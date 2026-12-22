@@ -2255,6 +2255,46 @@ def _clock_drift(cols: int, rows: int) -> Screen:
     return clock_drift_screen(rows_, tolerance_s=300)
 
 
+def _hash_widths(cols: int, rows: int) -> Screen:
+    """The Hash widths page in its fullest form: each width used, our own node, a long name.
+
+    Our radio is on three bytes, so the page has a group under us, our own group, and a
+    group above us. One row has no name, and one has a name long enough to meet the edge of
+    the name lane on each platform.
+    """
+    from datetime import timedelta
+
+    from meshterm.core.models import NODE_TYPE_CHAT, NODE_TYPE_REPEATER
+    from meshterm.ui.hashwidths_screen import WidthRow, hash_widths_screen
+
+    now = utcnow()
+
+    def row(name, key, width, *, node_type=NODE_TYPE_CHAT, you=False, minutes=40):  # noqa: ANN001, ANN202
+        node_id = key[:12]
+        contact = Contact(name=name or node_id, public_key=key, node_type=node_type)
+        return WidthRow(
+            width=width,
+            name=name,
+            key=key,
+            node_id=node_id,
+            node_type=node_type,
+            last_seen=now - timedelta(minutes=minutes),
+            contact=contact,
+            you=you,
+        )
+
+    rows_ = [
+        row("klkdeck", "cd" * 32, 1),
+        row(None, "ef" * 32, 1, minutes=9 * 60),
+        row("A Rather Long Repeater Name For Width", "ab" * 32, 2, node_type=NODE_TYPE_REPEATER),
+        row("Hilltop-Repeater", _HUB_KEY, 3, node_type=NODE_TYPE_REPEATER, minutes=2),
+        row("JRTx", "12" * 32, 3),
+        row("Our Node", "34" * 32, 3, you=True),
+        row("Raphael's T-Deck", "56" * 32, 4),
+    ]
+    return hash_widths_screen(rows_, ours=3)
+
+
 def _clock_sync(cols: int, rows: int) -> Screen:
     """The dialog of a bulk clock sync in its fullest form: each state, the longest notes."""
     from meshterm.ui.clock_sync_dialog import ACTIVE, FAILED, OK, ClockSyncDialog
@@ -2276,6 +2316,7 @@ def _clock_sync(cols: int, rows: int) -> Screen:
 _ENTRIES: list[_Entry] = [
     _Entry("dashboard", _dashboard),
     _Entry("clock_drift", _clock_drift),
+    _Entry("hash_widths", _hash_widths),
     _Entry("clock_sync", _clock_sync),
     _Entry("dashboard-scoped", _dashboard_scoped),
     _Entry("contacts", _contacts),
