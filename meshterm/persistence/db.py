@@ -12,7 +12,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -145,8 +145,10 @@ CREATE TABLE IF NOT EXISTS observations (
     transport_code TEXT,          -- scoped (TC_*) rows: the 4-byte transport-codes field (hex)
     scope_body  TEXT,             -- TC_FLOOD rows: payload type byte + payload (hex), the
                                   --   HMAC input a region name is resolved against
-    sent_at     TEXT              -- ADVERT packet rows: the advert's own time, by the
+    sent_at     TEXT,             -- ADVERT packet rows: the advert's own time, by the
                                   --   sender's clock (observed_at is ours)
+    hash_size   INTEGER           -- 'packet' rows: the path-hash width that the SENDER
+                                  --   declared in the header, in bytes (1-4)
 );
 
 -- One chat message, sent or received, on a channel or with a contact. Unlike the other
@@ -451,6 +453,23 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_observations_sent ON observations(node, observed_at) "
         "WHERE sent_at IS NOT NULL"
+    )
+    if "hash_size" not in observation_cols:
+        # v24 -> v25: the path-hash width that the sender of a packet declared. Each
+        # MeshCore header carries it in the top two bits of its path byte, and the sender
+        # writes it from its own path_hash_mode. Thus the field says how many bytes of a
+        # key that node routes on, and a node that routes on fewer bytes than the mesh
+        # around it makes the routes ambiguous. MeshTerm read the width only to cut the
+        # path into hops, and then dropped it. A row with hops keeps it by accident (each
+        # hop is width x 2 hex digits), but a packet that we heard directly has no hops,
+        # and its width was lost. Older rows have NULL: the raw headers were never stored,
+        # so nothing can bring the width back.
+        conn.execute("ALTER TABLE observations ADD COLUMN hash_size INTEGER")
+    # Only the adverts, which name their own originator: the width of one node reads its
+    # newest advert, and the chat reads the width of each author of a transcript.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_observations_hash_size "
+        "ON observations(node, observed_at) WHERE hash_size IS NOT NULL"
     )
 
     heard_cols = {row["name"] for row in conn.execute("PRAGMA table_info(heard_relays)")}

@@ -48,6 +48,7 @@ from .marks import (
     ARCHIVED_ICON,
     DST_NODE,
     LOCK_ICON,
+    NARROW_HASH_MARK,
     NODE_MARK,
     REPEATER_MARK,
     RGB,
@@ -816,6 +817,7 @@ def author_chip(
     *,
     locked: bool = False,
     archived: bool = False,
+    narrow: bool = False,
     picked: bool = False,
 ) -> Text:
     """The author of a message in a chat: the chip of the node, which closes on the point.
@@ -837,11 +839,20 @@ def author_chip(
     to :meth:`~meshterm.ui.node_detail_screen.ContactPages.lock_state`). An archived mark
     wins if a caller asks for both.
 
+    An author that routes on **fewer bytes** of a key than our own node does has the ``⚠``
+    of the app after its name, at the other end of the label
+    (:data:`~meshterm.ui.marks.NARROW_HASH_MARK`, JP, 2026-12-22). It is a third state, and
+    it is not exclusive with the two above: a locked contact can route narrow. Thus it
+    takes the end of the label and leaves the start to the pair that share it. It is part
+    of the label, so it has the colour of the label, as each annotation in a chip does.
+
     Args:
         name: The name as it must read.
         key: Any known prefix of the key of the node, or ``None``.
         locked: Whether the author is a contact that is locked against the archive sweep.
         archived: Whether the author is a contact that a sweep took off the device.
+        narrow: Whether the author routes on fewer bytes of a key than we do (refer to
+            :meth:`~meshterm.services.hash_widths.HashWidths.narrow`).
         picked: Whether the selected message of the chat is in the group of this chip.
             Then the label is white (refer to :func:`picked_hop`).
 
@@ -850,6 +861,8 @@ def author_chip(
     """
     mark = ARCHIVED_ICON if archived else LOCK_ICON if locked else ""
     label = f"{glyph(mark)} {name}" if mark else name
+    if narrow:
+        label = f"{label} {NARROW_HASH_MARK}"
     hop = PathHop(label, key=key or None, quiet=True)
     return hop_chip(picked_hop(hop) if picked else hop, role=ORIGIN)
 

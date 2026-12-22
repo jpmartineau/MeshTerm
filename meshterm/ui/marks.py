@@ -93,6 +93,17 @@ ARCHIVED_ICON = "💾"
 #: for the padlock.
 MUTED_ICON = "🙊"
 
+#: The mark of a **narrow hash**: a node that routes on fewer bytes of a key than our own
+#: node does (JP, 2026-12-22). It is the ``⚠`` warn mark of the app, which the font of each
+#: handheld draws, and not an icon: the width is a fault to notice, not a state to switch.
+#: A chat puts it at the end of the label of the sender chip, after the name, because the
+#: place before the name belongs to the padlock and the archive mark. It takes the colour
+#: of the label, as each annotation in a chip does, so the shape alone carries the warning.
+#: The node page says the two widths in words (refer to
+#: :mod:`~meshterm.services.hash_widths`). A node that agrees with us, and a node whose
+#: width we never heard, draw nothing: the mark is the exception.
+NARROW_HASH_MARK = "⚠"
+
 #: Sentinels that name the endpoints of a path on the route graph. ``\x00`` never occurs
 #: in a node hash, so the sentinels can share the namespace of node ids and not collide
 #: with an id.

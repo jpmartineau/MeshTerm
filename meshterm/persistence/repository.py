@@ -84,8 +84,8 @@ _INSERT_OBSERVATION = (
     "INSERT INTO observations "
     "(run_id, node, public_key, name, kind, node_type, snr, rssi, lat, lon, path, "
     "observed_at, chan_hash, cipher_mac, crypted, payload_typename, dest, src, tag, "
-    "trace_snrs, route, transport_code, scope_body, sent_at) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "trace_snrs, route, transport_code, scope_body, sent_at, hash_size) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 #: The SQL form of :attr:`~meshterm.core.models.ChatMessage.arrived_at`: the best time on
@@ -167,6 +167,11 @@ def _packet_raw(row: sqlite3.Row) -> dict | None:
         raw["transport_code"] = transport_code
     if scope_body:
         raw["scope_body"] = scope_body
+    hash_size = _row_value(row, "hash_size")
+    if hash_size:
+        # The width that the sender declared. It goes back under the key that the library
+        # uses, so a replayed packet and a live packet read the same here too.
+        raw["path_hash_size"] = int(hash_size)
     return raw
 
 
@@ -1183,6 +1188,15 @@ class Repository:
         # clock), it gives the clock offset of the node (refer to
         # :mod:`~meshterm.services.clock_offsets`). Zero is a clock that was never set,
         # which is a reading too, but not a time: it stays NULL.
+        # The path-hash width that the sender declared in the header, in bytes. The sender
+        # writes it from its own path_hash_mode, so it says how many bytes of a key that
+        # node routes on (refer to the v25 migration). Only the originator of a packet
+        # writes it, and only an advert names its originator, so only an ADVERT row
+        # attributes the width to a node. Each packet row keeps it even so: it is one
+        # integer, and the width belongs to the packet whatever the row can attribute.
+        hash_size = _as_int_or_none(raw.get("path_hash_size")) if obs.kind == "packet" else None
+        if hash_size is not None and not 1 <= hash_size <= 4:
+            hash_size = None  # a 2-bit field says nothing else, and a wild value is noise
         sent_at = None
         if typename == "ADVERT":
             stamp = _as_int_or_none(raw.get("adv_timestamp"))
@@ -1216,6 +1230,7 @@ class Repository:
             transport_code,
             scope_body,
             sent_at,
+            hash_size,
         )
 
     def observation_count(self) -> int:
@@ -1318,7 +1333,7 @@ class Repository:
         rows = self._conn.execute(
             "SELECT node, name, kind, node_type, snr, rssi, lat, lon, path, observed_at, "
             "chan_hash, cipher_mac, crypted, payload_typename, dest, src, tag, trace_snrs, route, "
-            "transport_code, scope_body "
+            "transport_code, scope_body, hash_size "
             "FROM observations WHERE observed_at >= ? ORDER BY observed_at DESC LIMIT ?",
             (since.isoformat(), limit),
         ).fetchall()
@@ -1347,7 +1362,7 @@ class Repository:
         rows = self._conn.execute(
             "SELECT node, name, kind, node_type, snr, rssi, lat, lon, path, observed_at, "
             "chan_hash, cipher_mac, crypted, payload_typename, dest, src, tag, trace_snrs, route, "
-            "transport_code, scope_body "
+            "transport_code, scope_body, hash_size "
             "FROM observations WHERE kind = 'packet' AND observed_at >= ? "
             "AND observed_at <= ? ORDER BY observed_at ASC LIMIT ?",
             (start.isoformat(), end.isoformat(), limit),
@@ -2508,6 +2523,52 @@ class Repository:
             if row["node"] and sent is not None and heard is not None:
                 samples.append((row["node"], sent, heard))
         return samples
+
+    def node_hash_sizes(self, *, node: str | None = None) -> dict[str, int]:
+        """The path-hash width that each node declares, in bytes, keyed by its node id.
+
+        Every MeshCore header carries the width in the top two bits of its path byte, and
+        the node that starts a packet writes it from its own ``path_hash_mode``. Thus the
+        value says how many bytes of a key that node routes on. A node that routes on
+        fewer bytes than the mesh around it makes the routes ambiguous, and the chat marks
+        its author chip for that reason (refer to
+        :meth:`~meshterm.services.hash_widths.HashWidths.narrow`).
+
+        Only an advert names its own originator (``adv_key``), so only an advert can
+        attribute a width to a node with certainty. A relayed packet of any other class
+        tells us the width that its *originator* chose, and the row cannot say who that
+        was. For this reason the scan reads the adverts alone.
+
+        The newest advert of each node wins, because a node can change the setting, and
+        the answer must be what it uses now.
+
+        Args:
+            node: Only this node (its 12-hex id). The page of one node asks for one row,
+                and the index answers it without a scan of all the adverts.
+
+        Returns:
+            The width in bytes (1-4) for each node that advertised with a stored width.
+            A node heard only before schema 25 is absent, not wrong.
+        """
+        # The SQLite bare-column-with-MAX guarantee: in a group with ``MAX(observed_at)``,
+        # the other columns come from that one row. Thus one scan gives the newest advert
+        # of each node, as the name scan above does.
+        sql = (
+            "SELECT node, hash_size, MAX(observed_at) AS last FROM observations "
+            "WHERE hash_size IS NOT NULL AND node IS NOT NULL "
+            "AND payload_typename = 'ADVERT'"
+        )
+        args: list[Any] = []
+        if node is not None:
+            sql += " AND node = ?"
+            args.append(node.lower()[:12])
+        rows = self._conn.execute(sql + " GROUP BY node", args).fetchall()
+        sizes: dict[str, int] = {}
+        for row in rows:
+            size = _as_int_or_none(row["hash_size"])
+            if row["node"] and size is not None:
+                sizes[str(row["node"])] = size
+        return sizes
 
     def message_clock_samples(
         self,

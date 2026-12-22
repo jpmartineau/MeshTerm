@@ -48,6 +48,7 @@ from ..core.models import (
     RoomLogin,
 )
 from ..core.mutes import Mutes
+from ..services.hash_widths import HashWidths
 from .chat import (
     ChatScreen,
     _belongs,
@@ -152,6 +153,7 @@ class RoomScreen(ChatScreen):
         self_name: str | None = None,
         self_key: str | None = None,
         mutes: Mutes | None = None,
+        widths: HashWidths | None = None,
     ) -> None:
         """Build the room screen.
 
@@ -186,6 +188,9 @@ class RoomScreen(ChatScreen):
                 out each post of a muted member (refer to
                 :func:`~meshterm.core.mutes.hidden`). The other traffic of the room, which
                 is not a post, never reaches the board at all.
+            widths: How many bytes of a key each node routes on, and how many we route on.
+                The chip of an author that routes on fewer bytes than we do carries the
+                ``⚠`` (refer to :mod:`~meshterm.services.hash_widths`).
         """
         super().__init__(
             conversation,
@@ -201,6 +206,7 @@ class RoomScreen(ChatScreen):
             self_name=self_name,
             self_key=self_key,
             mutes=mutes,
+            widths=widths,
         )
         self._label = conversation.label
         self._resolve = resolve
@@ -403,7 +409,7 @@ async def open_room(ctx: AppContext, conversation: Conversation) -> int:
     Returns:
         The number of posts on the board when the screen closed.
     """
-    from ..services import trace_runner
+    from ..services import hash_widths, trace_runner
     from .map_screen import Locator
     from .node_detail_screen import ContactPages
     from .rooms import join_room
@@ -465,6 +471,7 @@ async def open_room(ctx: AppContext, conversation: Conversation) -> int:
         self_name=self_name,
         self_key=self_key,
         mutes=ctx.mute_store,
+        widths=await hash_widths.load(ctx),
     )
     ctx.chat.set_active(conversation.key)
 

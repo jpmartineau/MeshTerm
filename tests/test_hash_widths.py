@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for the path-hash width of a node: how many bytes of a key it routes on.
+
+The width is the top two bits of the path byte of a MeshCore header, and the node that
+starts a packet writes it from its own setting. These tests cover the three layers that
+carry it: the packet log that stores it, the read model that compares a node against our
+own radio, and the two places that show the answer (the sender chip of a chat and the
+``hashes`` row of the node page).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from meshterm.core.models import Observation
+from meshterm.persistence.repository import Repository
+from meshterm.services.hash_widths import HashWidths, from_repo
+from tests.conftest import plain as _strip_ansi  # the only strip-and-join screen reader
+
+EARLY = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+LATE = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture()
+def repo(tmp_path: Path) -> Repository:
+    """A Repository on a temporary database. It closes when the test ends."""
+    r = Repository(tmp_path / "test.db")
+    yield r
+    r.close()
+
+
+def _advert(node: str, width: int, when: datetime, *, typename: str = "ADVERT") -> Observation:
+    """One stored packet of ``node``, whose header declares ``width`` bytes of hash."""
+    return Observation(
+        node=node,
+        kind="packet",
+        observed_at=when,
+        path="",
+        raw={"payload_typename": typename, "path_hash_size": width},
+    )
+
+
+def test_the_newest_advert_of_a_node_gives_the_width_that_it_routes_on(
+    repo: Repository,
+) -> None:
+    """A node can change the setting, so the answer is what its newest advert declares."""
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _advert("aa11bb22cc33", 1, EARLY))
+    repo.record_observation(run, _advert("aa11bb22cc33", 3, LATE))
+    repo.record_observation(run, _advert("dd44ee55ff66", 2, EARLY))
+
+    assert repo.node_hash_sizes() == {"aa11bb22cc33": 3, "dd44ee55ff66": 2}
+    assert repo.node_hash_sizes(node="dd44ee55ff66") == {"dd44ee55ff66": 2}
+
+
+def test_only_an_advert_attributes_a_width_to_a_node(repo: Repository) -> None:
+    """Each other class is relayed by nodes that did not write the field.
+
+    An advert names its own originator (``adv_key``), so the width on it is that node's.
+    A channel packet names nobody, and its width belongs to whoever started it.
+    """
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _advert("aa11bb22cc33", 1, EARLY, typename="GRP_TXT"))
+
+    assert repo.node_hash_sizes() == {}
+
+
+def test_a_width_outside_the_two_bit_field_is_not_stored(repo: Repository) -> None:
+    """The field holds 1 to 4. Anything else is noise, and noise must not read as a fault."""
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _advert("aa11bb22cc33", 9, LATE))
+
+    assert repo.node_hash_sizes() == {}
+
+
+def test_a_replayed_packet_reads_its_width_like_a_live_one(repo: Repository) -> None:
+    """The stored row puts the width back under the key that the library uses."""
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _advert("aa11bb22cc33", 2, LATE))
+
+    stored = repo.recent_observations(since=EARLY)
+    assert [o.raw and o.raw.get("path_hash_size") for o in stored] == [2]
+
+
+def test_a_node_under_our_own_width_is_narrow() -> None:
+    """Our setting stands in for the local convention: our radio already agrees with the mesh."""
+    widths = HashWidths(ours=3, by_prefix={"aa11bb22": 1, "dd44ee55": 3, "bb22cc33": 4})
+
+    assert widths.narrow("aa11bb22cc33") is True
+    assert widths.narrow("dd44ee55ff66") is False  # the same as ours
+    assert widths.narrow("bb22cc33dd44") is False  # wider than ours: we are the narrow one
+
+
+def test_nothing_is_narrow_without_both_widths() -> None:
+    """A width that MeshTerm never heard is absent, and absent is not narrow."""
+    widths = HashWidths(ours=3, by_prefix={"aa11bb22": 1})
+
+    assert widths.narrow(None) is False
+    assert widths.narrow("ff99ff99ff99") is False  # never heard it advertise
+    assert widths.narrow("aa11") is False  # too short to answer for one node
+    assert HashWidths(ours=0, by_prefix={"aa11bb22": 1}).narrow("aa11bb22cc33") is False
+
+
+def test_a_prefix_that_two_nodes_of_different_widths_share_answers_for_nobody(
+    repo: Repository,
+) -> None:
+    """MeshTerm never picks between two claimants, and a mark on the wrong node is worse."""
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _advert("aa11bb22ccff", 1, LATE))
+    repo.record_observation(run, _advert("aa11bb22cc00", 3, LATE))
+
+    widths = from_repo(repo, ours=3)
+    assert widths.width_of("aa11bb22ccff") is None
+    assert widths.narrow("aa11bb22ccff") is False
+
+
+def test_the_sender_chip_wears_the_warn_mark_after_the_name(powerline) -> None:
+    """The place before the name belongs to the padlock and the archive mark."""
+    from meshterm.ui.marks import LOCK_ICON, NARROW_HASH_MARK
+    from meshterm.ui.widgets import author_chip
+
+    powerline(True)
+    plain = author_chip("Lakeside", "a1b2c3d4").plain
+    narrow = author_chip("Lakeside", "a1b2c3d4", narrow=True).plain
+    both = author_chip("Lakeside", "a1b2c3d4", locked=True, narrow=True).plain
+
+    assert NARROW_HASH_MARK not in plain
+    assert narrow.index("Lakeside") < narrow.index(NARROW_HASH_MARK)
+    # A lock and a narrow hash are not exclusive, so the chip carries the two at once.
+    assert both.index(LOCK_ICON) < both.index("Lakeside") < both.index(NARROW_HASH_MARK)
+
+
+def test_the_mark_takes_the_colour_of_the_label(powerline) -> None:
+    """An annotation in a chip is the label colour throughout, so the shape carries the warning."""
+    from meshterm.ui.marks import NARROW_HASH_MARK
+    from meshterm.ui.widgets import author_chip
+
+    powerline(True)
+    chip = author_chip("Lakeside", "a1b2c3d4", narrow=True)
+    styles = {str(span.style) for span in chip.spans if NARROW_HASH_MARK in chip.plain[span.start : span.end]}
+
+    assert all("warn" not in style for style in styles)
+
+
+def test_the_node_page_row_names_the_two_widths() -> None:
+    """The row is the page that the mark on a sender chip points at."""
+    from meshterm.ui.marks import NARROW_HASH_MARK
+    from meshterm.ui.node_detail_screen import _hash_width_text
+
+    assert _hash_width_text(1, 3).plain == f"{NARROW_HASH_MARK} 1 byte  ·  we route on 3"
+    assert _hash_width_text(3, 3).plain == "3 bytes"
+    assert _hash_width_text(4, 3).plain == "4 bytes  ·  we route on 3"
+    assert _hash_width_text(2, 0).plain == "2 bytes"  # no device: state it, compare nothing
+
+
+def test_the_chat_marks_the_group_of_a_narrow_author(powerline) -> None:
+    """The transcript draws the mark one time for the group, not after each time."""
+    from meshterm.core.models import ChatMessage, Conversation
+    from meshterm.ui.chat import ChatScreen
+    from meshterm.ui.marks import NARROW_HASH_MARK
+
+    powerline(True)
+
+    class _Session:
+        def invalidate(self) -> None:
+            """A paint request that goes nowhere: the test renders the screen itself."""
+
+    conversation = Conversation(label="#public", is_channel=True, channel_idx=0)
+    messages = [
+        ChatMessage(text="Olivier.T: first", is_channel=True, channel_idx=0),
+        ChatMessage(text="Olivier.T: second", is_channel=True, channel_idx=0),
+    ]
+    screen = ChatScreen(
+        conversation,
+        messages,
+        send=None,
+        names={},
+        session=_Session(),
+        key_of=lambda name: "a1b2c3d4" if name == "Olivier.T" else None,
+        widths=HashWidths(ours=3, by_prefix={"a1b2c3d4": 1}),
+    )
+    text = _strip_ansi("\n".join(screen._render_grouped(72)))
+
+    assert text.count(NARROW_HASH_MARK) == 1
+    assert "Olivier.T" in text

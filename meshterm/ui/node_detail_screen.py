@@ -123,7 +123,7 @@ from .device_route_screen import ICON as DEVICE_ROUTE_ICON
 from .device_route_screen import RouteEnv, open_device_route
 from .device_route_screen import row_label as device_route_label
 from .mapcanvas import RGB
-from .marks import MANAGED_ICON, MUTED_ICON, SELF_MARK, UNKNOWN_MARK
+from .marks import MANAGED_ICON, MUTED_ICON, NARROW_HASH_MARK, SELF_MARK, UNKNOWN_MARK
 from .minimap import MiniMap
 from .pathgraph import (
     DST_NODE,
@@ -1925,6 +1925,12 @@ async def open_node_detail(
             info_rows.append(
                 ("clock", _clock_text(clock_offset, ctx.preferences.clock_tolerance_s))
             )
+        # How many bytes of a key this node routes on, from the newest advert that we hold
+        # of it (refer to :mod:`~meshterm.services.hash_widths`). The row is the page that
+        # the ⚠ on the sender chip of a chat points at.
+        hash_width = ctx.repo.node_hash_sizes(node=node_id).get(node_id) if node_id else None
+        if hash_width is not None:
+            info_rows.append(("hashes", _hash_width_text(hash_width, prefix_bytes)))
         refused = contact.adverts_refused_until if contact is not None else None
         if refused is not None:
             # The device drops each advert of the node until this date (refer to
@@ -2995,6 +3001,30 @@ def _clock_text(offset, tolerance_s: float) -> Text:  # noqa: ANN001 - a ClockOf
     else:
         text.append("in sync")
     text.append(f"  ·  {format_ago(age_seconds(offset.last_at))}", style="muted")
+    return text
+
+
+def _hash_width_text(width: int, ours: int) -> Text:
+    """The value of the ``hashes`` row: how many bytes of a key this node routes on.
+
+    A mesh must agree about this width. A node that routes on fewer bytes than the mesh
+    around it makes the routes ambiguous, and nothing on its own screen says so (refer to
+    :mod:`~meshterm.services.hash_widths`). Our own width stands in for the local
+    convention, so a node under it reads in ``warn``, with the ``⚠`` that its sender chip
+    wears in a chat.
+
+    Args:
+        width: The width that this node declares, in bytes.
+        ours: The width that our own radio uses, 0 when it could not be read. With 0, the
+            row states the width and compares nothing.
+    """
+    narrow = bool(ours) and width < ours
+    text = Text()
+    if narrow:
+        text.append(f"{NARROW_HASH_MARK} ", style="warn")
+    text.append(f"{width} byte{'s' if width != 1 else ''}", style="warn" if narrow else None)
+    if ours and width != ours:
+        text.append(f"  ·  we route on {ours}", style="muted")
     return text
 
 

@@ -437,6 +437,21 @@ the colophon, and the live `{version}` placeholders are in
   `clock_corrected`. Channel rows from before schema 21 get their arrival once from the
   packet log (`services/arrival_backfill.py`: a stored GRP_TXT with the same text *and*
   sender time is the message, its first copy the arrival); a DM has no such proof.
+- **A narrow hash wears `⚠`** (warn), on the author's chip, after the name (JP,
+  2026-12-22). Every MeshCore header declares a path-hash width in the top two bits of its
+  path byte, and the node that *starts* a packet writes it from its own `path_hash_mode`,
+  so the field says how many bytes of a key that node routes on. A mesh must agree about
+  it: a node left on one byte while its neighbours moved to two or three is the node whose
+  routes go ambiguous, and nothing on its own screen says so. MeshTerm compares each chat
+  author against **our own** width (`devstate.routing_prefix_bytes`), which stands in for
+  the local convention, our radio having to agree with the mesh to hear it at all. Only an
+  **advert** names its own originator, so only an advert attributes a width to a node
+  (`observations.hash_size`, schema 25; `services/hash_widths.py`, which drops a prefix two
+  nodes of different widths share) — and absent is never narrow. The width is the *node's*,
+  not the message's, so the mark rides the chip once per group rather than each time: the
+  padlock and the archive mark hold the place before the name, and this one takes the end
+  of the label, in the label's colour, since the two states are *not* exclusive. The node
+  page's `hashes` row says the two widths in words.
 - Node types (shared with the map): `★` you (white) · `●` companion · `▲` repeater ·
   `■` room server · `◉` sensor · `○` unknown. **Every type mark is white** (JP,
   2026-10-14; they were pink, violet, white, orange): the shape is the type. Each keeps its

@@ -42,6 +42,7 @@ from ..core.models import (
 from ..core.mutes import Mutes, hidden, shown, writer_of_chat
 from ..core.regions import WILDCARD
 from ..platforms import Platform, on_platform
+from ..services.hash_widths import HashWidths
 from ..services.heard_by import HEARD, UNHEARD, WAITING, HeardBy, HeardTracker
 from . import pixelart
 from .compose import MentionEditor
@@ -335,6 +336,7 @@ class ChatScreen(Screen):
         heard: HeardTracker | None = None,
         hop_name: Callable[[str], str] | None = None,
         mutes: Mutes | None = None,
+        widths: HashWidths | None = None,
     ) -> None:
         """Build the chat screen.
 
@@ -391,6 +393,11 @@ class ChatScreen(Screen):
                 (refer to :func:`~meshterm.core.mutes.hidden`). A direct chat keeps all of
                 its messages: there is nobody else in it to take a voice out of. With
                 ``None``, nothing is hidden.
+            widths: How many bytes of a key each node routes on, and how many we route on
+                (refer to :mod:`~meshterm.services.hash_widths`). An author that routes on
+                fewer bytes than we do gets the ``⚠`` on its chip. The widths are read one
+                time, when the chat opens: a node changes the setting with a reflash, not
+                during a conversation. With ``None``, no chip is marked.
         """
         super().__init__()
         self._heard_by = heard
@@ -422,6 +429,7 @@ class ChatScreen(Screen):
             else (contact.public_key or contact.key_prefix or "")
         )
         self._mutes = mutes
+        self._widths = widths
         # The transcript holds only what the conversation draws. A muted node is taken out
         # here, once, so that nothing downstream (the grouping, the day dividers, the
         # selection, the reaction targets) has to know about mutes at all.
@@ -1005,6 +1013,12 @@ class ChatScreen(Screen):
         the ``★`` of our chip (JP, 2026-10-19). Thus the chip shows the state that ^K
         toggles.
 
+        A sender that routes on fewer bytes of a key than our own node does has the ``⚠``
+        after its name (JP, 2026-12-22). The width is a property of the node, not of one
+        message, so it belongs on the chip of the group and not on each line under it
+        (refer to :mod:`~meshterm.services.hash_widths`). ^O opens the page of the author,
+        which says the two widths in words.
+
         With ``picked``, the selected message is in this group, and the label of the chip
         is white, as the text of that message is (refer to
         :func:`~meshterm.ui.widgets.picked_hop`, JP, 2026-10-19). Our chip already has a
@@ -1017,7 +1031,10 @@ class ChatScreen(Screen):
         pages = self._pages
         locked = key is not None and pages is not None and pages.lock_state(pages.find(key)) is True
         archived = key is not None and pages is not None and pages.is_archived(key)
-        return author_chip(sender, key, locked=locked, archived=archived, picked=picked)
+        narrow = self._widths is not None and self._widths.narrow(key)
+        return author_chip(
+            sender, key, locked=locked, archived=archived, narrow=narrow, picked=picked
+        )
 
     def _header_key(self, sender: str, message: ChatMessage) -> str | None:
         """The key that gives the colour of the sender chip of a group: the key of the name.
@@ -2506,6 +2523,7 @@ async def open_chat(ctx: AppContext, conversation: Conversation) -> int:
                 lambda: ctx.chat.resend_direct(conversation.contact, message, flood=True),
             )
 
+    from ..services import hash_widths
     from .map_screen import Locator
     from .node_detail_screen import ContactPages
 
@@ -2531,6 +2549,7 @@ async def open_chat(ctx: AppContext, conversation: Conversation) -> int:
         heard=heard,
         hop_name=hop_name,
         mutes=ctx.mute_store,
+        widths=await hash_widths.load(ctx),
     )
     ctx.chat.set_active(conversation.key)
     screen.start_heard()
