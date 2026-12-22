@@ -12,7 +12,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -291,6 +291,42 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _recover_hash_sizes(conn: sqlite3.Connection) -> None:
+    """Fill ``observations.hash_size`` from the relay paths that MeshTerm already stored.
+
+    Each hop of a stored path is one relay hash, written as two hex digits for each byte,
+    and the hops of one packet are all the same width. Thus the first hop gives the width
+    of the packet, and the width of a packet is what its originator declared. Only an
+    ADVERT names its own originator, so only those rows are worth filling: a relayed packet
+    of another class tells the width of a node that the row cannot name.
+
+    The arithmetic is in SQL, over the first hop alone, because the whole point is to read
+    a width that is already on disk. A path with one hop has no comma, and then the whole
+    field is that hop.
+
+    Args:
+        conn: The open database.
+    """
+    conn.execute(
+        """
+        UPDATE observations SET hash_size = CASE
+                WHEN instr(path, ',') > 0 THEN (instr(path, ',') - 1) / 2
+                ELSE length(path) / 2
+            END
+        WHERE hash_size IS NULL
+          AND kind = 'packet'
+          AND payload_typename = 'ADVERT'
+          AND node IS NOT NULL
+          AND path IS NOT NULL
+          AND path != ''
+          AND CASE
+                WHEN instr(path, ',') > 0 THEN (instr(path, ',') - 1) / 2
+                ELSE length(path) / 2
+            END BETWEEN 1 AND 4
+        """
+    )
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Change the tables of an existing database to the current schema.
 
@@ -490,6 +526,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # that the run log writes as "<secret>" (refer to meshterm.tools.base.Secret).
         # This step removes the keys that the earlier versions stored, one time.
         _forget_imported_keys(conn)
+    if stored is not None and int(stored["value"]) < 26:
+        # v25 -> v26: recover the path-hash width of the adverts that MeshTerm already
+        # stored. Version 25 started keeping the width that each header declares, and the
+        # first build left the whole history out of the answer, so a page about the mesh
+        # knew only the nodes heard since the upgrade. But a *relayed* advert never lost
+        # the width: each hop in its stored path is the width in bytes, written as two hex
+        # digits for each byte, so the length of one hop is the answer (refer to the v25
+        # migration). This step reads it back. An advert that we heard direct has no hop
+        # and keeps NULL: its header was the only place the width was, and nothing stored
+        # it. This step runs one time, and the rows that it fills never need it again.
+        _recover_hash_sizes(conn)
     if stored is not None and int(stored["value"]) < 20:
         # v19 -> v20: no secret of any kind in the run log. The parameters and summaries
         # of the runs held channel secrets (in each chat run, inside its Conversation),

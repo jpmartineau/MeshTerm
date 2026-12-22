@@ -310,3 +310,54 @@ def test_the_cli_states_our_own_width_outside_the_table() -> None:
     assert facts.values == {"ours_bytes": 3, "nodes": 2, "narrower": 1}
     assert [r["node"].name for r in listing.rows] == ["Olivier.T", "Mathilde"]
     assert [r["narrower"] for r in listing.rows] == [True, False]
+
+
+def test_the_history_gives_back_the_width_of_a_relayed_advert(tmp_path: Path) -> None:
+    """Each hop of a stored path is the width in bytes, so a relayed advert never lost it.
+
+    Version 25 started keeping the width, and its first build read only the adverts heard
+    after the upgrade. The relay paths of five months of history were already on disk.
+    """
+    import sqlite3
+
+    repo = Repository(tmp_path / "old.db")
+    run = repo.start_run("monitor", {})
+    # Three adverts as version 24 stored them: the hops, and no width of their own.
+    repo.record_observation(run, _advert("aa11bb22cc33", 1, EARLY))  # one hop of 1 byte
+    repo.record_observation(run, _advert("dd44ee55ff66", 3, EARLY))  # one hop of 3 bytes
+    repo.record_observation(run, _advert("bb22cc33dd44", 2, LATE))  # heard direct: no hops
+    with sqlite3.connect(tmp_path / "old.db") as conn:
+        conn.execute("UPDATE observations SET path = 'a1' WHERE node = 'aa11bb22cc33'")
+        conn.execute("UPDATE observations SET path = 'a1b2c3,d4e5f6' WHERE node = 'dd44ee55ff66'")
+        conn.execute("UPDATE observations SET path = '' WHERE node = 'bb22cc33dd44'")
+        conn.execute("UPDATE observations SET hash_size = NULL")
+        conn.execute("UPDATE schema_meta SET value = '25' WHERE key = 'version'")
+    repo.close()
+
+    repo = Repository(tmp_path / "old.db")
+    try:
+        # The two relayed adverts come back. The one we heard direct cannot: its header was
+        # the only place that carried the width, and nothing stored it.
+        assert repo.node_hash_sizes() == {"aa11bb22cc33": 1, "dd44ee55ff66": 3}
+    finally:
+        repo.close()
+
+
+def test_the_history_recovers_no_width_from_another_payload_class(tmp_path: Path) -> None:
+    """A relayed channel packet carries the width of whoever started it, and names nobody."""
+    import sqlite3
+
+    repo = Repository(tmp_path / "old.db")
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _advert("aa11bb22cc33", 1, EARLY, typename="GRP_TXT"))
+    with sqlite3.connect(tmp_path / "old.db") as conn:
+        conn.execute("UPDATE observations SET path = 'a1b2c3'")
+        conn.execute("UPDATE observations SET hash_size = NULL")
+        conn.execute("UPDATE schema_meta SET value = '25' WHERE key = 'version'")
+    repo.close()
+
+    repo = Repository(tmp_path / "old.db")
+    try:
+        assert repo.node_hash_sizes() == {}
+    finally:
+        repo.close()
