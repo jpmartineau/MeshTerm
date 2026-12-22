@@ -67,14 +67,13 @@ from .menus import fit_cells, section_heading
 from .theme import glyph, name_style, snr_style
 from .tui.select import Choice, SelectScreen, Separator
 from .widgets import (
-    DEFAULT_GLYPH,
-    NODE_GLYPHS,
     ContactsSort,
     _recency_style,
     age_seconds,
     format_age,
     format_offset,
     highlighted_hash,
+    node_glyph,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -818,9 +817,7 @@ def _lane(
     """
     if row.you:
         return _you_lane(row, name_w, prefix_bytes, hash_w, lanes, lock_w)
-    mark, mark_style = (
-        UNKNOWN_MARK if row.unknown else NODE_GLYPHS.get(row.node_type, DEFAULT_GLYPH)
-    )
+    mark, mark_style = UNKNOWN_MARK if row.unknown else node_glyph(row.node_type)
     text = Text(no_wrap=True, overflow="ellipsis")
     text.append_text(_lock_cell(row, lock_w))
     text.append(mark, style=mark_style)

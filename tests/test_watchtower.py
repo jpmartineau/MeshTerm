@@ -285,8 +285,9 @@ def test_alert_row_leads_node_name_with_type_glyph(tmp_path: Path) -> None:
     The glyph has its own colour, and it is muted when the alert is acknowledged.
     """
     from meshterm.core.watch_store import Alert
+    from meshterm.ui.marks import UNKNOWN_MARK
     from meshterm.ui.watchtower_screen import _alert_lanes
-    from meshterm.ui.widgets import DEFAULT_GLYPH, NODE_GLYPHS
+    from meshterm.ui.widgets import NODE_GLYPHS
 
     def key_of(label):
         return None
@@ -302,9 +303,10 @@ def test_alert_row_leads_node_name_with_type_glyph(tmp_path: Path) -> None:
     gi = row.plain.index(glyph)
     assert any(s.style == glyph_style and s.start <= gi < s.end for s in row.spans)
 
-    # An unknown type, and a kind with no key such as courier, use the glyph of a plain node.
+    # An unknown type, and a kind with no key such as courier, take the ○ of an
+    # unidentified node. The alert still names what happened. Only the type is unknown.
     ghost = Alert(ident=2, when=utcnow(), kind="courier", label="Ghost", message="gave up")
-    assert f"{DEFAULT_GLYPH[0]} Ghost" in _alert_lanes(ghost, key_of).plain
+    assert f"{UNKNOWN_MARK[0]} Ghost" in _alert_lanes(ghost, key_of).plain
 
     # An acknowledged alert mutes the glyph, with the rest of its history.
     acked = Alert(ident=3, when=utcnow(), kind="silence", label="Roof", message="quiet", acked=True)

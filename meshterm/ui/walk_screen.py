@@ -84,7 +84,14 @@ from .trace_screen import snr_bar
 from .tui import barenav
 from .tui.render import crop_cells, query_line, render_to_ansi
 from .tui.screen import ListWindow, Screen, Typed
-from .widgets import DEFAULT_GLYPH, NODE_GLYPHS, format_age, highlighted_hash, short_frame
+from .widgets import (
+    NODE_GLYPHS,
+    PLAIN_NODE_GLYPH,
+    format_age,
+    highlighted_hash,
+    node_glyph,
+    short_frame,
+)
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -1218,7 +1225,7 @@ class WalkScreen(Screen):
         for (glyph, colour), word in (
             (SELF_MARK, " you   "),
             (NODE_GLYPHS[NODE_TYPE_REPEATER], " repeater   "),
-            (DEFAULT_GLYPH, " node   "),
+            (PLAIN_NODE_GLYPH, " node   "),
             (UNKNOWN_MARK, " unknown"),
         ):
             legend.append(glyph, style=colour)
@@ -1494,7 +1501,7 @@ class WalkScreen(Screen):
         contact = self._contacts.get(node)
         if contact is None:
             return UNKNOWN_MARK
-        return NODE_GLYPHS.get(contact.node_type, DEFAULT_GLYPH)
+        return node_glyph(contact.node_type)
 
     def _label(self, node: str) -> str:
         """The display name: our own name for our node, a contact name, or a short hash."""

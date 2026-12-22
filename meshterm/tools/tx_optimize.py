@@ -519,14 +519,14 @@ def _target_items(contacts: list[Contact], admin: Contact) -> list:
 
     from ..ui.theme import name_style
     from ..ui.tui import Choice
-    from ..ui.widgets import DEFAULT_GLYPH, NODE_GLYPHS
+    from ..ui.widgets import node_glyph
 
     def row(contact: Contact) -> Any:
         # The type mark keeps its own fixed hue. The *name* gets the hue of the node, which
         # comes from its key, the same as in each other list of nodes. (A style on the
         # Text itself becomes the base of the row, and then the name also gets the colour
         # of the type.)
-        glyph, glyph_style = NODE_GLYPHS.get(contact.node_type, DEFAULT_GLYPH)
+        glyph, glyph_style = node_glyph(contact.node_type)
         label = Text()
         label.append(f"{glyph} ", style=glyph_style)
         label.append(

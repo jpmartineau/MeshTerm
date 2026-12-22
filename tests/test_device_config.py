@@ -628,7 +628,9 @@ def test_a_preview_row_leads_with_the_contacts_type_mark() -> None:
     widths = _lane_widths(victims)
     hilltop, walker = (_victim_row(v, widths) for v in victims)
     assert hilltop.plain.startswith("▲ Hilltop")
-    assert walker.plain.startswith("● Walker")  # it never sent a type in an advert: the plain node
+    # It never sent a type in an advert, so nothing here can say what it is: the ring, and
+    # never the ● of a companion, which would state a type that no advert reported.
+    assert walker.plain.startswith("○ Walker")
 
     def styles_at(row, index: int) -> list[str]:  # noqa: ANN001
         return [str(span.style) for span in row.spans if span.start <= index < span.end]
@@ -2176,15 +2178,15 @@ def test_a_locked_contact_leads_its_row_with_a_padlock_left_of_its_type_glyph() 
         for name in ("Al", "Bartholomew")
         if getattr(choice.value, "name", None) == name
     }
-    assert lines["Al"].startswith("\U0001f512 ● Al ")
-    assert lines["Bartholomew"].startswith("   ● Bartholomew")
+    assert lines["Al"].startswith("\U0001f512 ○ Al ")  # no type in the fixture, so the ring
+    assert lines["Bartholomew"].startswith("   ○ Bartholomew")
 
     # If the user unlocks a contact, the list paints again in place. A list with no locks does
     # not use cells for the column.
     screen.refresh_marks(frozenset())
     screen.render_body(72)
     al = next(c for c in screen._choices() if getattr(c.value, "name", None) == "Al")
-    assert al.title.plain.startswith("● Al ")
+    assert al.title.plain.startswith("○ Al ")
 
 
 async def test_a_locked_contact_is_never_offered_to_the_sweep() -> None:

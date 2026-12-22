@@ -73,9 +73,7 @@ from .trace_screen import snr_bar
 from .tui.render import render_lines, render_to_ansi
 from .tui.screen import Screen
 from .widgets import (
-    DEFAULT_GLYPH,
     DESTINATION,
-    NODE_GLYPHS,
     ORIGIN,
     NameKeyResolver,
     TypeOf,
@@ -83,6 +81,7 @@ from .widgets import (
     format_ago,
     highlighted_hash,
     hop_chip,
+    node_glyph,
     node_type_legend,
     revisit_note,
     route_graph_style,
@@ -942,7 +941,7 @@ class PacketViewer(Screen):
             node_type = self._type_of(entry.node)
         if node_type is None:
             return UNKNOWN_MARK
-        return NODE_GLYPHS.get(node_type, DEFAULT_GLYPH)
+        return node_glyph(node_type)
 
     def _tail_rows(self, entry: PacketEntry) -> list[tuple[str, RenderableType]]:
         """The rows below the route graph: the location, the message/ack fields, the raw dump."""

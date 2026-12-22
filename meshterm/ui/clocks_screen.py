@@ -63,11 +63,10 @@ from .menus import fit_cells, marked_label, section_heading
 from .theme import name_style
 from .tui import Choice, Separator
 from .widgets import (
-    DEFAULT_GLYPH,
-    NODE_GLYPHS,
     ContactsSort,
     format_age,
     format_offset,
+    node_glyph,
 )
 
 if TYPE_CHECKING:
@@ -290,7 +289,7 @@ def _refused_header(width: int) -> Text:
 def _refused_text(row: ClockRow, width: int) -> Text:
     """One contact whose adverts the device refuses: its name, and the date in warn."""
     assert row.contact is not None and row.contact.adverts_refused_until is not None
-    glyph, glyph_style = NODE_GLYPHS.get(row.node_type, DEFAULT_GLYPH)
+    glyph, glyph_style = node_glyph(row.node_type)
     text = Text(no_wrap=True, overflow="ellipsis")
     text.append(f"{glyph} ", style=glyph_style)
     hue = name_style(row.name, row.key) if row.name else "node.unknown"

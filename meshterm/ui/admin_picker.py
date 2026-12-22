@@ -73,7 +73,7 @@ def admin_picker_rows(ctx: AppContext, contacts: list[Contact]) -> tuple[list, l
     from .theme import glyph as platform_glyph
     from .theme import name_style
     from .tui import Choice
-    from .widgets import DEFAULT_GLYPH, NODE_GLYPHS
+    from .widgets import node_glyph
 
     candidates = _candidates(contacts)
     if not candidates:
@@ -90,7 +90,7 @@ def admin_picker_rows(ctx: AppContext, contacts: list[Contact]) -> tuple[list, l
         # the key of the node, like each other list of nodes. (A style on the Text itself
         # would be the base of the row, and it would paint the name in the colour of the
         # type too.)
-        glyph, glyph_style = NODE_GLYPHS.get(contact.node_type, DEFAULT_GLYPH)
+        glyph, glyph_style = node_glyph(contact.node_type)
         label = Text()
         if mark_w:
             label.append(f"{key_mark} " if contact in remembered else " " * mark_w)

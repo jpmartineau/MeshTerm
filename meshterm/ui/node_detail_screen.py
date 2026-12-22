@@ -153,13 +153,13 @@ from .theme import mark_rgb, name_style, snr_style
 from .tui.render import crop_cells, render_hanging, render_lines, render_to_ansi
 from .tui.screen import CANCEL, ListWindow, Screen
 from .widgets import (
-    DEFAULT_GLYPH,
-    NODE_GLYPHS,
+    PLAIN_NODE_GLYPH,
     _recency_style,
     age_seconds,
     format_ago,
     format_offset,
     highlighted_hash,
+    node_glyph,
     node_type_legend,
     short_frame,
     tab_air,
@@ -1817,7 +1817,7 @@ async def open_node_detail(
         glyph, glyph_style = UNKNOWN_MARK
         name_hue = name_style(name or "", key)
     else:
-        glyph, glyph_style = NODE_GLYPHS.get(node_type, DEFAULT_GLYPH)
+        glyph, glyph_style = node_glyph(node_type)
         name_hue = name_style(name, key) if name else "muted"
     # The mark is the identity in the title bar of a short frame. The header line adds the type.
     mark = Text()
@@ -2558,7 +2558,7 @@ async def _archive_contact(ctx: AppContext, contact: Contact, self_key: str, lab
     # contact with no name is ``node.unknown``.) Each span of the prose has the amber,
     # instead of the base style of the prompt, because Rich merges the bold of the base
     # style into the mark.
-    glyph, glyph_style = NODE_GLYPHS.get(contact.node_type, DEFAULT_GLYPH)
+    glyph, glyph_style = node_glyph(contact.node_type)
     prompt = Text()
     prompt.append("Archive ", style="warn")
     prompt.append(f"{glyph} ", style=glyph_style)
@@ -3211,10 +3211,10 @@ def _cluster_presentation(members: tuple[str, ...], type_of) -> _Cluster:  # noq
     types = {type_of(m) for m in members}
     only = next(iter(types)) if len(types) == 1 else None
     if only is not None:
-        glyph, color = NODE_GLYPHS.get(only, DEFAULT_GLYPH)
+        glyph, color = node_glyph(only)
         kind = NODE_TYPE_LABELS.get(only, "node")
     else:
-        glyph, color = DEFAULT_GLYPH
+        glyph, color = PLAIN_NODE_GLYPH
         kind = "node"
     return _Cluster(glyph=glyph, color=color, label=f"{len(members)} {kind}s", rgb=mark_rgb(color))
 
@@ -3421,9 +3421,7 @@ def _routes_view(
         cluster = clusters.get(node)
         return (cluster.glyph, cluster.color) if cluster is not None else base_glyph_of(node)
 
-    glyph_of = _with_target_glyph(
-        cluster_glyph_of, NODE_GLYPHS.get(type_of(canonical_target), DEFAULT_GLYPH)
-    )
+    glyph_of = _with_target_glyph(cluster_glyph_of, node_glyph(type_of(canonical_target)))
     return _RoutesView(
         routes=routes,
         glyph_of=glyph_of,

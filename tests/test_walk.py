@@ -814,7 +814,7 @@ def test_walk_find_narrows_the_canvas_fan_but_not_the_walk() -> None:
 
 def test_walk_marks_wear_their_node_type_colour_not_the_key_hue() -> None:
     """A mark is a glyph and a colour: the same mark as the map and the route graph use."""
-    from meshterm.ui.marks import NODE_MARK, REPEATER_MARK, SELF_MARK
+    from meshterm.ui.marks import NODE_MARK, REPEATER_MARK, SELF_MARK, UNKNOWN_MARK
     from meshterm.ui.theme import mark_rgb, node_style
 
     topo = _topo()
@@ -822,7 +822,9 @@ def test_walk_marks_wear_their_node_type_colour_not_the_key_hue() -> None:
     hub, alice = topo.canonical(Hub.public_key), topo.canonical(ALICE.public_key)
 
     assert screen._glyph(hub) == (REPEATER_MARK[0], "type.repeater")
-    assert screen._glyph(alice) == (NODE_MARK[0], "type.node")
+    # Alice is a contact of the fixture with no node type, so the walk draws the ring of an
+    # unidentified node. The ● is for a node that told us it is a companion.
+    assert screen._glyph(alice) == UNKNOWN_MARK
     assert screen._marker_rgb(hub) == mark_rgb("type.repeater")
     assert screen._marker_rgb(topo.self_id) == mark_rgb(SELF_MARK[1])
     # Identity has its own lane and keeps it: the name has the hue of the key.

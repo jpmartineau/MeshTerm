@@ -30,7 +30,7 @@ from ..services.trace_runner import make_name_key_resolver
 from .menus import icon_lane, icon_mark, marked_label, section_heading
 from .theme import name_style
 from .tui import Choice, Separator
-from .widgets import DEFAULT_GLYPH, NODE_GLYPHS, age_seconds, format_age
+from .widgets import age_seconds, format_age, node_glyph
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -279,7 +279,7 @@ def _alert_lanes(
     age = format_age(age_seconds(alert.when))
     row.append(f"{age:>5}  ", style="muted")
     row.append(alert.kind.ljust(10), style=_KIND_STYLES.get(alert.kind, "brand"))
-    glyph, glyph_style = NODE_GLYPHS.get(type_of(alert.label), DEFAULT_GLYPH)
+    glyph, glyph_style = node_glyph(type_of(alert.label))
     row.append(f"{glyph} ", style="muted" if alert.acked else glyph_style)
     if alert.acked:
         row.append(alert.label, style="muted")
@@ -305,7 +305,7 @@ def _watched_row(entry: WatchedNode, type_of: Callable[[str], int | None]) -> Te
     hex digits).
     """
     node_type = entry.node_type if entry.node_type is not None else type_of(entry.key)
-    glyph, glyph_style = NODE_GLYPHS.get(node_type, DEFAULT_GLYPH)
+    glyph, glyph_style = node_glyph(node_type)
     row = Text()
     row.append(f"{glyph} ", style=glyph_style)
     row.append(entry.name, style=name_style(entry.name, entry.key))
@@ -346,7 +346,7 @@ async def _pick_node(ctx: AppContext, contacts: list[Contact]) -> None:
 
     items: list = []
     for key, contact in sorted(candidates, key=recency):
-        glyph, glyph_style = NODE_GLYPHS.get(contact.node_type, DEFAULT_GLYPH)
+        glyph, glyph_style = node_glyph(contact.node_type)
         row = Text()
         row.append(f"{glyph} ", style=glyph_style)
         row.append(

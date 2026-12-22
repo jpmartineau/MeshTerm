@@ -104,7 +104,7 @@ from .theme import name_style
 from .tui import Choice, SelectScreen, Separator
 from .tui.screen import CANCEL
 from .tui.select import DeleteRequest, KeyRequest
-from .widgets import DEFAULT_GLYPH, NODE_GLYPHS, _recency_style, format_age
+from .widgets import _recency_style, format_age, node_glyph
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -308,7 +308,7 @@ def _victim_row(scored: ScoredContact, widths: tuple[int, ...]) -> Text:
     """
     contact = scored.contact
     name = contact.name or contact.key_prefix or "?"
-    mark, mark_style = NODE_GLYPHS.get(contact.node_type, DEFAULT_GLYPH)
+    mark, mark_style = node_glyph(contact.node_type)
     row = Text()
     row.append(mark, style=mark_style)
     row.append(" " * (_MARK_W - cell_len(mark)))
