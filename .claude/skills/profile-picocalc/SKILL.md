@@ -33,8 +33,8 @@ misparses; edit `/etc/group` instead (the trailing name is the deploy user):
 echo "$DEV_PICOCALC_PASSWORD" | sudo -S sed -i 's/^tty:\(.*\):\(.*\)$/tty:\1:\2,'"$DEV_PICOCALC_USER"'/' /etc/group
 ```
 
-Re-open the SSH session for it to take effect. Verify: `dd if=/dev/vcs1 bs=1378 count=1 | wc -c`
-should print `1378` (53×26).
+Re-open the SSH session for it to take effect. Verify: `dd if=/dev/vcsu1 bs=5512 count=1 | wc -c`
+should print `5512` (53×26 cells of 4 bytes).
 
 ## Running a tour
 
@@ -86,7 +86,7 @@ enter
 expect  links
 ```
 
-`expect TEXT` polls `/dev/vcs1` until `TEXT` is on screen and reports the time since the
+`expect TEXT` polls `/dev/vcsu1` until `TEXT` is on screen and reports the time since the
 last key. **The needle must be unique to the destination screen.** Every main-menu row
 carries its screen's name, so `expect Mesh walk` and `expect Contacts` match the *menu* and
 return instantly — a silent false pass that made a 2.3× improvement look like no change.
@@ -99,8 +99,8 @@ Check `shots/*_boot.txt` if the numbers look uniform and wrong.
 
 ## Reading the console back
 
-`--shots DIR` dumps `/dev/vcs1` (the console's screen memory — exactly `rows*cols` bytes of
-text) after each group. This is the **only** trustworthy way to compare two renderers: the
+`--shots DIR` dumps `/dev/vcsu1` (the console's screen memory — exactly `rows*cols` cells of
+4 bytes, UCS-4) after each group. This is the **only** trustworthy way to compare two renderers: the
 text is what the panel holds. Do not try to replay the ANSI stream yourself.
 
 Diff two runs with `cmp -s`. Expect legitimate differences from live data — ages, packet
@@ -158,8 +158,9 @@ second it logs RSS, swap and major page faults. Two signatures:
 The map persists its view, so pin it before every run or two runs start in different places:
 `INSERT OR REPLACE INTO app_state(key, value) VALUES ('map_view', '{"lat": 45.52, "lon":
 -73.62, "zoom": 10}')` into `~/.meshterm/meshterm.db`, with the venv's Python (the image's
-own has no `sqlite3`). And `expect` needles must be ASCII: `/dev/vcs1` holds font glyph
-indices, so `·` never matches — `km across` finds the map's title.
+own has no `sqlite3`). `expect` needles may hold any character, because `/dev/vcsu1` gives the real
+codepoint of each cell. They had to be ASCII while the script read `/dev/vcs1`, which
+holds font glyph indices.
 
 ## Traps that cost real time
 

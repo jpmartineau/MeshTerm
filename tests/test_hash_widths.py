@@ -418,3 +418,34 @@ def test_the_page_ends_each_row_on_the_key() -> None:
     assert header.split()[-1] == "KEY"
     ours = next(line for line in lines if "Alex Base" in line)
     assert ours.split()[-3:-1] == ["3", "—"]  # our width, then no heard age
+
+
+def test_the_title_leaves_room_for_the_way_out_on_the_picocalc() -> None:
+    """The title bar of the handheld keeps ``Esc back`` beside the title of the page.
+
+    That bar is the whole frame of the PicoCalc, and there is no footer hint under it, so
+    the tail of the bar is the one place that says how to leave. A long title takes those
+    cells: the bar gives its tail away before it cuts a title
+    (:func:`~meshterm.ui.tui.frame._title_bar`), so a title of more than 35 cells leaves
+    the reader with no statement that Esc leaves. The title therefore says how many nodes
+    are narrower than us, and leaves the total to the histogram under it.
+    """
+    from rich.text import Text
+
+    from meshterm.platforms import PICOCALC_LYRA, REGULAR, set_platform
+    from meshterm.ui.hashwidths_screen import hash_widths_screen
+    from meshterm.ui.tui import frame
+
+    set_platform(PICOCALC_LYRA)
+    try:
+        # Four digits in each count, which is more nodes than a mesh of radios ever holds.
+        rows = [_width_row(f"N{i}", 1) for i in range(1000)]
+        rows += [_width_row(f"W{i}", 3) for i in range(1000)]
+        screen = hash_widths_screen(rows, ours=3)
+        screen.note_viewport(22)
+
+        assert len(screen.title) <= 35, f"the title is {len(screen.title)} cells: {screen.title!r}"
+        bar = frame.compose_base(Text(""), screen, screen.footer_hint, 53, 26).split("\n")[0]
+        assert _strip_ansi([bar]).endswith("Esc back"), f"the way out was lost: {bar!r}"
+    finally:
+        set_platform(REGULAR)

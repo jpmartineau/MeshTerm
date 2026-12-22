@@ -22,9 +22,15 @@ Script lines:  KEY [repeat]      e.g.  "down 5", "enter", "esc", "text:c"
 Keys: up down left right enter esc tab backspace pgup pgdn home end space f1..f10,
 and `text:X` to type a literal character.
 
---shots reads /dev/vcs1, the console's own screen memory: the exact text on the panel,
+--shots reads /dev/vcsu1, the console's own screen memory: the exact text on the panel,
 which is the only sound way to compare two renderings. Needs membership of the `tty`
 group (see the skill's SKILL.md).
+
+Read vcsu1 and never vcs1. vcs1 gives one byte for each cell, so a decode of it as UTF-8
+joins two high bytes into one character and shifts every cell after them to the left. The
+dump then grows phantom blank lines and loses a cell from each row, and each mark reads as
+U+FFFD, which says nothing about the glyph the panel drew. vcsu1 gives four bytes for each
+cell in UCS-4, so a decode as utf-32-le is exact and each mark arrives as itself.
 
 Note the app boots to a device picker and does NOT auto-connect — a tour has to press
 `enter` on the splash and then `sleep 25` for the radio, or everything after it measures
@@ -113,8 +119,8 @@ def main():
     def screen_text():
         """The panel's current text, straight out of the console's screen memory."""
         try:
-            with open("/dev/vcs1", "rb") as fh:
-                return fh.read(args.rows * args.cols).decode("utf-8", "replace")
+            with open("/dev/vcsu1", "rb") as fh:
+                return fh.read(args.rows * args.cols * 4).decode("utf-32-le", "replace")
         except OSError:
             return ""
 
@@ -123,15 +129,15 @@ def main():
         if not args.shots:
             return
         try:
-            with open("/dev/vcs1", "rb") as fh:
-                data = fh.read(args.rows * args.cols)
+            with open("/dev/vcsu1", "rb") as fh:
+                data = fh.read(args.rows * args.cols * 4)
         except OSError as exc:
-            data = f"<unreadable: {exc}>".encode()
+            data = f"<unreadable: {exc}>".encode("utf-32-le")
         shot_n[0] += 1
-        text = data.decode("utf-8", "replace")
+        text = data.decode("utf-32-le", "replace")
         lines = [text[i * args.cols:(i + 1) * args.cols] for i in range(args.rows)]
         path = os.path.join(args.shots, f"{shot_n[0]:02d}_{tag}.txt")
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("\n".join(lines))
 
     steps = []

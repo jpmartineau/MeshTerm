@@ -62,6 +62,14 @@ name wins over the file. Never paste these values into the skill or a commit.
 - **The colours look wrong**: the script reads the colour layout from the framebuffer
   driver rather than assuming it, so this would be a driver reporting the wrong layout.
   Compare against the panel before changing anything.
+- **The shot shows an old screen**: on 2026-12-22 two shots a minute apart came back
+  byte-identical, and neither held the running app or the text the console was showing.
+  The panel is one framebuffer (`ili9488_picocal`, 320×320, 16 bpp, stride 640) and the
+  console is bound to it, so this is not a size or a layout fault. The memory the driver
+  hands back stops following what the console draws. **Always confirm a shot against the
+  console text** from `/dev/vcsu1` before you report what it shows, and read the colour
+  out of the app's own bytes instead (`drive_console.py --tee FILE`, then read the SGR
+  codes), which also says which of the 16 slots the app chose.
 
 The checkerboard flicker in the panel's top two rows will not appear in the screenshot.
 That is an electrical artefact of the panel, not something in the framebuffer, so the
@@ -78,4 +86,4 @@ and saves it to the real Downloads folder (asked from Windows, since that folder
 moved).
 
 For a *text* snapshot of the console instead, which is useful for diffing two renders,
-the `profile-picocalc` skill's `drive_console.py` reads `/dev/vcs1`.
+the `profile-picocalc` skill's `drive_console.py` reads `/dev/vcsu1`.

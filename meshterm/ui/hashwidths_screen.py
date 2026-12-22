@@ -225,9 +225,13 @@ def hash_widths_screen(
         chosen row.
     """
     narrow = sum(1 for row in rows if ours and not row.you and row.width < ours)
-    title = f"Hash widths · {len(rows)} nodes"
-    if ours:
-        title += f" · {narrow} narrower than us"
+    # The title says the one figure that asks for an answer, and not the total as well.
+    # The borderless title bar of the PicoCalc is 53 cells, and it gives its tail to a long
+    # title before it cuts one (refer to :func:`~meshterm.ui.tui.frame._title_bar`), so a
+    # title of more than 35 cells there costs the ``Esc back`` that says how to leave. The
+    # total is under the title in full, as the heights of the histogram.
+    title = "Hash widths"
+    title += f" · {narrow} narrower than us" if ours else f" · {len(rows)} nodes"
     lead: list = []
     note = own_width_note(rows, ours)
     if note is not None:
