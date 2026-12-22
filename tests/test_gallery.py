@@ -2442,7 +2442,15 @@ _PREEXISTING_REGULAR_OVERFLOW: set[str] = set()
 #: go when the footer is full (``ContactListScreen.spare_hint_atoms``). ``archived``: the
 #: same list and the same hint (JP, 2026-11-03: "same behavior as contacts list").
 #: ``muted``: the same list again, and its verb is one cell wider than ``Enter open``.
-_SHEDS_ITS_HINT: set[str] = {"courier_outbox", "contacts", "archived", "muted", "locked"}
+_SHEDS_ITS_HINT: set[str] = {
+    "courier_outbox",
+    "contacts",
+    "archived",
+    "muted",
+    "locked",
+    "clock_drift",
+    "hash_widths",
+}
 
 
 #: The specimens by name, for a test that needs one entry and not the whole sweep.

@@ -56,16 +56,17 @@ class ClocksTool(Tool):
         rows = await clock_rows(ctx)
         off = sum(1 for r in rows if r.current and r.out_of_sync(tolerance))
         summary = {"senders": sum(1 for r in rows if r.current), "out_of_sync": off}
-        if isinstance(ctx.ui, TuiUi):
-            await _open_page(ctx, rows, tolerance)
-            return ToolResult(summary=summary)
         # The hash has the path hash width of the device, as in ``contacts``: it is the
-        # token that ``--path`` takes. A key prefix is not a hash.
+        # token that ``--path`` takes, and the page lights that many bytes at the start of
+        # each key. A key prefix is not a hash.
         try:
             mode = await ctx.devstate.path_hash_mode()
         except Exception:  # noqa: BLE001 - an optional read. If it is absent, no hash.
             mode = None
         prefix_bytes = (mode + 1) if isinstance(mode, int) and 0 <= mode <= 3 else 0
+        if isinstance(ctx.ui, TuiUi):
+            await _open_page(ctx, rows, tolerance, prefix_bytes)
+            return ToolResult(summary=summary)
         return ToolResult(
             summary=summary,
             report=(_listing(rows, tolerance, prefix_bytes),),
@@ -168,7 +169,9 @@ async def clock_rows(ctx: AppContext) -> list[ClockRow]:
     return rows
 
 
-async def _open_page(ctx: AppContext, rows: list[ClockRow], tolerance: float) -> None:
+async def _open_page(
+    ctx: AppContext, rows: list[ClockRow], tolerance: float, prefix_bytes: int = 1
+) -> None:
     """Run the Clock drift page. Enter opens the node page, and Esc comes back to the row."""
     from ..ui.clocks_screen import SYNC_ALL, clock_drift_screen, clocks_to_sync
     from ..ui.node_detail_screen import open_node_detail
@@ -178,7 +181,7 @@ async def _open_page(ctx: AppContext, rows: list[ClockRow], tolerance: float) ->
 
     assert isinstance(ctx.ui, TuiUi)
     session = ctx.ui.session
-    screen = clock_drift_screen(rows, tolerance_s=tolerance)
+    screen = clock_drift_screen(rows, tolerance_s=tolerance, prefix_bytes=prefix_bytes)
     async with session.stay(screen) as visit:
         while True:
             chosen = await visit.result()

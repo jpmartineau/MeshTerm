@@ -95,9 +95,10 @@ def test_the_page_lists_managed_nodes_first_then_the_clocks_out_of_sync() -> Non
 def test_managed_nodes_come_first_with_a_header_and_no_sample_rows() -> None:
     """The histogram is on top, the managed nodes are the first list, and each is listed.
 
-    A managed node with no sample is listed too. Each table has a header line under its
-    heading. An older offset of a managed node does not count in the histogram or the
-    title, because it is not from the window.
+    A managed node with no sample is listed too. One column header sits above the first
+    section and stays pinned for the whole page, because its lane names mean the same thing
+    in each section. An older offset of a managed node does not count in the histogram or
+    the title, because it is not from the window.
     """
     from meshterm.services.clock_offsets import ClockOffset
 
@@ -112,7 +113,9 @@ def test_managed_nodes_come_first_with_a_header_and_no_sample_rows() -> None:
     assert lines[0].strip() == "── All clocks ──"
     assert lines[1].split() == ["OFFSET", "#"]
     managed_at = next(i for i, line in enumerate(lines) if line.strip() == "── Managed nodes ──")
-    assert lines[managed_at + 1].split() == ["NAME", "OFFSET", "LAST"]
+    # The one column header is above the first heading, not under it: the sections are the
+    # landmarks of the page, and the sort works inside each of them.
+    assert lines[managed_at - 1].split() == ["NAME", "OFFSET", "▼", "HEARD", "KEY"]
     assert any("New" in line and "no sample" in line for line in lines)
     assert any("Old" in line and "2h behind" in line and "4w" in line for line in lines)
     text = "\n".join(lines)
@@ -321,3 +324,61 @@ def test_the_dialog_lists_each_node_and_closes_only_when_done() -> None:
     text = plain("\n".join(dialog.render_body(72)))
     assert "Three  ·  not done" in text and "OK" in text.splitlines()[-1]
     assert dialog.footer_hint == "Enter OK · Esc close"
+
+
+def test_the_sort_works_inside_each_section_of_the_page() -> None:
+    """The sections are the landmarks, and the columns order the rows inside one of them.
+
+    The page opens on ``OFFSET``, the worst clock first, which is the order that it had
+    before it could be sorted. One sort state and one column header serve the whole page, so
+    Ctrl and an arrow reorder each section at the same time, and nothing moves between them.
+    """
+    rows = [
+        _row("Alfa", -7200, managed=True),
+        _row("Zulu", -86400, managed=True),
+        _row("Bravo", -7200),
+        _row("Yankee", -86400),
+    ]
+    screen = clock_drift_screen(rows, tolerance_s=TOLERANCE)
+
+    worst_first = plain("\n".join(screen.render_body(72)))
+    assert worst_first.index("Zulu") < worst_first.index("Alfa")
+    assert worst_first.index("Yankee") < worst_first.index("Bravo")
+
+    screen.handle("ctrl_left")  # OFFSET -> NAME, A to Z
+    by_name = plain("\n".join(screen.render_body(72)))
+    managed_at = by_name.index("── Managed nodes ──")
+    others_at = by_name.index("── Out of sync ──")
+    assert managed_at < by_name.index("Alfa") < by_name.index("Zulu") < others_at
+    assert others_at < by_name.index("Bravo") < by_name.index("Yankee")
+
+
+def test_a_sender_with_no_key_draws_in_the_lanes_and_cannot_be_opened() -> None:
+    """A name is not a node, so there is no node page to go to, and the highlight goes past.
+
+    The row still draws in the lanes of the page, so its offset stands in the same column as
+    every other offset, and its key lane says what it is: a muted ``?``.
+    """
+    screen = clock_drift_screen(
+        [_row("Carol", -3600), _row("anonbot", -3600, keyed=False)], tolerance_s=TOLERANCE
+    )
+    openable = [getattr(choice.value, "name", choice.value) for choice in screen._choices()]
+    lines = plain("\n".join(screen.render_body(200))).splitlines()
+
+    assert "Carol" in openable and "anonbot" not in openable
+    carol = next(line for line in lines if "Carol" in line)
+    anon = next(line for line in lines if "anonbot" in line)
+    assert carol.index("1h behind") == anon.index("1h behind")
+    assert anon.rstrip().endswith("?")
+
+
+def test_the_offset_lane_says_in_sync_until_the_tolerance_and_then_the_size() -> None:
+    """Inside the tolerance the exact number is noise. Past it, the size is the whole point."""
+    screen = clock_drift_screen(
+        [_row("Fine", 20, managed=True), _row("Late", -7200, managed=True)],
+        tolerance_s=TOLERANCE,
+    )
+    lines = plain("\n".join(screen.render_body(72))).splitlines()
+
+    assert any("Fine" in line and "in sync" in line for line in lines)
+    assert any("Late" in line and "2h behind" in line for line in lines)

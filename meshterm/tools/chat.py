@@ -279,9 +279,7 @@ class ChatTool(Tool):
         for conversation in channels:
             items.append(
                 Choice(
-                    title=_row_title(
-                        ctx, conversation, live, key_of, lanes, us=us, widths=widths
-                    ),
+                    title=_row_title(ctx, conversation, live, key_of, lanes, us=us, widths=widths),
                     value=conversation,
                     # ←→ move only the message. The lanes before it stay (_Lanes.head).
                     hscroll_from=lanes.head,

@@ -14,6 +14,13 @@ must agree about that width, and this page is where the user reads the agreement
   how it compares to ours (``1 byte · narrower than us``), because the width alone is only
   a number. Enter opens the node page of a row.
 
+The sections are the landmarks, and the rows under them are the shared contact list
+(:class:`~meshterm.ui.contactlist.ContactListScreen`): the same lanes, the same column
+header with its sort cue, the same key lane at the end, and the same ←→ pan that cuts no
+value. **Ctrl+←/→ sort inside each section** (JP, 2026-12-22), so a width that holds a
+hundred nodes can be read by name or by how long ago we heard them, and the width that each
+section is stays where the eye found it.
+
 A node is on the page when MeshTerm holds an advert of it with a stored width. Only an
 advert names its own originator, so no other class can put a node here. A node that we
 never heard advertise is absent, and absent is not a fault.
@@ -32,12 +39,18 @@ from typing import TYPE_CHECKING
 from rich.text import Text
 
 from .braillechart import meter
-from .marks import NARROW_HASH_MARK, SELF_MARK
+from .contactlist import (
+    HASH_WIDTH_LANES,
+    HASH_WIDTH_SORT_COLUMNS,
+    HASH_WIDTH_SORT_OPENS_ASCENDING,
+    ContactListScreen,
+    ContactRow,
+    ContactSection,
+)
+from .marks import NARROW_HASH_MARK
 from .menus import fit_cells, section_heading
-from .theme import name_style
-from .tui import Choice, Separator
-from .tui.select import SelectScreen
-from .widgets import DEFAULT_GLYPH, NODE_GLYPHS, _recency_style, age_seconds, format_age
+from .tui import Separator
+from .widgets import ContactsSort
 
 if TYPE_CHECKING:
     from ..core.models import Contact
@@ -51,28 +64,11 @@ WIDTHS: tuple[int, ...] = (1, 2, 3, 4)
 #: The cells of the label lane of the histogram (``3 bytes · ours``).
 _STEP_LABEL_W = 16
 
-#: The cells of the width lane of a row and of its heard lane (``52w``). The lane holds the
-#: byte count alone, under a ``BYTES`` header: the heading of the section already says the
-#: width in words, and it pins to the top row while the section scrolls, so the row would
-#: be repeating a landmark that is always in view. The cells go to the name instead.
-_WIDTH_W = 5
-_AGE_W = 5
-
-#: The cells of the pointer column of a row, and of its type mark with its gap.
-_POINTER_W = 2
-_MARK_W = 2
-
-#: The widest that a name lane gets. The filter measures a row at an unbounded width.
-_NAME_MAX_W = 24
-
 #: The smallest number of nodes from which the page judges our own width.
 _OWN_WIDTH_MIN_NODES = 5
 
 #: The share of the nodes that must be wider than ours before the page blames our radio.
 _OWN_WIDTH_SHARE = 0.6
-
-#: The footer hint. Enter opens the node page of the highlighted row.
-_HINT = "↑↓ move · Enter open · type to filter · Esc back"
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,20 +155,6 @@ def own_width_note(rows: Sequence[WidthRow], ours: int) -> str | None:
     )
 
 
-def _name_w(row_width: int) -> int:
-    """The width of the name lane, for a row of ``row_width`` cells (after the pointer)."""
-    return max(4, min(_NAME_MAX_W, row_width - _MARK_W - 2 - _WIDTH_W - 2 - _AGE_W))
-
-
-def _node_header(width: int) -> Text:
-    """The header line of a list of nodes: ``NAME``, ``BYTES``, and ``HEARD``."""
-    text = Text(" " * (_POINTER_W + _MARK_W), style="muted", no_wrap=True, overflow="ellipsis")
-    text.append(fit_cells("NAME", _name_w(width - _POINTER_W)))
-    text.append("  " + fit_cells("BYTES", _WIDTH_W, align="right"))
-    text.append("  " + fit_cells("HEARD", _AGE_W, align="right"))
-    return text
-
-
 def _histogram_header(peak: int) -> Text:
     """The header line of the histogram: the step, and ``#`` over the counts."""
     text = Text(fit_cells("WIDTH", _STEP_LABEL_W), style="muted", no_wrap=True)
@@ -200,43 +182,43 @@ def _bar_row(width: int, count: int, peak: int, ours: int, row_width: int) -> Te
     return text
 
 
-def _row_text(row: WidthRow, ours: int, width: int) -> Text:
-    """One node: its type mark, its name in its hue, its width, and how long ago we heard it."""
-    mark, mark_style = (
-        SELF_MARK if row.you else NODE_GLYPHS.get(row.node_type, DEFAULT_GLYPH)
-    )
-    text = Text(no_wrap=True, overflow="ellipsis")
-    text.append(f"{mark} ", style=mark_style)
-    # A node that nothing names shows its id in the grey of an unknown node: a bare hash
-    # that stands in for a name never takes a hue.
-    hue = "you" if row.you else (name_style(row.name, row.key) if row.name else "node.unknown")
-    text.append(fit_cells(row.label, _name_w(width)), style=hue)
-    narrow = bool(ours) and row.width < ours
-    text.append("  ")
-    text.append(
-        fit_cells(str(row.width), _WIDTH_W, align="right"),
-        style="warn" if narrow else None,
-    )
-    secs = age_seconds(row.last_seen)
-    age = "—" if row.you else format_age(secs)
-    text.append(
-        "  " + fit_cells(age, _AGE_W, align="right"),
-        style="faint" if row.you else _recency_style(secs),
-    )
-    return text
+def _contact_rows(rows: Sequence[WidthRow], ours: int) -> list[ContactRow]:
+    """The rows of one width as the lane data of the shared contact list.
+
+    A node that nothing names gives ``None`` for the name, so the list draws its muted
+    ``unknown`` and leaves its key lane unlit: a bare hash that stands in for a name never
+    takes a hue. The value of each row is the contact that Enter opens.
+
+    Args:
+        rows: The nodes of one section.
+        ours: The width of our own radio, 0 when it could not be read.
+    """
+    return [
+        ContactRow(
+            value=row.contact,
+            name=row.name,
+            key=(row.key or row.node_id or "").lower().removeprefix("0x"),
+            node_type=row.node_type,
+            last_seen=row.last_seen,
+            width=row.width,
+            narrow=bool(ours) and not row.you and row.width < ours,
+            you=row.you,
+        )
+        for row in rows
+    ]
 
 
-def _by_name(rows: Sequence[WidthRow]) -> list[WidthRow]:
-    """Our own node first in its group, then the others by name."""
-    return sorted(rows, key=lambda row: (not row.you, row.label.casefold()))
-
-
-def hash_widths_screen(rows: Sequence[WidthRow], *, ours: int) -> SelectScreen:
+def hash_widths_screen(
+    rows: Sequence[WidthRow], *, ours: int, sort: ContactsSort | None = None
+) -> ContactListScreen:
     """Build the Hash widths page from its rows.
 
     Args:
         rows: One row for each node whose width MeshTerm holds, our own node included.
         ours: The width of our own radio in bytes, 0 when it could not be read.
+        sort: The sort state to keep across the visit. ``None`` starts on ``NAME``, A→Z:
+            the width is what the sections say, so the order inside one of them is a way to
+            find a node and not a reading of its own.
 
     Returns:
         The screen. It resolves with the :class:`~meshterm.core.models.Contact` of the
@@ -246,34 +228,45 @@ def hash_widths_screen(rows: Sequence[WidthRow], *, ours: int) -> SelectScreen:
     title = f"Hash widths · {len(rows)} nodes"
     if ours:
         title += f" · {narrow} narrower than us"
-    items: list = []
+    lead: list = []
     note = own_width_note(rows, ours)
     if note is not None:
-        items.append(Separator(note, style="warn"))
+        lead.append(Separator(note, style="warn"))
 
+    # The histogram is on top: the shape of all the widths, before the lists of single
+    # nodes. It is a lead block, so it sits above the column header of the table.
     counted = counts(rows)
     peak = max((count for _width, count in counted), default=0) or 1
-    items.append(section_heading("All widths"))
-    items.append(Separator(lambda _w: _histogram_header(peak)))
+    lead.append(section_heading("All widths"))
+    lead.append(Separator(lambda _w: _histogram_header(peak)))
     for width, count in counted:
-        items.append(Separator(lambda w, b=width, c=count: _bar_row(b, c, peak, ours, w)))
+        lead.append(Separator(lambda w, b=width, c=count: _bar_row(b, c, peak, ours, w)))
 
+    sections = []
     if not rows:
-        items.append(section_heading("Nodes"))
-        items.append(
-            Separator("no advert on record carries a width — nothing heard yet", style="muted")
+        sections.append(
+            ContactSection(
+                heading="Nodes",
+                empty="no advert on record carries a width — nothing heard yet",
+            )
         )
-        return SelectScreen(title, items, footer_hint=_HINT)
-
     for width, count in counted:
         if not count:
             continue
-        group = _by_name([row for row in rows if row.width == width])
         note_words = compare_words(width, ours)
-        heading = width_words(width) + (f"  ·  {note_words}" if note_words else "")
-        items.append(section_heading(heading))
-        items.append(Separator(_node_header))
-        items += [
-            Choice(lambda w, r=row: _row_text(r, ours, w), row.contact) for row in group
-        ]
-    return SelectScreen(title, items, footer_hint=_HINT)
+        sections.append(
+            ContactSection(
+                heading=width_words(width) + (f"  ·  {note_words}" if note_words else ""),
+                rows=_contact_rows([r for r in rows if r.width == width], ours),
+            )
+        )
+    return ContactListScreen(
+        title,
+        sections=sections,
+        prefix_bytes=ours or 1,
+        sort=sort
+        or ContactsSort.from_name("name", HASH_WIDTH_SORT_COLUMNS, HASH_WIDTH_SORT_OPENS_ASCENDING),
+        lead=lead,
+        lanes=HASH_WIDTH_LANES,
+        pan=True,
+    )

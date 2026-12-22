@@ -28,9 +28,15 @@ The page reads the clock samples of the last ``clock_report_days`` (refer to
   :attr:`~meshterm.core.models.Contact.adverts_refused_until`), with the date until which
   it drops them. The node page of each one has the repair.
 
-Each section has a header line under its heading, which pins with the heading while the
-section scrolls. When most clocks are off in the same direction, the fault is probably
-ours. A note at the top then says that the clock of this computer can be wrong.
+The three lists of nodes are the shared contact list
+(:class:`~meshterm.ui.contactlist.ContactListScreen`): the same lanes, one column header
+pinned at the top of the page, the key lane at the end, and the ←→ pan that cuts no value.
+**Ctrl+←/→ sort inside each section** (JP, 2026-12-22): the sections are the landmarks of
+the page, and the columns are how the user reads one of them. ``Adverts refused`` keeps a
+table of its own, because its ``UNTIL`` is a date in the future and no other row has one.
+
+When most clocks are off in the same direction, the fault is probably ours. A note at the
+top then says that the clock of this computer can be wrong.
 """
 
 from __future__ import annotations
@@ -45,11 +51,24 @@ from rich.text import Text
 from ..core.models import NODE_TYPE_REPEATER, NODE_TYPE_ROOM
 from ..services.clock_offsets import ClockOffset
 from .braillechart import meter
+from .contactlist import (
+    CLOCK_LANES,
+    CLOCK_SORT_COLUMNS,
+    CLOCK_SORT_OPENS_ASCENDING,
+    ContactListScreen,
+    ContactRow,
+    ContactSection,
+)
 from .menus import fit_cells, marked_label, section_heading
 from .theme import name_style
 from .tui import Choice, Separator
-from .tui.select import SelectScreen
-from .widgets import DEFAULT_GLYPH, NODE_GLYPHS, age_seconds, format_age, format_offset
+from .widgets import (
+    DEFAULT_GLYPH,
+    NODE_GLYPHS,
+    ContactsSort,
+    format_age,
+    format_offset,
+)
 
 if TYPE_CHECKING:
     from ..core.models import Contact
@@ -61,7 +80,11 @@ _EDGES_S = (3600, 86400, 365 * 86400)
 #: The cells of the label lane of the histogram (``1d-1y behind``).
 _BUCKET_LABEL_W = 14
 
-#: The cells of the offset lane of a row (``11h 59m behind``) and of its age lane (``52w``).
+#: The cells of the offset lane and the age lane of the ``Adverts refused`` table, which
+#: draws its own lanes (refer to :func:`_refused_header`). Each list of nodes draws the
+#: lanes of the shared contact list instead (:data:`~meshterm.ui.contactlist.CLOCK_LANES`),
+#: and these two values keep the ``UNTIL`` column over the same cells as its ``OFFSET`` and
+#: ``HEARD`` columns.
 _OFFSET_W = 15
 _AGE_W = 4
 
@@ -81,9 +104,6 @@ _OWN_CLOCK_SHARE = 0.6
 #: The value of the bulk ``Sync their clocks…`` row of the Managed nodes section. Each
 #: other row resolves with its contact.
 SYNC_ALL = "sync-all"
-
-#: The footer hint. Enter opens the node page of the highlighted row.
-_HINT = "↑↓ move · Enter open · type to filter · Esc back"
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,19 +254,6 @@ def _name_w(row_width: int) -> int:
     return max(4, min(_NAME_MAX_W, row_width - _MARK_W - 2 - _OFFSET_W - 2 - _AGE_W))
 
 
-def _node_header(width: int) -> Text:
-    """The header line of a list of nodes: ``NAME``, ``OFFSET``, and ``LAST``.
-
-    A separator gets the full width, and a row gets it less the pointer column. Thus the
-    header pads the pointer and the type mark itself, and each label is above its lane.
-    """
-    text = Text(" " * (_POINTER_W + _MARK_W), style="muted", no_wrap=True, overflow="ellipsis")
-    text.append(fit_cells("NAME", _name_w(width - _POINTER_W)))
-    text.append("  " + fit_cells("OFFSET", _OFFSET_W, align="right"))
-    text.append("  " + fit_cells("LAST", _AGE_W, align="right"))
-    return text
-
-
 def _histogram_header(peak: int) -> Text:
     """The header line of the histogram: the step, and ``#`` over the counts."""
     text = Text(fit_cells("OFFSET", _BUCKET_LABEL_W), style="muted", no_wrap=True)
@@ -272,35 +279,6 @@ def _bar_row(step: Bucket, count: int, peak: int, width: int) -> Text:
     return text
 
 
-def _offset_cells(row: ClockRow, tolerance_s: float, text: Text) -> None:
-    """Append the offset lane and the age lane of a row to ``text``."""
-    text.append("  ")
-    if row.offset is None:
-        text.append(fit_cells("no sample", _OFFSET_W, align="right"), style="muted")
-        text.append("  " + fit_cells("—", _AGE_W, align="right"), style="faint")
-        return
-    if row.out_of_sync(tolerance_s):
-        words = format_offset(row.offset.offset_s)
-        text.append(fit_cells(words, _OFFSET_W, align="right"), style="warn")
-    else:
-        text.append(fit_cells("in sync", _OFFSET_W, align="right"))
-    age = format_age(age_seconds(row.offset.last_at))
-    text.append("  " + fit_cells(age, _AGE_W, align="right"), style="muted")
-
-
-def _row_text(row: ClockRow, tolerance_s: float, width: int) -> Text:
-    """One node: its type mark, its name in its hue, its offset, and the age of its sample."""
-    glyph, glyph_style = NODE_GLYPHS.get(row.node_type, DEFAULT_GLYPH)
-    text = Text(no_wrap=True, overflow="ellipsis")
-    text.append(f"{glyph} ", style=glyph_style)
-    # A node that nothing names shows its id in the grey of an unknown node: a bare hash
-    # that stands in for a name never takes a hue.
-    hue = name_style(row.name, row.key) if row.name else "node.unknown"
-    text.append(fit_cells(row.label, _name_w(width)), style=hue)
-    _offset_cells(row, tolerance_s, text)
-    return text
-
-
 def _refused_header(width: int) -> Text:
     """The header line of the refused adverts: ``NAME`` and ``UNTIL``."""
     text = Text(" " * (_POINTER_W + _MARK_W), style="muted", no_wrap=True, overflow="ellipsis")
@@ -322,14 +300,6 @@ def _refused_text(row: ClockRow, width: int) -> Text:
     return text
 
 
-def _name_line(row: ClockRow, tolerance_s: float, width: int) -> Text:
-    """One sender with no key: page text under the row column, in the unknown grey."""
-    text = Text(" " * (_POINTER_W + _MARK_W), no_wrap=True, overflow="ellipsis")
-    text.append(fit_cells(row.label, _name_w(width - _POINTER_W)), style="node.unknown")
-    _offset_cells(row, tolerance_s, text)
-    return text
-
-
 def _by_size(rows: Sequence[ClockRow]) -> list[ClockRow]:
     """The largest offset first, then the nodes with no offset, by name."""
     return sorted(
@@ -338,13 +308,51 @@ def _by_size(rows: Sequence[ClockRow]) -> list[ClockRow]:
     )
 
 
-def clock_drift_screen(rows: Sequence[ClockRow], *, tolerance_s: float) -> SelectScreen:
+def _contact_rows(rows: Sequence[ClockRow], tolerance_s: float) -> list[ContactRow]:
+    """The rows of one section as the lane data of the shared contact list.
+
+    A node that nothing names gives ``None`` for the name, so the list draws its muted
+    ``unknown`` and leaves its key lane unlit: a bare id that stands in for a name never
+    takes a hue. The ``off_sync`` flag is what puts the offset in amber, and it is the same
+    answer that the title of the page counts.
+
+    Args:
+        rows: The senders of one section.
+        tolerance_s: The ``clock_tolerance_s`` preference.
+    """
+    return [
+        ContactRow(
+            value=row.contact if row.contact is not None else row.label,
+            name=row.name,
+            key=(row.key or "").lower().removeprefix("0x"),
+            node_type=row.node_type,
+            last_seen=row.offset.last_at if row.offset is not None else None,
+            offset_s=row.offset.offset_s if row.offset is not None else None,
+            off_sync=row.out_of_sync(tolerance_s),
+            managed=row.managed,
+            unknown=not row.key,
+        )
+        for row in rows
+    ]
+
+
+def clock_drift_screen(
+    rows: Sequence[ClockRow],
+    *,
+    tolerance_s: float,
+    prefix_bytes: int = 1,
+    sort: ContactsSort | None = None,
+) -> ContactListScreen:
     """Build the Clock drift page from its rows.
 
     Args:
         rows: Each sender with a clock sample in the window, keyed or not, and each managed
             node.
         tolerance_s: The ``clock_tolerance_s`` preference.
+        prefix_bytes: The width of the hash in bytes, to light at the start of each key.
+        sort: The sort state to keep across the visit. ``None`` starts on ``OFFSET``, the
+            worst clock first, which is the order that the page had before it could be
+            sorted.
 
     Returns:
         The screen. It resolves with the :class:`~meshterm.core.models.Contact` of the
@@ -353,70 +361,92 @@ def clock_drift_screen(rows: Sequence[ClockRow], *, tolerance_s: float) -> Selec
     current = _current(rows)
     off = [r for r in current if r.out_of_sync(tolerance_s)]
     title = f"Clock drift · {len(current)} nodes · {len(off)} out of sync"
-    items: list = []
+    lead: list = []
     note = own_clock_note(rows, tolerance_s)
     if note is not None:
-        items.append(Separator(note, style="warn"))
-
-    def node_rows(group: Sequence[ClockRow]) -> list:
-        return [Choice(lambda w, r=r: _row_text(r, tolerance_s, w), r.contact) for r in group]
+        lead.append(Separator(note, style="warn"))
 
     # The histogram is on top: the shape of all the clocks, before the lists of single
-    # nodes (JP, 2026-11-03).
+    # nodes (JP, 2026-11-03). It is a lead block, so it sits above the column header.
     counted = histogram(rows, tolerance_s)
     peak = max((count for _step, count in counted), default=0) or 1
-    items.append(section_heading("All clocks"))
-    items.append(Separator(lambda _w: _histogram_header(peak)))
+    lead.append(section_heading("All clocks"))
+    lead.append(Separator(lambda _w: _histogram_header(peak)))
     for step, count in counted:
-        items.append(Separator(lambda w, s=step, c=count: _bar_row(s, c, peak, w)))
+        lead.append(Separator(lambda w, s=step, c=count: _bar_row(s, c, peak, w)))
 
-    managed = _by_size([r for r in rows if r.managed and r.contact is not None])
+    sections: list[ContactSection] = []
+    managed = [r for r in rows if r.managed and r.contact is not None]
     if managed:
-        items.append(section_heading("Managed nodes"))
-        items.append(Separator(_node_header))
-        items += node_rows(managed)
         # The bulk action ends the section, as the maintenance rows end the Contacts list.
         # It shows for each page with a managed repeater or room server, whatever the
-        # offsets, because an offset can be old. It is a list of its own, with its own icon
-        # column, so a blank seam goes on each side of it: the node rows above and below
-        # have one-cell type marks, and its clock is two cells. The heading that follows
-        # adds no second blank line under a blank one.
+        # offsets, because an offset can be old. A blank seam goes on each side of it: it is
+        # a list of its own, with its own icon column, and the heading that follows adds no
+        # second blank line under a blank one.
+        extra: list = []
         due = clocks_to_sync(rows)
         if due:
             label = marked_label("🕒", "Sync their clocks…", "")
             label.append(f"  ·  {len(due)} {'node' if len(due) == 1 else 'nodes'}", "muted")
-            items += [
+            extra = [
                 Separator(" "),
                 Choice(title=label, value=SYNC_ALL, always_shown=True),
                 Separator(" "),
             ]
+        sections.append(
+            ContactSection(
+                heading="Managed nodes",
+                rows=_contact_rows(managed, tolerance_s),
+                extra=extra,
+            )
+        )
 
-    others = _by_size([r for r in off if not r.managed and r.contact is not None])
-    items.append(section_heading("Out of sync"))
-    if others:
-        items.append(Separator(_node_header))
-        items += node_rows(others)
-    else:
-        items.append(Separator("no other clock is out of sync", style="muted"))
+    others = [r for r in off if not r.managed and r.contact is not None]
+    sections.append(
+        ContactSection(
+            heading="Out of sync",
+            rows=_contact_rows(others, tolerance_s),
+            empty="no other clock is out of sync",
+        )
+    )
 
-    nameless = _by_size([r for r in off if r.offset is not None and not r.offset.keyed])
+    nameless = [r for r in off if r.offset is not None and not r.offset.keyed]
     if nameless:
-        items.append(section_heading("Senders with no key"))
-        items.append(Separator(_node_header))
-        items += [Separator(lambda w, r=r: _name_line(r, tolerance_s, w)) for r in nameless]
+        # A name is not a node, so there is no node page to open. The rows draw in the same
+        # lanes as every other row, and the highlight goes past them.
+        sections.append(
+            ContactSection(
+                heading="Senders with no key",
+                rows=_contact_rows(nameless, tolerance_s),
+                selectable=False,
+            )
+        )
 
     # The contacts whose adverts the device refuses, because their clocks were once ahead
     # (refer to Contact.adverts_refused_until). Their node page has the repair. Last on the
-    # page (JP, 2026-11-03): a rare state of the device, not a reading of the clocks.
+    # page (JP, 2026-11-03): a rare state of the device, not a reading of the clocks. It
+    # keeps a table of its own, because its UNTIL is a date in the future: the recency heat
+    # of the shared lanes measures the past, and no other row on the page has such a value.
+    tail: list = []
     refused = sorted(
         (r for r in rows if r.contact is not None and r.contact.adverts_refused_until),
         key=lambda r: r.label.casefold(),
     )
     if refused:
-        items.append(section_heading("Adverts refused"))
-        items.append(Separator(_refused_header))
-        items += [Choice(lambda w, r=r: _refused_text(r, w), r.contact) for r in refused]
-    return SelectScreen(title, items, footer_hint=_HINT)
+        tail.append(section_heading("Adverts refused"))
+        tail.append(Separator(_refused_header))
+        tail += [Choice(lambda w, r=r: _refused_text(r, w), r.contact) for r in refused]
+    return ContactListScreen(
+        title,
+        sections=sections,
+        prefix_bytes=max(1, prefix_bytes),
+        sort=sort
+        or ContactsSort.from_name("offset", CLOCK_SORT_COLUMNS, CLOCK_SORT_OPENS_ASCENDING),
+        lead=lead,
+        tail=tail,
+        lanes=CLOCK_LANES,
+        pan=True,
+    )
 
 
 def clocks_to_sync(rows: Sequence[ClockRow]) -> list[Contact]:

@@ -47,7 +47,7 @@ next paint fills the rows again, and the highlight, the sort, the filter, and th
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -63,7 +63,7 @@ from .marks import (
     SELF_MARK,
     UNKNOWN_MARK,
 )
-from .menus import fit_cells
+from .menus import fit_cells, section_heading
 from .theme import glyph, name_style, snr_style
 from .tui.select import Choice, SelectScreen, Separator
 from .widgets import (
@@ -73,6 +73,7 @@ from .widgets import (
     _recency_style,
     age_seconds,
     format_age,
+    format_offset,
     highlighted_hash,
 )
 
@@ -126,15 +127,29 @@ class ContactLane:
         kind: ``"age"`` for a datetime drawn as a relative age in the colour of the
             recency heat, ``"count"`` for an integer count drawn muted (a faint ``—``
             when ``None``), ``"snr"`` for a signal reading drawn in the SNR scale of the
-            app (a muted ``—`` when ``None``), or ``"text"`` for a string drawn on the
-            left (a faint ``—`` when ``None``). A ``text`` lane has no fixed width: the
-            list sizes it to its widest value (refer to :func:`_sized`), and
+            app (a muted ``—`` when ``None``), ``"offset"`` for a clock offset in
+            seconds drawn in words (``11h 59m behind``), or ``"text"`` for a string drawn
+            on the left (a faint ``—`` when ``None``). A ``text`` lane has no fixed
+            width: the list sizes it to its widest value (refer to :func:`_sized`), and
             :attr:`width` is the minimum.
-        absent: What an ``age`` lane draws when it has no value. ``"never"`` is the usual
-            word, and it is a *fact*: MeshTerm never heard the node. A lane whose source
-            can leave the age out without that meaning says so with ``"—"`` instead
-            (:data:`NEIGHBOUR_HEARD_LANE`: the remote node hears the neighbour, and it did
-            not say when).
+        absent: What an ``age`` or an ``offset`` lane draws when it has no value.
+            ``"never"`` is the usual word, and it is a *fact*: MeshTerm never heard the
+            node. A lane whose source can leave the value out without that meaning says so
+            in its own words. :data:`NEIGHBOUR_HEARD_LANE` draws ``"—"``, because the
+            remote node hears the neighbour and did not say when, and :data:`OFFSET_LANE`
+            draws ``"no sample"``, because the node never sent a time to compare.
+        flag: The name of a boolean :class:`ContactRow` attribute that puts the value of
+            the lane in the ``warn`` style. It is for a lane whose number alone cannot
+            say whether it is a fault: a hash width is wrong only against *our* width,
+            and a clock offset only against the tolerance. The row carries the answer,
+            which the page already worked out for its marks, and the lane reads it. An
+            empty name leaves each value in the usual style of its kind.
+        self_value: Whether **our own node** has a real value in this lane. The row of our
+            node draws a faint ``—`` in each middle lane by default, because MeshTerm
+            never hears, traces, or archives its own radio (refer to :func:`_you_lane`). A
+            lane that asks something else does have an answer for us: where we are
+            (``PLACE``), how many bytes of a key we route on (``BYTES``). It is a
+            declaration and not a branch, so a new such lane is one word here.
     """
 
     column: str
@@ -143,6 +158,8 @@ class ContactLane:
     field: str
     kind: str = "age"
     absent: str = "never"
+    flag: str = ""
+    self_value: bool = False
 
 
 #: How long ago MeshTerm last heard the node: the lane that each list of *live* contacts has.
@@ -164,7 +181,7 @@ ARCHIVED_LANE = ContactLane("archived", "ARCHIVED", 8, "archived_at")
 #: :class:`~meshterm.core.places.Place`). It is text, so the list sizes it to its widest value.
 #: On the Contacts screen it is the last lane, so it is immediately before the key. On the
 #: Archived list it is the first lane, after the name (JP, 2026-11-03).
-PLACE_LANE = ContactLane("place", "PLACE", 5, "place", kind="text")
+PLACE_LANE = ContactLane("place", "PLACE", 5, "place", kind="text", self_value=True)
 
 #: The signal-to-noise ratio that a **remote** node measured when it received from this
 #: one: the first lane of the neighbour table of a repeater. It is not our own reading, and
@@ -191,6 +208,26 @@ LOCKED_LANE = ContactLane("locked", "LOCKED", 6, "locked_at", absent="—")
 #: to its widest value. A faint ``—`` is the usual answer, and it is the answer that means
 #: *this lock is the only thing holding the contact*.
 COVERED_LANE = ContactLane("covered", "COVERED", 7, "covered_by", kind="text")
+
+#: How many bytes of a key the node routes on (refer to
+#: :mod:`~meshterm.services.hash_widths`): the first lane of the Hash widths page. It is a
+#: count, so a narrow node and a wide one are one keystroke apart. The ``narrow`` flag puts
+#: a width under our own in ``warn``, the same amber as the ``⚠`` mark of the row.
+WIDTH_LANE = ContactLane("width", "BYTES", 5, "width", kind="count", flag="narrow", self_value=True)
+
+#: How far the clock of the node is from ours, in seconds: the first lane of the Clock drift
+#: page. It is drawn in words (``11h 59m behind``), and it sorts on the *size* of the
+#: offset, so the worst clock is one keystroke away in either direction. The ``off_sync``
+#: flag puts an offset past the tolerance in ``warn``.
+OFFSET_LANE = ContactLane(
+    "offset", "OFFSET", 15, "offset_s", kind="offset", flag="off_sync", absent="no sample"
+)
+
+#: How long ago MeshTerm last heard a *time* from the node: the age of its newest clock
+#: sample, on the Clock drift page. It draws ``—`` and not ``never`` where there is none,
+#: because a managed node with no sample is a node that MeshTerm heard and that never sent
+#: a time. ``never`` there would be a claim about the node that is not true.
+SAMPLE_HEARD_LANE = ContactLane("heard", "HEARD", 5, "last_seen", absent="—")
 
 #: The middle lanes of the usual contact list: ``NAME · HEARD · PKTS · KEY``.
 DEFAULT_LANES: tuple[ContactLane, ...] = (HEARD_LANE, PKTS_LANE)
@@ -230,6 +267,16 @@ LOCKED_LANES: tuple[ContactLane, ...] = (HEARD_LANE, LOCKED_LANE, COVERED_LANE)
 #: about what the contact still transmits. It is about where the contact is, and when it
 #: left. The ``PLACE`` lane is the same as on the Contacts screen.
 ARCHIVED_LANES: tuple[ContactLane, ...] = (PLACE_LANE, ARCHIVED_LANE)
+
+#: The middle lanes of the Hash widths page: ``NAME · BYTES · HEARD · KEY``. The key
+#: ends the row as it does on each contact list, and here it is the subject: the width is
+#: how many bytes of *that* key a route carries, and the lit hash is those bytes.
+HASH_WIDTH_LANES: tuple[ContactLane, ...] = (WIDTH_LANE, HEARD_LANE)
+
+#: The middle lanes of the Clock drift page: ``NAME · OFFSET · HEARD · KEY``. The
+#: heard age is beside the offset because the two answer one question together: an offset
+#: is a claim from one advert or one message, and an old claim is a weak claim.
+CLOCK_LANES: tuple[ContactLane, ...] = (OFFSET_LANE, SAMPLE_HEARD_LANE)
 
 
 def _row_marks(row: ContactRow) -> str:
@@ -365,6 +412,32 @@ ARCHIVED_SORT_OPENS_ASCENDING: dict[str, bool] = {
     "hash": True,
 }
 
+#: The sort ring of the Hash widths page: ``NAME · HEARD · KEY``. There is no stop on
+#: ``BYTES``: the page groups its nodes in a section for each width (JP, 2026-12-22), so
+#: every row of a section holds the same number, and a sort on it would move nothing. The
+#: lane still draws, because the width of the node is what the page is about, and the
+#: ``⚠`` beside it is read against that number. A ring stop that changes nothing is
+#: worse than a column with no sort cue.
+HASH_WIDTH_SORT_COLUMNS: tuple[str, ...] = ("name", "heard", "hash")
+HASH_WIDTH_SORT_OPENS_ASCENDING: dict[str, bool] = {
+    "name": True,
+    "heard": True,
+    "hash": True,
+}
+
+#: The sort ring of the Clock drift page: ``NAME · OFFSET · HEARD · KEY``, the same as
+#: :data:`CLOCK_LANES`. It opens on ``offset`` *descending*, so the worst clock is first:
+#: that is the order that the page had before it could be sorted. The metric is the *size*
+#: of the offset, so a clock behind and a clock ahead by the same amount are together, and
+#: a managed node with no sample at all collects at the in-sync end in both directions.
+CLOCK_SORT_COLUMNS: tuple[str, ...] = ("name", "offset", "heard", "hash")
+CLOCK_SORT_OPENS_ASCENDING: dict[str, bool] = {
+    "name": True,
+    "offset": False,
+    "heard": True,
+    "hash": True,
+}
+
 #: The style of the active sort column and its triangle. It is the same as in the header of
 #: the static Contacts table (refer to :func:`~meshterm.ui.widgets._sort_header`), so that
 #: sort cues look the same everywhere. It is the ``cursor`` white of the app, the same
@@ -399,6 +472,16 @@ class ContactRow:
             style.
         count: The packet count. ``None`` renders a faint ``—`` (MeshTerm never heard the
             node).
+        width: How many bytes of a key the node routes on, from its newest advert (refer to
+            :mod:`~meshterm.services.hash_widths`). It fills the ``BYTES`` lane
+            (:data:`WIDTH_LANE`). ``None`` renders a faint ``—``: no advert on record says
+            what the node uses, and absent is never narrow. Lists without that lane ignore
+            it.
+        offset_s: How far the clock of the node is from ours, in seconds, positive for a
+            clock ahead of ours. It fills the ``OFFSET`` lane (:data:`OFFSET_LANE`), which
+            draws the size in words where :attr:`off_sync` is set and ``in sync`` where it
+            is not. ``None`` renders ``no sample``: a managed node that MeshTerm heard and
+            that never sent a time. Lists without that lane ignore it.
         last_traced: When this node was last traced (aware UTC). It fills the ``TRACED``
             lane (:data:`TRACE_LANES`), in the colour of the recency heat. ``None`` shows
             ``never``. Lists that do not declare the lane ignore it.
@@ -436,7 +519,11 @@ class ContactRow:
         narrow: Whether the node routes on fewer bytes of a key than our own node does
             (refer to :mod:`~meshterm.services.hash_widths`). The ``⚠`` then goes last in
             the same column. It is not exclusive with any mark above it: a locked, managed,
-            muted node can route narrow as well.
+            muted node can route narrow as well. It also puts the ``BYTES`` lane in
+            ``warn`` (:attr:`ContactLane.flag`).
+        off_sync: Whether the clock of the node is past the ``clock_tolerance_s``
+            preference. It puts the ``OFFSET`` lane in ``warn``
+            (:attr:`ContactLane.flag`). Lists without that lane ignore it.
         unknown: Whether nothing can place this node: it is not a contact of the device,
             and no stored advert names it. The row then starts with the ``○`` unknown mark
             in place of a type mark, because a type mark would be a claim about a node
@@ -460,12 +547,58 @@ class ContactRow:
     snr: float | None = None
     heard_by_node: datetime | None = None
     place: str | None = None
+    width: int | None = None
+    offset_s: float | None = None
     locked: bool = False
     managed: bool = False
     muted: bool = False
     narrow: bool = False
+    off_sync: bool = False
     unknown: bool = False
     you: bool = False
+
+
+@dataclass(frozen=True)
+class ContactSection:
+    """One named block of rows in a contact list, with its own heading.
+
+    A list is one block of rows by default. A *page* that groups its nodes by what it is
+    reporting (the widths of the Hash widths page, the managed and the drifting clocks of
+    the Clock drift page) gives its blocks as sections instead. The sort then works **inside
+    each section** (JP, 2026-12-22): the sections are the landmarks of the page, and the
+    columns are how the user reads one of them.
+
+    Each section keeps one thing that the whole list shares: the lanes, their widths, the
+    column header, the sort state, and the pan. Thus the columns of the page stand in one
+    set of lines down each section, the header above them is drawn one time and stays
+    pinned, and one Ctrl+arrow press sorts every section at the same time.
+
+    Attributes:
+        heading: The words of the section heading (:func:`~meshterm.ui.menus.section_heading`).
+            An empty string draws no heading, which is the one anonymous section of a plain
+            list.
+        rows: The lane data of the contacts of the section. The :attr:`ContactRow.you` rows
+            are pinned first inside the section, and the rest are sorted by the active sort.
+        empty: The muted line to draw where the section has no rows (``no other clock is out
+            of sync``). An empty string leaves the whole section out instead, heading and
+            all, which is what a page wants for a group that nothing fell into.
+        extra: Rows (choices and separators) drawn after the contacts of the section: the
+            bulk ``Sync their clocks…`` of the managed clocks. They stay after the rows of
+            their own section, whatever the sort.
+        selectable: Whether Enter acts on the rows of the section. ``False`` draws them in
+            the same lanes, and the highlight goes past them: it is for a block that the
+            page reports but cannot open, the channel senders of the Clock drift page whose
+            name resolves to no single key. A name is not a node, so there is no node page
+            to go to. The lanes are still the lanes of the list, so the values of such a row
+            stand in the same columns as every other row, and the key lane says what the row
+            is: a muted ``?``.
+    """
+
+    heading: str = ""
+    rows: list[ContactRow] = dataclasses.field(default_factory=list)
+    empty: str = ""
+    extra: list = dataclasses.field(default_factory=list)
+    selectable: bool = True
 
 
 def _header(
@@ -564,8 +697,16 @@ def _lane_cell(row: ContactRow, lane: ContactLane) -> Text:
     large count cannot make the column wider. An ``snr`` lane draws the reading signed, to
     one decimal, in the SNR scale that each other surface of the app uses. A ``text`` lane
     draws its string on the left, padded to the lane, or a faint ``—`` where there is none.
+    An ``offset`` lane draws a clock offset in words (:func:`format_offset`), or a faint
+    the word of its :attr:`~ContactLane.absent` where there is no sample at all.
+
+    A lane with a :attr:`~ContactLane.flag` reads that boolean from the row, and draws its
+    value in ``warn`` where it is set. A number alone cannot say whether it is a fault: the
+    page works that out (against our own width, against the clock tolerance) for the marks
+    of the row, and the lane says the same thing in the same amber.
     """
     value = getattr(row, lane.field, None)
+    warn = bool(lane.flag) and bool(getattr(row, lane.flag, False))
     if lane.kind == "text":
         if not value:
             return Text(_pad_cells("—", lane.width), style="faint")
@@ -573,7 +714,14 @@ def _lane_cell(row: ContactRow, lane: ContactLane) -> Text:
     if lane.kind == "count":
         if value is None:
             return Text(f"{'—':>{lane.width}}", style="faint")
-        return Text(f"{min(value, 99999):>{lane.width}}", style="muted")
+        return Text(f"{min(value, 99999):>{lane.width}}", style="warn" if warn else "muted")
+    if lane.kind == "offset":
+        if value is None:
+            return Text(f"{lane.absent:>{lane.width}}", style="muted")
+        # Inside the tolerance the exact number is noise, and the words are the answer that
+        # the user came for. Past it, the size is the whole point, and the lane is amber.
+        words = format_offset(float(value)) if warn else "in sync"
+        return Text(f"{words:>{lane.width}}", style="warn" if warn else None)
     if lane.kind == "snr":
         if value is None:
             return Text(f"{'—':>{lane.width}}", style="muted")
@@ -600,8 +748,9 @@ def _you_lane(
     longer than any lane, so it shows as many digits as fit, and then an ellipsis. **Each
     middle lane shows a faint ``—``**, whatever lanes the list declares. MeshTerm never
     hears, traces, or archives our node, so no middle lane has a value to show, and
-    each lane says so in the same way. The one exception is a ``text`` lane (the place), which
-    shows its value when the row has one.
+    each lane says so in the same way. The exception is a lane that declares
+    :attr:`~ContactLane.self_value`, which our node has a real answer for (where we are, how
+    many bytes of a key we route on). Such a lane draws its value as any other row does.
     """
     text = Text(" " * lock_w, no_wrap=True, overflow="ellipsis")  # our node is never locked
     text.append(SELF_MARK[0], style=SELF_MARK[1])
@@ -620,8 +769,9 @@ def _you_lane(
         text.append(fit_cells(row.name or "you", name_w), style="you")
     for lane in lanes:
         text.append(_GAP_S)
-        if lane.kind == "text":
-            # The place of our node is a fact about where it is, and MeshTerm can know it.
+        if lane.self_value:
+            # A fact that MeshTerm can know about its own radio, not a measurement of what
+            # it heard from it.
             text.append_text(_lane_cell(row, lane))
         else:
             text.append(f"{'—':>{lane.width}}", style="faint")
@@ -705,7 +855,8 @@ def _ordered(
     The two fixed columns sort on their own values: name A→Z, and ``hash`` by the displayed
     key (ascending = ``0`` → ``f``). Each other column is a declared :class:`ContactLane`,
     and sorts by the metric of the lane. A ``count`` lane sorts by its count, an ``snr``
-    lane by its reading, and an ``age`` lane by *age in seconds*. Thus ascending puts the
+    lane by its reading, an ``offset`` lane by the *size* of the offset, and an ``age``
+    lane by *age in seconds*. Thus ascending puts the
     newest first, and a row with no value at all collects at the old end in both
     directions. Because of this property, ``heard``, ``traced``, and ``archived`` behave
     the same, and no line of code names any of them.
@@ -737,6 +888,13 @@ def _ordered(
             return (0, str(value).casefold()) if value else (1, "")
         if lane.kind == "count":
             return value or 0
+        if lane.kind == "offset":
+            # The *size* of the offset, so a clock behind and a clock ahead by the same
+            # amount sort together: how far a clock is wrong is the question, and which
+            # side of ours it is wrong on is a separate reading. A node with no sample has
+            # the smallest value there is, so it collects at the in-sync end in both
+            # directions, and it makes no claim in either.
+            return abs(float(value)) if value is not None else float("-inf")
         if lane.kind == "snr":
             # A reading that the node did not give is the weakest value there is, so it
             # collects at the weak end in both directions, as a node that was never heard
@@ -780,6 +938,10 @@ class ContactListScreen(SelectScreen):
 
     With ``pan=True`` the list cuts no value (refer to the module docstring). Its rows and
     its column header are one table that ←→ pan, with the marks and the name held still.
+
+    With ``sections`` the rows are **grouped under headings**, and the sort works inside
+    each group (refer to :class:`ContactSection`). The sections stay as the landmarks of the
+    page, and the columns are how the user reads one of them.
     """
 
     floating = False
@@ -825,7 +987,8 @@ class ContactListScreen(SelectScreen):
         self,
         title: str,
         *,
-        rows: list[ContactRow],
+        rows: list[ContactRow] | None = None,
+        sections: Sequence[ContactSection] | None = None,
         prefix_bytes: int,
         sort: ContactsSort,
         prompt: str = "",
@@ -841,9 +1004,14 @@ class ContactListScreen(SelectScreen):
 
         Args:
             title: The short heading in the border.
-            rows: The lane data of each contact. The :attr:`ContactRow.you` rows are
-                pinned first (in the given order), and this method sorts the other rows by
-                ``sort``.
+            rows: The lane data of each contact, as one block. The
+                :attr:`ContactRow.you` rows are pinned first (in the given order), and this
+                method sorts the other rows by ``sort``. Give this or ``sections``, not
+                both.
+            sections: The named blocks of a list that groups its rows (refer to
+                :class:`ContactSection`). The sort works inside each section, and every
+                section shares the lanes, the column header, and the pan of the list. With
+                ``None``, ``rows`` is the one anonymous section.
             prefix_bytes: The width of the hash in bytes, to light at the start of each key.
             sort: The sort state. The Ctrl+arrow keys change it in place. Give the same
                 instance each time that the list opens again, so that the chosen order
@@ -876,14 +1044,14 @@ class ContactListScreen(SelectScreen):
                 again when the service counts a change (refer to :meth:`render_body`).
                 With ``None``, each row keeps the place that the caller gave it.
         """
+        assert rows is None or sections is None, "give rows or sections, not both"
         self._places = places if PLACE_LANE in lanes else None
         self._place_rev = self._places.revision if self._places is not None else 0
-        rows = self._with_places(rows)
-        self._contact_rows = rows
+        self._set_rows(list(rows or []) if sections is None else sections)
         self._prefix_bytes = prefix_bytes
         self._sort = sort
         self._declared_lanes = tuple(lanes)
-        self._lanes = _sized(self._declared_lanes, rows)
+        self._lanes = _sized(self._declared_lanes, self._contact_rows)
         self._pan_table = pan
         #: The cells of the mark column, the type glyph, and the name: the head that stays
         #: still while the table pans. The first paint finds the real value (refer to
@@ -906,53 +1074,101 @@ class ContactListScreen(SelectScreen):
             key_hint=key_hint,
         )
 
-    def _compose_items(self) -> list:
-        """The lead rows, the column header with the sort, the contact lanes, the tail rows.
+    def _set_rows(self, source: list[ContactRow] | Sequence[ContactSection]) -> None:
+        """Store the rows as sections, with the place of each node filled in.
 
-        The rows of our node are first in the lanes and stay first, whatever the sort.
-        Only the block below them changes order (refer to :func:`_ordered`). The tail rows
-        (the archive actions of the Contacts screen) end the list, after all the contacts,
-        whatever the sort.
+        A plain list of rows becomes the one anonymous section, so that everything below
+        reads sections only and no line of code asks which shape the caller gave.
+
+        Args:
+            source: The rows of a plain list, or the sections of a grouped one.
+        """
+        sections = (
+            [ContactSection(rows=source)]
+            if source and isinstance(source[0], ContactRow)
+            else [ContactSection()]
+            if not source
+            else list(source)  # type: ignore[arg-type]
+        )
+        self._sections = [
+            dataclasses.replace(sec, rows=self._with_places(list(sec.rows))) for sec in sections
+        ]
+        #: Every row of every section, for the measurements that the whole list shares: the
+        #: width of the name lane, the width of the lock column, and the width of a text
+        #: lane. The columns must stand in one set of lines down the page, so each one is
+        #: measured against every row and not against the section that holds it.
+        self._contact_rows = [row for sec in self._sections for row in sec.rows]
+
+    def _compose_items(self) -> list:
+        """The lead rows, the column header with the sort, the sections, the tail rows.
+
+        The header is drawn one time, above the first section, and it stays pinned at the
+        top of the list: its lane names mean the same thing in each section. The heading of
+        a section pins under it while that section scrolls. Thus the user can always read
+        both which block a row is in and which column each cell is.
+
+        Inside a section, the rows of our node are first and stay first, whatever the sort.
+        Only the block below them changes order (refer to :func:`_ordered`). The ``extra``
+        rows of a section follow its contacts, and the tail rows (the archive actions of the
+        Contacts screen) end the whole list, after every section.
         """
         items: list = list(self._lead)
         # The text lanes are as wide as the widest value that the rows have now. A change of
         # the rows (a place that was found) can make a lane wider.
         self._lanes = _sized(self._declared_lanes, self._contact_rows)
-        # The lane names come before the contacts as their landmark, so they stay pinned at
-        # the top while the list scrolls. Thus the user can still read the columns of a row
-        # far down in the sort. In a list that pans, the header pans with the rows, and it
-        # holds the same head still.
         lock_w = _lock_lane_width(self._contact_rows)
+        grouped = any(sec.heading for sec in self._sections)
+        # In a list that pans, the header pans with the rows, and it holds the same head
+        # still. A grouped list pins it for the full page, because the headings below it are
+        # the landmarks. A plain list has no other landmark, so there the header is one.
         items.append(
             Separator(
                 _header(self._name_w, self._sort, self._lanes, lock_w),
-                heading=True,
+                heading=not grouped,
+                pinned=grouped,
                 pans=self._pan_table,
                 hscroll_from=self._anchor,
             )
         )
-        pinned = [row for row in self._contact_rows if row.you]
-        rest = [row for row in self._contact_rows if not row.you]
-        for row in (*pinned, *_ordered(rest, self._sort, self._lanes)):
-            items.append(
-                Choice(
-                    _lane(
-                        row,
-                        self._name_w,
-                        self._prefix_bytes,
-                        self._hash_w,
-                        self._lanes,
-                        lock_w,
-                    ),
-                    row.value,
-                    pans=self._pan_table,
-                    hscroll_from=self._anchor,
+        for section in self._sections:
+            if not section.rows and not section.empty and not section.extra:
+                continue
+            if section.heading:
+                items.append(section_heading(section.heading))
+            if not section.rows and section.empty:
+                items.append(Separator(section.empty, style="muted"))
+            pinned = [row for row in section.rows if row.you]
+            rest = [row for row in section.rows if not row.you]
+            for row in (*pinned, *_ordered(rest, self._sort, self._lanes)):
+                text = _lane(
+                    row,
+                    self._name_w,
+                    self._prefix_bytes,
+                    self._hash_w,
+                    self._lanes,
+                    lock_w,
                 )
-            )
+                if section.selectable:
+                    items.append(
+                        Choice(
+                            text,
+                            row.value,
+                            pans=self._pan_table,
+                            hscroll_from=self._anchor,
+                        )
+                    )
+                else:
+                    # A separator gets the full width, and a choice gets it less the
+                    # pointer column. The pad puts the row in the lanes of the rows that
+                    # the highlight walks, and the pan holds the same two cells still.
+                    padded = Text("  ", no_wrap=True, overflow="ellipsis")
+                    padded.append_text(text)
+                    items.append(Separator(padded, pans=self._pan_table, hscroll_from=self._anchor))
+            items.extend(section.extra)
         items.extend(self._tail)
         return items
 
-    def update_rows(self, rows: list[ContactRow]) -> None:
+    def update_rows(self, rows: list[ContactRow] | Sequence[ContactSection]) -> None:
         """Replace the contact lanes in place, and keep the position of the user.
 
         This is the counterpart of
@@ -969,9 +1185,10 @@ class ContactListScreen(SelectScreen):
         the list kept a position in no longer exists.
 
         Args:
-            rows: The lane data of each contact, as :meth:`__init__` accepts it.
+            rows: The lane data of each contact, as :meth:`__init__` accepts it: one block
+                of rows, or the sections of a grouped list.
         """
-        self._contact_rows = self._with_places(rows)
+        self._set_rows(rows)
         self._rebuild()
 
     def _with_places(self, rows: list[ContactRow]) -> list[ContactRow]:
@@ -1077,8 +1294,8 @@ class ContactListScreen(SelectScreen):
         highlight, the sort, the filter, and the pan stay (refer to :meth:`update_rows`).
         """
         if self._places is not None and self._places.revision != self._place_rev:
-            self._place_rev = self._places.revision
-            self.update_rows(self._contact_rows)
+            # The sections, not the flat rows: a grouped list must keep its groups.
+            self.update_rows(self._sections)
         name_w, hash_w = self._lane_widths(width)
         anchor = self._pinned_head(name_w, width)
         if (name_w, hash_w, anchor) != (self._name_w, self._hash_w, self._anchor):

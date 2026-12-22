@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from meshterm.core.models import Observation
+from meshterm.core.models import Observation, utcnow
 from meshterm.persistence.repository import Repository
 from meshterm.services.hash_widths import HashWidths, from_repo
 from tests.conftest import plain as _strip_ansi  # the only strip-and-join screen reader
@@ -140,7 +140,11 @@ def test_the_mark_takes_the_colour_of_the_label(powerline) -> None:
 
     powerline(True)
     chip = author_chip("Lakeside", "a1b2c3d4", narrow=True)
-    styles = {str(span.style) for span in chip.spans if NARROW_HASH_MARK in chip.plain[span.start : span.end]}
+    styles = {
+        str(span.style)
+        for span in chip.spans
+        if NARROW_HASH_MARK in chip.plain[span.start : span.end]
+    }
 
     assert all("warn" not in style for style in styles)
 
@@ -190,10 +194,9 @@ def test_the_chat_marks_the_group_of_a_narrow_author(powerline) -> None:
 
 def test_the_messages_list_marks_the_author_of_its_preview(powerline) -> None:
     """The list and the chat name the same authors, so the mark cannot be on one alone."""
+    from meshterm.core.models import ChatMessage
     from meshterm.tools.chat import _preview_text
     from meshterm.ui.marks import NARROW_HASH_MARK
-
-    from meshterm.core.models import ChatMessage
 
     widths = HashWidths(ours=3, by_prefix={"a1b2c3d4": 1, "d4e5f6a7": 3})
     narrow = ChatMessage(text="Olivier.T: hello", is_channel=True, channel_idx=0)
@@ -361,3 +364,57 @@ def test_the_history_recovers_no_width_from_another_payload_class(tmp_path: Path
         assert repo.node_hash_sizes() == {}
     finally:
         repo.close()
+
+
+def test_the_sort_works_inside_each_width_section() -> None:
+    """The sections are the landmarks, and the columns order the rows inside one of them.
+
+    The page groups the nodes by width (JP, 2026-12-22), so a sort can never move a node
+    into another group. It changes the order inside each group at the same time, because one
+    sort state and one column header serve the whole page.
+    """
+    from datetime import timedelta
+
+    from meshterm.ui.hashwidths_screen import hash_widths_screen
+
+    now = utcnow()
+    rows = [
+        _width_row("Anne", 1, last_seen=now - timedelta(hours=9)),
+        _width_row("Zoe", 1, last_seen=now - timedelta(minutes=2)),
+        _width_row("Bob", 3, last_seen=now - timedelta(hours=9)),
+        _width_row("Yanis", 3, last_seen=now - timedelta(minutes=2)),
+    ]
+    screen = hash_widths_screen(rows, ours=3)
+
+    by_name = _strip_ansi(screen.render_body(72))
+    assert by_name.index("Anne") < by_name.index("Zoe")
+    assert by_name.index("Bob") < by_name.index("Yanis")
+
+    screen.handle("ctrl_right")  # NAME -> HEARD, the most recently heard first
+    by_heard = _strip_ansi(screen.render_body(72))
+    assert by_heard.index("Zoe") < by_heard.index("Anne")
+    assert by_heard.index("Yanis") < by_heard.index("Bob")
+    # Each node is still under the heading of its own width.
+    one, three = by_heard.index("1 byte  ·  narrower"), by_heard.index("3 bytes  ·  the same")
+    assert one < by_heard.index("Zoe") < by_heard.index("Anne") < three
+    assert three < by_heard.index("Yanis") < by_heard.index("Bob")
+
+
+def test_the_page_ends_each_row_on_the_key() -> None:
+    """The key is the last column, and our own row states the width that we route on.
+
+    A radio never hears itself, so the row of our node draws a faint ``—`` in each lane that
+    measures what MeshTerm received. Its width is not such a lane: it is a fact about this
+    device that MeshTerm reads from the radio, so the lane draws it
+    (:attr:`~meshterm.ui.contactlist.ContactLane.self_value`).
+    """
+    from meshterm.ui.hashwidths_screen import hash_widths_screen
+
+    rows = [_width_row("Mathilde", 1), _width_row("Alex Base", 3, you=True)]
+    rendered = hash_widths_screen(rows, ours=3).render_body(200)
+    lines = [_strip_ansi([line]) for line in rendered]
+
+    header = next(line for line in lines if "NAME" in line)
+    assert header.split()[-1] == "KEY"
+    ours = next(line for line in lines if "Alex Base" in line)
+    assert ours.split()[-3:-1] == ["3", "—"]  # our width, then no heard age

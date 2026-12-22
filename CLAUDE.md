@@ -102,6 +102,19 @@ the courier recipient, anything you *address*. The reception/persistence layer
 (`observations.node`, `HeardNode`, `heard_nodes()`, `trace_hops.node`) stays "node"; the
 sortable list you pick from is `contactlist.py` (`ContactListScreen`/`ContactRow`/
 `ContactsSort`/`contacts_table`). The `contacts` tool lists the device's added contacts.
+**Any page that is a table of nodes is that list**, not a hand-drawn one — the Contacts
+screen, the Archived/Locked/Muted lists, the Time Machine picker, the courier recipient,
+the repeater's neighbours, Clock drift, Hash widths — so a lane, the sort ring, the key lane
+at the end and the ←→ pan are declared once (`ContactLane`, one `kind` per vocabulary;
+`flag` names the row boolean that turns a value amber, `self_value` the lanes our own node
+has a real answer for). A page that **groups** its rows under headings gives them as
+`ContactSection`s and keeps the grouping: the sections are the page's landmarks, the sort
+works *inside* each one (JP, 2026-12-22), one column header is drawn above the first and
+`pinned` for the page, and a section whose rows name no node MeshTerm can open sets
+`selectable=False` rather than being drawn in lanes of its own. The exception is a block
+whose column is of another kind entirely (Clock drift's `Adverts refused`, whose `UNTIL` is
+a date in the future where every other lane measures the past): it keeps its own small
+table, in `tail`.
 
 Setting vs preference — the other boundary, three-way and never blurred: a **setting** is
 the *radio's* (`core/device_config.py`, read live from the companion, edited on Device
