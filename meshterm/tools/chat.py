@@ -52,6 +52,8 @@ from ..core.models import (
     is_direct_messageable,
     is_room,
 )
+from ..services import hash_widths
+from ..services.hash_widths import HashWidths
 from ..services.trace_runner import (
     NameKeyResolver,
     make_name_key_resolver,
@@ -59,6 +61,7 @@ from ..services.trace_runner import (
 )
 from ..ui import renderers
 from ..ui.fields import ChannelRef, NodeRef
+from ..ui.marks import NARROW_HASH_MARK
 from ..ui.menus import Lane, column_header, fit_cells, section_heading
 from ..ui.termfont import powerline_enabled
 from ..ui.theme import name_style
@@ -249,6 +252,10 @@ class ChatTool(Tool):
         from ..ui.chat import our_node
 
         us = await our_node(ctx)
+        # How many bytes of a key each author routes on, against our own width. The chip of
+        # an author under it carries the warn mark, exactly as the transcript draws it
+        # (refer to :mod:`~meshterm.services.hash_widths`).
+        widths = await hash_widths.load(ctx)
 
         # List the contacts by recency: first the contacts with messages, with the newest
         # exchange at the top. Then the contacts with no messages, in alphabetical order
@@ -272,7 +279,9 @@ class ChatTool(Tool):
         for conversation in channels:
             items.append(
                 Choice(
-                    title=_row_title(ctx, conversation, live, key_of, lanes, us=us),
+                    title=_row_title(
+                        ctx, conversation, live, key_of, lanes, us=us, widths=widths
+                    ),
                     value=conversation,
                     # ←→ move only the message. The lanes before it stay (_Lanes.head).
                     hscroll_from=lanes.head,
@@ -284,7 +293,14 @@ class ChatTool(Tool):
             items.append(
                 Choice(
                     title=_row_title(
-                        ctx, conversation, live, key_of, lanes, name_of=name_of, us=us
+                        ctx,
+                        conversation,
+                        live,
+                        key_of,
+                        lanes,
+                        name_of=name_of,
+                        us=us,
+                        widths=widths,
                     ),
                     value=conversation,
                     deletable=lasts.get(conversation.key) is not None,
@@ -301,7 +317,9 @@ class ChatTool(Tool):
             for conversation in direct:
                 items.append(
                     Choice(
-                        title=_row_title(ctx, conversation, live, key_of, lanes, us=us),
+                        title=_row_title(
+                            ctx, conversation, live, key_of, lanes, us=us, widths=widths
+                        ),
                         value=conversation,
                         # Del offers to delete the stored history of this thread, only
                         # where there is history to delete.
@@ -974,6 +992,7 @@ def _row_title(
     *,
     name_of: NodeResolver | None = None,
     us: tuple[str | None, str | None] = (None, None),
+    widths: HashWidths | None = None,
 ) -> Callable[[], str | Text]:
     """Return the row title as a *callable* that the select screen renders on each paint.
 
@@ -992,11 +1011,15 @@ def _row_title(
         name_of: Maps the author key of a room post to a name (only for rooms).
         us: The name and the key of our node (refer to
             :func:`~meshterm.ui.chat.our_node`), for our own chip in the preview.
+        widths: The path-hash width of each node and of our own radio (refer to
+            :mod:`~meshterm.services.hash_widths`). With ``None``, no chip is marked.
 
     Returns:
         A callable with no arguments, which makes the current row title.
     """
-    return lambda: _title(ctx, conversation, lasts, key_of, lanes, name_of=name_of, us=us)
+    return lambda: _title(
+        ctx, conversation, lasts, key_of, lanes, name_of=name_of, us=us, widths=widths
+    )
 
 
 def _title(
@@ -1008,6 +1031,7 @@ def _title(
     *,
     name_of: NodeResolver | None = None,
     us: tuple[str | None, str | None] = (None, None),
+    widths: HashWidths | None = None,
 ) -> str | Text:
     """Make a picker row from lanes of fixed width, with colour codes.
 
@@ -1034,6 +1058,8 @@ def _title(
         lanes: The measured lane widths of the list.
         name_of: Maps the author key of a room post to a name (only for rooms).
         us: The name and the key of our node, for our own chip in the preview.
+        widths: The path-hash width of each node and of our own radio, for the warn mark
+            on the chip of an author that routes on fewer bytes than we do.
 
     Returns:
         The row title as a styled :class:`~rich.text.Text`.
@@ -1075,7 +1101,7 @@ def _title(
         # a chat), so the text ends with the ellipsis of a row that opens a prompt.
         text.append("not on the device — Enter adds it…", style="muted")
     elif last is not None:
-        text.append_text(_preview_text(last, key_of, name_of, us=us))
+        text.append_text(_preview_text(last, key_of, name_of, us=us, widths=widths))
     return text
 
 
@@ -1126,6 +1152,7 @@ def _preview_text(
     name_of: NodeResolver | None = None,
     *,
     us: tuple[str | None, str | None] = (None, None),
+    widths: HashWidths | None = None,
 ) -> Text:
     """A muted preview of the last message, with sender names and ``@mentions`` lit in their hue.
 
@@ -1144,6 +1171,12 @@ def _preview_text(
 
     Thus the list and the chat use the same colour language, and where the terminal draws
     chips, the same chips: the author closes on the point and a mention opens on the notch.
+
+    An author that routes on fewer bytes of a key than our own node does carries the ``⚠``
+    after its name, as the sender chip of the transcript does (JP, 2026-12-22). The list and
+    the chat name the same authors, so a mark on one and not the other would say that the
+    two surfaces disagree. Our own chip never carries it: our width is what the others are
+    measured against.
 
     The preview is made *in full*, however long the message is. Before, it was cut to a
     fixed 40 cells, and nothing could undo that cut. Now ←→ scroll the row. A preview that
@@ -1168,7 +1201,7 @@ def _preview_text(
         name, body = split_channel_sender(body_raw)
         if name is not None:
             key = key_of(name)
-            _append_author(text, _origin(name, key), _byline(name, key))
+            _append_author(text, _origin(name, key, widths), _byline(name, key, widths))
             _append_body(text, body, key_of, us, reaction=reaction)
         else:
             _append_body(text, body_raw, key_of, us, reaction=reaction)
@@ -1176,16 +1209,16 @@ def _preview_text(
         from ..ui.room import author_label
 
         name, key = author_label(last.author, name_of)
-        _append_author(text, _origin(name, key), _byline(name, key))
+        _append_author(text, _origin(name, key, widths), _byline(name, key, widths))
         _append_body(text, body_raw, key_of, us, reaction=reaction)
     else:
         _append_body(text, body_raw, key_of, us, reaction=reaction)
     return text
 
 
-def _origin(name: str, key: str | None) -> Text:
+def _origin(name: str, key: str | None, widths: HashWidths | None = None) -> Text:
     """The chip of the author of a preview: it closes on the point, as in the transcript."""
-    return author_chip(name, key)
+    return author_chip(name, key, narrow=widths is not None and widths.narrow(key))
 
 
 def _append_author(text: Text, chip: Text, byline: Text) -> None:
@@ -1203,9 +1236,16 @@ def _append_author(text: Text, chip: Text, byline: Text) -> None:
         text.append_text(byline)
 
 
-def _byline(name: str, key: str | None) -> Text:
-    """The author of a preview as text: the name in its hue, then a muted colon."""
+def _byline(name: str, key: str | None, widths: HashWidths | None = None) -> Text:
+    """The author of a preview as text: the name in its hue, then a muted colon.
+
+    Where no chip is drawn, the warn mark of a narrow hash goes between the name and the
+    colon, so the mark stays with the name that it is about and the colon stays the thing
+    that ends the author (refer to :data:`~meshterm.ui.marks.NARROW_HASH_MARK`).
+    """
     text = Text(name, style=name_style(name, key))
+    if widths is not None and widths.narrow(key):
+        text.append(f" {NARROW_HASH_MARK}", style="warn")
     text.append(": ", style="muted")
     return text
 

@@ -121,10 +121,19 @@ def from_repo(repo: Repository, ours: int) -> HashWidths:
 async def load(ctx: AppContext) -> HashWidths:
     """Read our own width from the device, and the widths of the mesh from the log.
 
-    The read is best effort, as each read of the device in a screen is: with no device,
-    our width is 0, and then nothing is marked.
+    The read is best effort, as each read of the device in a screen is: with no device, or
+    with a firmware that does not report the mode, our width is 0, and then nothing is
+    marked. The mark is an extra that a screen carries, and no screen may fail to open
+    because MeshTerm could not read it.
 
     Args:
         ctx: The application context.
     """
-    return from_repo(ctx.repo, int(await ctx.devstate.routing_prefix_bytes()))
+    try:
+        ours = int(await ctx.devstate.routing_prefix_bytes())
+    except Exception:  # noqa: BLE001 - an optional read. With no width, nothing is narrow.
+        ours = 0
+    try:
+        return from_repo(ctx.repo, ours)
+    except Exception:  # noqa: BLE001 - the same for the log: an empty answer, never a failure.
+        return HashWidths(ours=ours)

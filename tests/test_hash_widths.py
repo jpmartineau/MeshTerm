@@ -186,3 +186,23 @@ def test_the_chat_marks_the_group_of_a_narrow_author(powerline) -> None:
 
     assert text.count(NARROW_HASH_MARK) == 1
     assert "Olivier.T" in text
+
+
+def test_the_messages_list_marks_the_author_of_its_preview(powerline) -> None:
+    """The list and the chat name the same authors, so the mark cannot be on one alone."""
+    from meshterm.tools.chat import _preview_text
+    from meshterm.ui.marks import NARROW_HASH_MARK
+
+    from meshterm.core.models import ChatMessage
+
+    widths = HashWidths(ours=3, by_prefix={"a1b2c3d4": 1, "d4e5f6a7": 3})
+    narrow = ChatMessage(text="Olivier.T: hello", is_channel=True, channel_idx=0)
+    wide = ChatMessage(text="Mathilde: hello", is_channel=True, channel_idx=0)
+    key_of = {"Olivier.T": "a1b2c3d4", "Mathilde": "d4e5f6a7"}.get
+
+    for draws_chips in (True, False):
+        powerline(draws_chips)
+        assert NARROW_HASH_MARK in _preview_text(narrow, key_of, widths=widths).plain
+        assert NARROW_HASH_MARK not in _preview_text(wide, key_of, widths=widths).plain
+        # With no widths at hand (no device), the list reads exactly as it did before.
+        assert NARROW_HASH_MARK not in _preview_text(narrow, key_of).plain
