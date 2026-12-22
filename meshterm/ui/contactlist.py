@@ -864,11 +864,18 @@ def _ordered(
     A pre-sort by name, ascending, is the stable tiebreak. Thus two contacts with the same
     metric keep an A→Z order in both directions, and do not change places with the primary
     key.
+
+    **A row with no name sorts after every named row** (JP, 2026-12-22), and it stays there
+    whichever way the name column runs. The muted ``unknown`` that such a row draws is not
+    its name: it is the *absence* of one, so it must never sort among the names that start
+    with "u". A reader who goes to the name column is looking for a name, and the
+    unidentified nodes make one block at the end that the eye can skip. Inside that block
+    the key gives the order, so it is the same order each time.
     """
     by_column = {lane.column: lane for lane in lanes}
 
-    def key_name(row: ContactRow) -> str:
-        return (row.name or "unknown").casefold()
+    def key_name(row: ContactRow) -> tuple[int, str]:
+        return (0, row.name.casefold()) if row.name else (1, row.key.lower())
 
     def metric(row: ContactRow):  # noqa: ANN202 - the same type for each sort
         if sort.column == "name":
@@ -905,6 +912,10 @@ def _ordered(
 
     ordered = sorted(rows, key=key_name)
     ordered.sort(key=metric, reverse=not sort.ascending)
+    if sort.column == "name":
+        # The last pass, after the reverse: a nameless row goes to the end of the list in
+        # both directions. It is stable, so each block keeps the order that it just got.
+        ordered.sort(key=lambda row: not row.name)
     return ordered
 
 

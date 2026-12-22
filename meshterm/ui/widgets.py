@@ -1608,6 +1608,18 @@ class ContactsSort:
         self.ascending = self.opens_ascending[self.column]
 
 
+def _name_key(contact: Contact) -> tuple[int, str]:
+    """The sort key of a name: a contact with no name sorts after every named one.
+
+    A blank name is the *absence* of a name, so it never sorts among the names that start
+    with a blank or with "u". The key orders the nameless block, so it is the same order
+    each time (refer to :func:`ordered_contacts`).
+    """
+    if contact.name:
+        return (0, contact.name.casefold())
+    return (1, (contact.public_key or contact.key_prefix or "").lower())
+
+
 def ordered_contacts(
     contacts: list[Contact],
     counts: dict[str, int],
@@ -1622,6 +1634,12 @@ def ordered_contacts(
     not flip with the primary direction. The rows that were never heard or never overheard
     have an extreme metric, so they gather at the ascending end. A contact with no place
     does the same in a sort by ``place``.
+
+    **A contact with no name sorts after every named one** (JP, 2026-12-22), and it stays
+    there whichever way the name column runs: a blank name is the absence of a name, not a
+    name that sorts early. The key orders that block, so it is the same order each time.
+    This is the same rule as in the shared contact list (refer to
+    :func:`~meshterm.ui.contactlist._ordered`).
 
     Args:
         contacts: The contacts to sort.
@@ -1659,13 +1677,17 @@ def ordered_contacts(
     else:
 
         def metric(c: Contact) -> object:
-            return c.name.casefold()
+            return _name_key(c)
 
     # Sort by name ascending first, then make a stable sort by the primary metric. Rows with
     # the same metric keep their A→Z order in both directions. (If the code reverses the
     # whole list, it flips the tie-break.)
-    ordered = sorted(contacts, key=lambda c: c.name.casefold())
+    ordered = sorted(contacts, key=_name_key)
     ordered.sort(key=metric, reverse=not sort.ascending)
+    if sort.column == "name":
+        # The last pass, after the reverse: a contact with no name goes to the end of the
+        # list in both directions. It is stable, so each block keeps the order that it has.
+        ordered.sort(key=lambda c: not c.name)
     return ordered
 
 

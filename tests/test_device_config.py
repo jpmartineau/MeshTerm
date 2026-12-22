@@ -238,6 +238,60 @@ def test_contacts_table_breaks_metric_ties_by_name_ascending() -> None:
     assert order(ascending=False) == ["Bob", "Alice", "Charlie"]
 
 
+def test_a_contact_with_no_name_sorts_after_every_named_one() -> None:
+    """A blank name is the absence of a name, not a name that sorts early (JP, 2026-12-22).
+
+    The list draws such a contact as a muted ``unknown``, and that word must never put it
+    among the names that start with "u". It goes after the named contacts in **both**
+    directions, and the key orders the nameless block.
+    """
+    from meshterm.core.models import Contact
+    from meshterm.ui.widgets import ContactsSort, ordered_contacts
+
+    contacts = [
+        Contact(name="", public_key="ff" * 16),
+        Contact(name="Zoe", public_key="aa" * 16),
+        Contact(name="", public_key="11" * 16),
+        Contact(name="umbrella", public_key="cc" * 16),
+        Contact(name="Anne", public_key="bb" * 16),
+    ]
+
+    def order(ascending: bool) -> list[str]:
+        sort = ContactsSort(column="name", ascending=ascending)
+        return [c.name or c.public_key[:2] for c in ordered_contacts(contacts, {}, sort)]
+
+    assert order(ascending=True) == ["Anne", "umbrella", "Zoe", "11", "ff"]
+    assert order(ascending=False) == ["Zoe", "umbrella", "Anne", "ff", "11"]
+
+
+def test_the_shared_list_sorts_a_row_with_no_name_after_the_named_rows() -> None:
+    """Every list built on :class:`ContactListScreen` follows the same rule as the table.
+
+    The muted ``unknown`` of a nameless row is the absence of a name, so it goes after each
+    named row in both directions, and the key orders that block. A tie in another column
+    keeps them at the end too, because the name is the tiebreak of every column.
+    """
+    from meshterm.ui.contactlist import ContactRow, _ordered
+
+    rows = [
+        ContactRow(value=1, name=None, key="ff" * 32),
+        ContactRow(value=2, name="Zoe", key="aa" * 32),
+        ContactRow(value=3, name=None, key="11" * 32),
+        ContactRow(value=4, name="umbrella", key="cc" * 32),
+        ContactRow(value=5, name="Anne", key="bb" * 32),
+    ]
+
+    def order(name: str, ascending: bool) -> list[str]:
+        sort = _contacts_sort(name)
+        sort.ascending = ascending
+        return [r.name or r.key[:2] for r in _ordered(rows, sort)]
+
+    assert order("name", ascending=True) == ["Anne", "umbrella", "Zoe", "11", "ff"]
+    assert order("name", ascending=False) == ["Zoe", "umbrella", "Anne", "ff", "11"]
+    # Every row has the same packet count (none), so the whole list is one tie.
+    assert order("packets", ascending=True) == ["Anne", "umbrella", "Zoe", "11", "ff"]
+
+
 async def test_contacts_tool_opens_sorted_by_heard(monkeypatch: pytest.MonkeyPatch) -> None:
     """The Contacts list opens with the most recently heard contact first.
 

@@ -114,7 +114,12 @@ works *inside* each one (JP, 2026-12-22), one column header is drawn above the f
 `selectable=False` rather than being drawn in lanes of its own. The exception is a block
 whose column is of another kind entirely (Clock drift's `Adverts refused`, whose `UNTIL` is
 a date in the future where every other lane measures the past): it keeps its own small
-table, in `tail`.
+table, in `tail`. **A row with no name sorts after every named row, in both directions**
+(JP, 2026-12-22) — the muted `unknown` it draws is the *absence* of a name, never a name
+filed under "u", so the unidentified nodes make one block at the end that the eye skips,
+ordered by key; the name is also every column's tiebreak, so they sit last in a tie too
+(`_ordered`, `widgets.ordered_contacts`, which the static table and the `contacts` CLI
+share).
 
 Setting vs preference — the other boundary, three-way and never blurred: a **setting** is
 the *radio's* (`core/device_config.py`, read live from the companion, edited on Device
