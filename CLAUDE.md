@@ -517,7 +517,14 @@ the colophon, and the live `{version}` placeholders are in
   app-wide `★` (`pathline.SELF_GLYPH`, taken straight from `marks.SELF_MARK`), never our
   name: the one node the reader never has to be told, and the cells belong to the hops
   that differ from row to row. As a chip it is the map's white star on neutral dark
-  grey, padded like every other chip.
+  grey, padded like every other chip — **unless a name follows it**: a chip that opens on
+  one of the marks MeshTerm writes *in front of* a name (our `★`, a padlock, an archive
+  stamp, and the forms a handheld folds those to — `pathline._LEADING_MARKS`) drops its
+  left pad, because a mark carries space of its own and a second space read as a gap
+  between the chip's edge and its contents (JP, 2026-12-23). A lone `★` keeps both pads,
+  which are its shape: there the mark is in front of nothing, and a bare glyph against a
+  notch reads as wedged into the seam rather than as a segment of the route. Arrow mode,
+  with no chip, is unchanged.
 - **A path chip is the node's name colour on a darker ground of itself.** The label is the
   hue `node_style` gives the name on every other surface, so a node is one colour in a
   list, in arrows and in a chip; the fill is that hue at `pathline.CHIP_LIGHTNESS` of its

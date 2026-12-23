@@ -385,6 +385,30 @@ def test_self_chip_is_white_on_the_fill_of_our_key(powerline) -> None:
     assert fence.color.name != midpoint(ink.color.name, ink.bgcolor.name)  # not from white
 
 
+def test_a_chip_that_opens_on_a_mark_drops_its_left_pad(powerline) -> None:
+    """A mark in front of the name sits against the edge of the chip (JP, 2026-12-23).
+
+    A mark carries space of its own, so a pad in front of it read as a gap between the edge
+    of the chip and its contents. A chip that opens on a name keeps both pads, and so does
+    the chip whose whole label is the ``★``: there the mark is in front of nothing.
+    """
+    from meshterm.ui.marks import ARCHIVED_ICON, LOCK_ICON
+    from meshterm.ui.pathline import _LEADING_MARKS, POWERLINE_ROUND_OPEN
+    from meshterm.ui.theme import _GLYPH_MAP
+    from meshterm.ui.widgets import author_chip
+
+    powerline(True)
+    edge = POWERLINE_ROUND_OPEN  # the opening edge of a chip that starts a route
+    assert self_chip("Me", "5e7f", role=ORIGIN).plain.startswith(f"{edge}★")
+    assert author_chip("Bob", "a1b2", locked=True).plain.startswith(f"{edge}{LOCK_ICON}")
+    assert author_chip("Bob", "a1b2", archived=True).plain.startswith(f"{edge}{ARCHIVED_ICON}")
+    assert name_chip("Bob", "a1b2", role=ORIGIN).plain.startswith(f"{edge} Bob ")
+    assert self_chip(None, None, role=ORIGIN).plain.startswith(f"{edge} ★ ")
+
+    # The handheld console draws its own form of each emoji mark, and the rule follows it.
+    assert {_GLYPH_MAP[LOCK_ICON], _GLYPH_MAP[ARCHIVED_ICON]} <= _LEADING_MARKS
+
+
 def test_self_chip_is_a_padded_block_without_powerline(powerline) -> None:
     """With no chips, our name is the same pair, padded as a chip is."""
     from meshterm.ui.widgets import chip_fields

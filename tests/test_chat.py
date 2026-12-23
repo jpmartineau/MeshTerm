@@ -475,6 +475,9 @@ def test_preview_draws_the_author_and_the_mentions_as_the_transcript_does(powerl
     no ``@``. Our own author is ``★ Name``, as the sender chip of our messages in the
     transcript. A mention of our name has no star. With no name for our node, the bare
     ``★`` stays.
+
+    A chip that opens on a mark in front of a name drops its left pad, so the star sits
+    against the opening edge. The chip whose whole label is the star keeps both pads.
     """
     from meshterm.ui.pathline import POWERLINE_ROUND_CLOSE, POWERLINE_ROUND_OPEN, POWERLINE_SEP
     from meshterm.ui.widgets import chip_fields
@@ -487,7 +490,7 @@ def test_preview_draws_the_author_and_the_mentions_as_the_transcript_does(powerl
     mine = ChatMessage(text="yo", outbound=True, is_channel=True, channel_idx=0)
     assert _preview_text(mine, _NO_KEYS).plain == f"{POWERLINE_ROUND_OPEN} ★ {POWERLINE_SEP} yo"
     us = ("Me", _OUR_KEY)
-    ours = f"{POWERLINE_ROUND_OPEN} {chip_fields('★', 'Me')} {POWERLINE_SEP} yo"
+    ours = f"{POWERLINE_ROUND_OPEN}{chip_fields('★', 'Me')} {POWERLINE_SEP} yo"
     assert _preview_text(mine, _NO_KEYS, us=us).plain == ours
     named = ChatMessage(text="Bob: hi @[Me]", is_channel=True, channel_idx=0)
     me = POWERLINE_SEP + " Me " + POWERLINE_ROUND_CLOSE

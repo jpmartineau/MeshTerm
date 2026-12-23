@@ -73,6 +73,12 @@ version.
   the sign keeps the amber it has everywhere else in the app, on the dark fill of the chip,
   so it reads as the yellow-on-dark warning sign you know. Picking the message turns the
   words white and leaves the sign as it is.
+- **A name chip that opens on a mark sits a little tighter.** Our own star, the padlock of
+  a locked contact, and the stamp of an archived one all stand in front of the name on the
+  chip. Each of those marks carries space of its own, so the pad in front of it read as a
+  gap between the edge of the chip and what is in it. That pad is gone. A chip that opens
+  on a name is unchanged, and so is the chip that is nothing but the star, which is your own
+  end of a route.
 
 ### Fixed
 

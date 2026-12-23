@@ -113,7 +113,14 @@ from rich.text import Text
 from ..core.models import LOCAL_DEVICE_LABEL
 from ..platforms import Platform, on_platform
 from . import oklab
-from .marks import FIELD_MARK, NARROW_HASH_MARK, NARROW_HASH_MARK_NERD, SELF_MARK
+from .marks import (
+    ARCHIVED_ICON,
+    FIELD_MARK,
+    LOCK_ICON,
+    NARROW_HASH_MARK,
+    NARROW_HASH_MARK_NERD,
+    SELF_MARK,
+)
 from .termfont import powerline_enabled, powerline_full
 from .theme import DIM_TWIN, active_theme, node_style, slot_hex
 
@@ -427,6 +434,22 @@ SEAM_BLUR = 0.06
 #: A selection does not take it either. A picked message turns its words white and leaves
 #: the sign alone, as it leaves the lines between the fields alone.
 _WARN_MARKS = frozenset({NARROW_HASH_MARK, NARROW_HASH_MARK_NERD})
+
+#: The marks that MeshTerm itself writes in front of the name on a chip: our own ``★``, the
+#: padlock of a locked contact, the floppy disk of an archived one, and the forms that a
+#: handheld console folds the last two to. A chip that opens on one of them drops its left
+#: pad (JP, 2026-12-23): the mark is a shape with space of its own built in, and a second
+#: space in front of it read as a gap between the edge of the chip and its contents. Only a
+#: mark **with a name after it** counts. A chip whose whole label is the ``★`` (our end of a
+#: route) keeps both pads, which are its shape: there the mark is not in front of anything,
+#: and a lone glyph against the notch of a seam reads as wedged into it rather than as a
+#: segment of the route (JP, 2026-08-09).
+_LEADING_MARKS = frozenset({SELF_MARK[0], LOCK_ICON, ARCHIVED_ICON, "\u26bf", "\u2302"})
+
+
+def _opens_on_a_mark(label: str) -> bool:
+    """Whether a chip label puts one of :data:`_LEADING_MARKS` in front of a name."""
+    return len(label) > 1 and label[0] in _LEADING_MARKS
 
 
 def _fills_blur(before: str, after: str) -> bool:
@@ -1298,9 +1321,10 @@ class PathLine:
         Each chip has padding on both sides, also the ``★`` (JP, 2026-08-09). The pads are
         not there to make room for a long *word*. They are the chip's own shape. A star
         that is squeezed between two chevrons reads as a glyph that is wedged into the seam,
-        and not as a segment of the route. The ink of our chip is the white of the star of
-        the map, on the neutral dark grey :data:`_YOU_BG`. Thus the star in the line and the
-        star on the map read as one mark.
+        and not as a segment of the route. A chip that opens on a mark in front of a name is
+        the exception, and it drops its left pad (:data:`_LEADING_MARKS`). The ink of our
+        chip is the white of the star of the map, on the neutral dark grey :data:`_YOU_BG`.
+        Thus the star in the line and the star on the map read as one mark.
 
         A label that carries more than one fact about its node divides them on
         :data:`~meshterm.ui.marks.FIELD_MARK` (refer to
@@ -1318,7 +1342,8 @@ class PathLine:
         """
         fill, ink, soft = colours.fill, colours.ink, colours.soft
         text = Text()
-        text.append(" ", style=f"{_FLAT}on {fill}")
+        if not _opens_on_a_mark(hop.label):
+            text.append(" ", style=f"{_FLAT}on {fill}")
         if hop.lit_bytes > 0 and not hop.dim:
             split = hop.lit_bytes * 2
             text.append(hop.label[:split], style=f"{_WEIGHT}{ink} on {fill}")
