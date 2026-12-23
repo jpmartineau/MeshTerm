@@ -47,10 +47,9 @@ from .contactlist import (
     ContactRow,
     ContactSection,
 )
-from .marks import NARROW_HASH_MARK
 from .menus import fit_cells, section_heading
 from .tui import Separator
-from .widgets import ContactsSort, width_words
+from .widgets import ContactsSort, narrow_hash_mark, width_words
 
 if TYPE_CHECKING:
     from ..core.models import Contact
@@ -165,7 +164,7 @@ def own_width_note(rows: Sequence[WidthRow], ours: int) -> str | None:
         return None
     most = max(set(wider), key=wider.count)
     return (
-        f"{NARROW_HASH_MARK} most nodes route on {width_words(most)} — "
+        f"{narrow_hash_mark()} most nodes route on {width_words(most)} — "
         f"this radio is on {width_words(ours)}"
     )
 

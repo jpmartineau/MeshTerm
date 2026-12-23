@@ -59,7 +59,6 @@ from .marks import (
     LOCK_ICON,
     MANAGED_ICON,
     MUTED_ICON,
-    NARROW_HASH_MARK,
     SELF_MARK,
     UNKNOWN_MARK,
 )
@@ -73,6 +72,7 @@ from .widgets import (
     format_age,
     format_offset,
     highlighted_hash,
+    narrow_hash_mark,
     narrow_hash_note,
     node_glyph,
 )
@@ -317,7 +317,7 @@ def _row_marks(row: ContactRow, *, width_note: bool = False) -> str:
         (glyph(LOCK_ICON) if row.locked else "")
         + (glyph(MANAGED_ICON) if row.managed else "")
         + (glyph(MUTED_ICON) if row.muted else "")
-        + (NARROW_HASH_MARK if row.narrow and not width_note else "")
+        + (narrow_hash_mark() if row.narrow and not width_note else "")
     )
 
 
@@ -369,9 +369,10 @@ def _lock_cell(row: ContactRow, lock_w: int, *, width_note: bool = False) -> Tex
     if not lock_w:
         return Text()
     marks = _row_marks(row, width_note=width_note)
-    text = Text(marks.removesuffix(NARROW_HASH_MARK))
+    mark = narrow_hash_mark()
+    text = Text(marks.removesuffix(mark))
     if row.narrow and not width_note:
-        text.append(NARROW_HASH_MARK, style="warn")
+        text.append(mark, style="warn")
     text.append(" " * (lock_w - cell_len(marks)))
     return text
 

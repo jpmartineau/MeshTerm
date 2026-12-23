@@ -125,18 +125,19 @@ def test_the_preview_chip_wears_the_warn_mark_after_the_name(powerline) -> None:
     words instead (refer to
     :func:`test_the_chat_writes_the_width_right_of_the_author_chip`).
     """
-    from meshterm.ui.marks import LOCK_ICON, NARROW_HASH_MARK
-    from meshterm.ui.widgets import author_chip
+    from meshterm.ui.marks import LOCK_ICON
+    from meshterm.ui.widgets import author_chip, narrow_hash_mark
 
     powerline(True)
+    mark = narrow_hash_mark()
     plain = author_chip("Lakeside", "a1b2c3d4").plain
     narrow = author_chip("Lakeside", "a1b2c3d4", narrow=True).plain
     both = author_chip("Lakeside", "a1b2c3d4", locked=True, narrow=True).plain
 
-    assert NARROW_HASH_MARK not in plain
-    assert narrow.index("Lakeside") < narrow.index(NARROW_HASH_MARK)
+    assert mark not in plain
+    assert narrow.index("Lakeside") < narrow.index(mark)
     # A lock and a narrow hash are not exclusive, so the chip carries the two at once.
-    assert both.index(LOCK_ICON) < both.index("Lakeside") < both.index(NARROW_HASH_MARK)
+    assert both.index(LOCK_ICON) < both.index("Lakeside") < both.index(mark)
 
 
 def test_the_mark_takes_the_colour_of_the_label(powerline) -> None:
@@ -176,8 +177,7 @@ def test_the_chat_writes_the_width_right_of_the_author_chip(powerline) -> None:
     """
     from meshterm.core.models import ChatMessage, Conversation
     from meshterm.ui.chat import ChatScreen
-    from meshterm.ui.marks import NARROW_HASH_MARK
-    from meshterm.ui.widgets import narrow_hash_note
+    from meshterm.ui.widgets import narrow_hash_mark, narrow_hash_note
 
     powerline(True)
 
@@ -201,7 +201,7 @@ def test_the_chat_writes_the_width_right_of_the_author_chip(powerline) -> None:
     )
     text = _strip_ansi("\n".join(screen._render_grouped(72)))
 
-    assert text.count(NARROW_HASH_MARK) == 1
+    assert text.count(narrow_hash_mark()) == 1
     assert narrow_hash_note(1) in text
     assert "Olivier.T" in text
 
@@ -211,7 +211,7 @@ def test_the_chat_writes_the_width_right_of_the_author_chip(powerline) -> None:
     marked = {
         str(span.style)
         for span in header.spans
-        if NARROW_HASH_MARK in header.plain[span.start : span.end]
+        if narrow_hash_mark() in header.plain[span.start : span.end]
     }
     assert marked == {"warn"}
 
@@ -220,7 +220,7 @@ def test_the_messages_list_marks_the_author_of_its_preview(powerline) -> None:
     """The list and the chat name the same authors, so the mark cannot be on one alone."""
     from meshterm.core.models import ChatMessage
     from meshterm.tools.chat import _preview_text
-    from meshterm.ui.marks import NARROW_HASH_MARK
+    from meshterm.ui.widgets import narrow_hash_mark
 
     widths = HashWidths(ours=3, by_prefix={"a1b2c3d4": 1, "d4e5f6a7": 3})
     narrow = ChatMessage(text="Olivier.T: hello", is_channel=True, channel_idx=0)
@@ -229,10 +229,11 @@ def test_the_messages_list_marks_the_author_of_its_preview(powerline) -> None:
 
     for draws_chips in (True, False):
         powerline(draws_chips)
-        assert NARROW_HASH_MARK in _preview_text(narrow, key_of, widths=widths).plain
-        assert NARROW_HASH_MARK not in _preview_text(wide, key_of, widths=widths).plain
+        mark = narrow_hash_mark()
+        assert mark in _preview_text(narrow, key_of, widths=widths).plain
+        assert mark not in _preview_text(wide, key_of, widths=widths).plain
         # With no widths at hand (no device), the list reads exactly as it did before.
-        assert NARROW_HASH_MARK not in _preview_text(narrow, key_of).plain
+        assert mark not in _preview_text(narrow, key_of).plain
 
 
 def test_the_hash_widths_page_marks_a_narrow_contact_last_in_its_column() -> None:
@@ -604,3 +605,49 @@ def test_a_narrow_terminal_keeps_the_mark_in_the_column() -> None:
     handheld = _plain(53)
     assert narrow_hash_note(1) not in handheld
     assert handheld.count(NARROW_HASH_MARK) == 1
+
+
+def test_the_warn_mark_follows_the_font_of_the_terminal(monkeypatch) -> None:
+    """A patched Nerd Font draws a filled triangle. A coder font draws a hollow outline.
+
+    The Unicode ``⚠`` has a text presentation and an emoji presentation, and a terminal
+    draws the text one. A coder font makes that a small hollow outline, which is faint
+    beside the filled marks around it (JP, 2026-12-22). The selector ``U+FE0F`` would give
+    the colour emoji, and would also make the mark two cells wide, which a status mark of
+    this app never is. So the mark follows the font instead.
+    """
+    from rich.cells import cell_len
+
+    from meshterm.ui import widgets
+    from meshterm.ui.marks import NARROW_HASH_MARK, NARROW_HASH_MARK_NERD
+
+    monkeypatch.setattr(widgets, "powerline_full", lambda: True)
+    assert widgets.narrow_hash_mark() == NARROW_HASH_MARK_NERD
+    assert widgets.narrow_hash_note(1) == f"({NARROW_HASH_MARK_NERD} 1 byte)"
+
+    monkeypatch.setattr(widgets, "powerline_full", lambda: False)
+    assert widgets.narrow_hash_mark() == NARROW_HASH_MARK
+    assert widgets.narrow_hash_note(1) == f"({NARROW_HASH_MARK} 1 byte)"
+
+    # Each mark is one cell, so a lane measures the same whichever font the reader has.
+    assert cell_len(NARROW_HASH_MARK) == cell_len(NARROW_HASH_MARK_NERD) == 1
+
+
+def test_a_handheld_never_draws_the_nerd_font_mark() -> None:
+    """The console font of a handheld is the one this app installs, and it has no PUA.
+
+    Both handhelds report ``core`` powerline coverage, never ``full``, so the gate that
+    picks the Nerd glyph cannot open there. The font inventory test
+    (``tests/test_fontset.py``) is the second net under this one.
+    """
+    from meshterm import platforms
+    from meshterm.ui import termfont
+    from meshterm.ui.marks import NARROW_HASH_MARK
+    from meshterm.ui.widgets import narrow_hash_mark
+
+    for platform in platforms.ALL_PLATFORMS:
+        if not platform.font:
+            continue  # a terminal owns its own font, and the reader chooses it
+        platforms.set_platform(platform)
+        assert termfont.powerline_full() is False
+        assert narrow_hash_mark() == NARROW_HASH_MARK

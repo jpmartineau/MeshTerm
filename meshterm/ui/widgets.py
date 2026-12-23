@@ -49,6 +49,7 @@ from .marks import (
     DST_NODE,
     LOCK_ICON,
     NARROW_HASH_MARK,
+    NARROW_HASH_MARK_NERD,
     NODE_MARK,
     REPEATER_MARK,
     RGB,
@@ -61,7 +62,7 @@ from .marks import (
     parse_hex,
 )
 from .pathline import SELF_GLYPH, PathHop, PathLine, path_line
-from .termfont import powerline_enabled
+from .termfont import powerline_enabled, powerline_full
 from .theme import glyph, mark_rgb, name_style, node_style, snr_style
 
 if TYPE_CHECKING:
@@ -816,6 +817,25 @@ def width_words(width: int) -> str:
     return f"{width} byte{'s' if width != 1 else ''}"
 
 
+def narrow_hash_mark() -> str:
+    """The warn mark of a narrow hash, in the best shape the terminal can draw.
+
+    The Unicode ``⚠`` is a hollow outline in a coder font, because a terminal draws its
+    text presentation and not the colour emoji. A patched Nerd Font carries a filled
+    warning triangle of its own, one cell wide, and a reader whose terminal has that patch
+    should see it (JP, 2026-12-22). Thus the mark follows the font, as the rounded ends of
+    a path ribbon do (refer to :func:`~meshterm.ui.termfont.powerline_full`).
+
+    A terminal with only the core powerline block, and each handheld, keep
+    :data:`~meshterm.ui.marks.NARROW_HASH_MARK`. The console font of a handheld is the one
+    this app installs, it has no Private Use Area, and it reports ``core``. So the Nerd
+    glyph can never reach it.
+
+    The two marks are each one cell, so the lanes of a list measure the same either way.
+    """
+    return NARROW_HASH_MARK_NERD if powerline_full() else NARROW_HASH_MARK
+
+
 def narrow_hash_note(width: int) -> str:
     """``(⚠ 1 byte)``: the width of a node that routes on fewer bytes of a key than we do.
 
@@ -832,7 +852,7 @@ def narrow_hash_note(width: int) -> str:
     Args:
         width: The width that the node declares, in bytes.
     """
-    return f"({NARROW_HASH_MARK} {width_words(width)})"
+    return f"({narrow_hash_mark()} {width_words(width)})"
 
 
 def author_chip(
@@ -891,7 +911,7 @@ def author_chip(
     mark = ARCHIVED_ICON if archived else LOCK_ICON if locked else ""
     label = f"{glyph(mark)} {name}" if mark else name
     if narrow:
-        label = f"{label} {NARROW_HASH_MARK}"
+        label = f"{label} {narrow_hash_mark()}"
     hop = PathHop(label, key=key or None, quiet=True)
     return hop_chip(picked_hop(hop) if picked else hop, role=ORIGIN)
 

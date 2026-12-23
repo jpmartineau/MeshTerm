@@ -61,7 +61,6 @@ from ..services.trace_runner import (
 )
 from ..ui import renderers
 from ..ui.fields import ChannelRef, NodeRef
-from ..ui.marks import NARROW_HASH_MARK
 from ..ui.menus import Lane, column_header, fit_cells, section_heading
 from ..ui.termfont import powerline_enabled
 from ..ui.theme import name_style
@@ -75,6 +74,7 @@ from ..ui.widgets import (
     format_age,
     mention_chip,
     mention_mark,
+    narrow_hash_mark,
     pixel_image_text,
     reaction_text,
     self_chip,
@@ -1243,7 +1243,7 @@ def _byline(name: str, key: str | None, widths: HashWidths | None = None) -> Tex
     """
     text = Text(name, style=name_style(name, key))
     if widths is not None and widths.narrow(key):
-        text.append(f" {NARROW_HASH_MARK}", style="warn")
+        text.append(f" {narrow_hash_mark()}", style="warn")
     text.append(": ", style="muted")
     return text
 

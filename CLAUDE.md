@@ -479,7 +479,14 @@ the colophon, and the live `{version}` placeholders are in
   list too narrow for the notes** — the handhelds' 53 cells — where the whole list falls
   back together (`_fits_width_notes`), so one column of the eye never mixes the two. The
   Hash widths page keeps the mark too, its `BYTES` lane having said the number already. The
-  node page's `hashes` row says both widths.
+  node page's `hashes` row says both widths. **Which `⚠` is drawn follows the font**
+  (`widgets.narrow_hash_mark`, the one resolver every surface calls): a terminal draws
+  U+26A0's *text* presentation, which a coder font makes a faint hollow outline, so where
+  `termfont.powerline_full` says the reader has a patched Nerd Font it is the filled
+  `marks.NARROW_HASH_MARK_NERD` (U+F071 `nf-fa-warning`) instead. Both are one cell, so no
+  lane measures differently. The U+FE0F emoji presentation is barred: it is **two** cells,
+  and a status mark of this app never is. The PUA glyph can't reach a handheld — the
+  console font is ours, has no PUA, and both handhelds report `core`.
 - Node types (shared with the map): `★` you (white) · `●` companion · `▲` repeater ·
   `■` room server · `◉` sensor · `○` unknown. **Every type mark is white** (JP,
   2026-10-14; they were pink, violet, white, orange): the shape is the type. Each keeps its

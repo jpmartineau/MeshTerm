@@ -104,6 +104,23 @@ MUTED_ICON = "🙊"
 #: width we never heard, draw nothing: the mark is the exception.
 NARROW_HASH_MARK = "⚠"
 
+#: The same mark where the terminal has a **patched Nerd Font**: the solid warning triangle
+#: of that patch (``nf-fa-warning``), chosen by :func:`~meshterm.ui.widgets.narrow_hash_mark`
+#: (JP, 2026-12-22).
+#:
+#: The Unicode ``⚠`` has a text presentation and an emoji presentation, and a terminal
+#: draws the text one unless the character carries the ``U+FE0F`` selector. A coder font
+#: draws that text presentation as a small hollow outline, which is faint beside the
+#: filled marks around it. The selector would give the colour emoji, and it would also make
+#: the mark **two cells wide**, which a status mark of this app never is. This glyph is the
+#: third answer: one cell, filled, drawn by the font the user already chose, and it takes
+#: the ``warn`` amber as any text mark does.
+#:
+#: It lives in the Private Use Area, so only a Nerd Font has it. Nothing else may use it:
+#: a terminal with the core powerline block alone, and each handheld (whose console font is
+#: ours, and which reports ``core``), keep :data:`NARROW_HASH_MARK`.
+NARROW_HASH_MARK_NERD = ""
+
 #: Sentinels that name the endpoints of a path on the route graph. ``\x00`` never occurs
 #: in a node hash, so the sentinels can share the namespace of node ids and not collide
 #: with an id.

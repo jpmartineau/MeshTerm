@@ -123,7 +123,7 @@ from .device_route_screen import ICON as DEVICE_ROUTE_ICON
 from .device_route_screen import RouteEnv, open_device_route
 from .device_route_screen import row_label as device_route_label
 from .mapcanvas import RGB
-from .marks import MANAGED_ICON, MUTED_ICON, NARROW_HASH_MARK, SELF_MARK, UNKNOWN_MARK
+from .marks import MANAGED_ICON, MUTED_ICON, SELF_MARK, UNKNOWN_MARK
 from .minimap import MiniMap
 from .pathgraph import (
     DST_NODE,
@@ -159,6 +159,7 @@ from .widgets import (
     format_ago,
     format_offset,
     highlighted_hash,
+    narrow_hash_mark,
     node_glyph,
     node_type_legend,
     short_frame,
@@ -3022,7 +3023,7 @@ def _hash_width_text(width: int, ours: int) -> Text:
     narrow = bool(ours) and width < ours
     text = Text()
     if narrow:
-        text.append(f"{NARROW_HASH_MARK} ", style="warn")
+        text.append(f"{narrow_hash_mark()} ", style="warn")
     text.append(width_words(width), style="warn" if narrow else None)
     if ours and width != ours:
         text.append(f"  ·  we route on {ours}", style="muted")
