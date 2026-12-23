@@ -369,14 +369,20 @@ def test_self_chip_is_white_on_the_fill_of_our_key(powerline) -> None:
 
     # The star is a field of its own, fenced from the name (JP, 2026-12-22).
     assert chip_fields("★", "Me") in ours.plain
-    ink, normal = _span_style(ours, " Me"), _span_style(theirs, "Me")  # the name is a field of its own
+    ink, normal = (
+        _span_style(ours, " Me"),
+        _span_style(theirs, "Me"),
+    )  # the name is a field of its own
     assert ink.bgcolor.name == normal.bgcolor.name
     assert ink.color.name == "#ffffff"
 
-    # The fence is a step back from both fields: halfway between the label and the fill.
+    # The fence is a step back from both fields: halfway between the colour of the chip and
+    # its fill. It is built from the hue and never from the white label, so a chip that a
+    # selection whitens keeps the same fence as each other chip (JP, 2026-12-22).
     fence = _span_style(ours, FIELD_MARK)
     assert fence.bgcolor.name == ink.bgcolor.name
-    assert fence.color.name == midpoint(ink.color.name, ink.bgcolor.name)
+    assert fence.color.name == midpoint(normal.color.name, normal.bgcolor.name)
+    assert fence.color.name != midpoint(ink.color.name, ink.bgcolor.name)  # not from white
 
 
 def test_self_chip_is_a_padded_block_without_powerline(powerline) -> None:

@@ -56,6 +56,7 @@ from .marks import (
     RGB,
     SELF_MARK,
     SRC_NODE,
+    TEXT_PRESENTATION,
     UNKNOWN_MARK,
     GlyphOf,
     LabelOf,
@@ -832,9 +833,17 @@ def narrow_hash_mark() -> str:
     this app installs, it has no Private Use Area, and it reports ``core``. So the Nerd
     glyph can never reach it.
 
+    That mark goes out with :data:`~meshterm.ui.marks.TEXT_PRESENTATION`, which asks the
+    terminal to draw it as text and not as a colour emoji. A font that has no ``⚠`` of its
+    own sends the terminal to the emoji font, and an amber triangle among the plain marks
+    is wrong (JP, 2026-12-22). The selector is zero cells wide, and a handheld folds it
+    away before it reaches the console.
+
     The two marks are each one cell, so the lanes of a list measure the same either way.
     """
-    return NARROW_HASH_MARK_NERD if powerline_full() else NARROW_HASH_MARK
+    if powerline_full():
+        return NARROW_HASH_MARK_NERD
+    return NARROW_HASH_MARK + TEXT_PRESENTATION
 
 
 def chip_fields(*fields: str) -> str:

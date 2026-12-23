@@ -968,8 +968,8 @@ _FOLD_SINGLES: dict[str, str] = {
     # the separator becomes a plain wedge.
     "": ">", "": "▌", "": "▐",
     # The zero-width characters fold away completely (width 0 becomes empty, and the
-    # arithmetic of the cells stays exact): VS16, ZWJ, ZWSP.
-    "️": "", "‍": "", "​": "",
+    # arithmetic of the cells stays exact): VS15, VS16, ZWJ, ZWSP.
+    "︎": "", "️": "", "‍": "", "​": "",
 }
 # fmt: on
 

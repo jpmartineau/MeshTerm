@@ -104,6 +104,24 @@ MUTED_ICON = "🙊"
 #: width we never heard, draw nothing: the mark is the exception.
 NARROW_HASH_MARK = "⚠"
 
+#: The request **draw the character before me as text, and not as a colour emoji**
+#: (``U+FE0E``, the text variation selector). It is zero cells wide, so it changes no lane.
+#:
+#: A terminal that has no glyph for ``⚠`` in the font the user chose takes one from the
+#: emoji font instead, and the mark arrives as a filled amber triangle among the plain
+#: marks around it (JP, 2026-12-22: "it shouldn't be colored"). A status mark of this app
+#: carries its meaning in its shape and takes its colour from the text it sits in, so an
+#: icon in colours of its own is wrong wherever it lands. This selector is the one request
+#: a terminal understands. Where the chosen font has the glyph, the terminal draws it.
+#:
+#: It cannot help where that font has no ``⚠`` at all, because then there is nothing to
+#: draw but the emoji. A patched Nerd Font is the answer there
+#: (:data:`NARROW_HASH_MARK_NERD`).
+#:
+#: It never reaches a handheld: the fold at the render boundary removes each zero-width
+#: character (:data:`~meshterm.ui.theme._FOLD_SINGLES`), as it does for ``U+FE0F``.
+TEXT_PRESENTATION = "\ufe0e"
+
 #: The same mark where the terminal has a **patched Nerd Font**: the solid warning triangle
 #: of that patch (``nf-fa-warning``), chosen by :func:`~meshterm.ui.widgets.narrow_hash_mark`
 #: (JP, 2026-12-22).

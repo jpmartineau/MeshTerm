@@ -469,8 +469,11 @@ the colophon, and the live `{version}` placeholders are in
   `⚠` is only ever a fallback**: a mark that says something is wrong without saying what
   sent the reader to the node page for one number, so each surface with the cells writes
   `widgets.narrow_hash_note` instead, in the words `width_words` gives it everywhere
-  (`1 byte`, `3 bytes`). A chat's group header puts it on the **page to the right of the
-  chip**, in `warn`, never inside it — the chip is the author, the width is a reading about
+  (`1 byte`, `3 bytes`). **The mark is never drawn in colour**: a font with no `⚠` of its own
+  sends the terminal to the emoji font, and an amber icon among the plain marks is wrong, so
+  the mark goes out with `marks.TEXT_PRESENTATION` (`U+FE0E`, zero cells, folded away before
+  a handheld's console; JP, 2026-12-22). A chat's group header puts it on the **page to the
+  right of the chip**, in `warn`, never inside it — the chip is the author, the width is a reading about
   the author. A contact list puts it **after the name, uncoloured** (`_name_note`), the
   `(you)` tag's shape, and gives up its mark column for it; the amber belongs to the mark
   drawn alone, and a second colour in the name lane would read as part of the name. Two
@@ -571,9 +574,12 @@ the colophon, and the live `{version}` placeholders are in
   (94% of the line, where `|` reaches 74% and leaves a gap at each end, measured in MesloLGM
   Nerd Font), and being box-drawing it needs no patched font and is in both console fonts.
   It is part of the label but **not in the label's ink**: a chip draws it in the colour of a
-  thin seam, halfway between label and fill (`pathline._seam_line`, the same line two chips
-  of one colour draw between themselves), so it stands a step back from the words it
-  divides. A field with room says the width in words (`narrow_hash_words`); a **one-line
+  thin seam, halfway between the chip's colour and its fill (`pathline._seam_line`, the same
+  line two chips of one colour draw between themselves), so it stands a step back from the
+  words it divides. **No line on a chip is built from a white label** (JP, 2026-12-22):
+  where the label is white — our own chip in a chat, a message the reader picked — the fence
+  and the thin seam read the chip's hue instead (`_ChipColours.line`, `pathline._rule_of`),
+  so a selection lights the words and never the lines between them. A field with room says the width in words (`narrow_hash_words`); a **one-line
   preview**, whose row is shared with a message body, holds the bare mark in the same field.
   **Arrow mode draws no fence at all** (`★ Name`, `🔒 Name`, the width in words on the page),
   having no chip to divide.

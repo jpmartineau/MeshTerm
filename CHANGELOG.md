@@ -63,8 +63,14 @@ version.
   rounded chips, the star of your own node, the padlock of a locked contact, and the name
   each get a field of their own, with a thin line between them: `★ │ johnputer`. The line
   is nearly as tall as the row, and it is drawn in a colour halfway between the name and
-  the chip behind it, so it divides the fields without competing with them. A terminal
-  that draws no chips is unchanged.
+  the chip behind it, so it divides the fields without competing with them. A message you
+  pick turns its name white, and the lines between the fields stay as they were: the
+  selection lights the words, and not the chrome around them.
+- **The warning mark of a narrow hash is no longer drawn as a coloured icon.** Where your
+  font has no warning sign of its own, your terminal took one from the emoji font, and an
+  amber triangle arrived among the plain marks. MeshTerm now asks for the plain shape. A
+  terminal whose font has none at all still shows the emoji, and a patched Nerd Font gets
+  a filled triangle that the font itself draws.
 
 ### Fixed
 

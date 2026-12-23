@@ -161,10 +161,10 @@ def test_the_mark_takes_the_colour_of_the_label(powerline) -> None:
 
 def test_the_node_page_row_names_the_two_widths() -> None:
     """The row is the page that the mark on a sender chip points at."""
-    from meshterm.ui.marks import NARROW_HASH_MARK
     from meshterm.ui.node_detail_screen import _hash_width_text
+    from meshterm.ui.widgets import narrow_hash_mark
 
-    assert _hash_width_text(1, 3).plain == f"{NARROW_HASH_MARK} 1 byte  ·  we route on 3"
+    assert _hash_width_text(1, 3).plain == f"{narrow_hash_mark()} 1 byte  ·  we route on 3"
     assert _hash_width_text(3, 3).plain == "3 bytes"
     assert _hash_width_text(4, 3).plain == "4 bytes  ·  we route on 3"
     assert _hash_width_text(2, 0).plain == "2 bytes"  # no device: state it, compare nothing
@@ -256,15 +256,16 @@ def test_the_hash_widths_page_marks_a_narrow_contact_last_in_its_column() -> Non
     :func:`test_the_contacts_list_writes_the_width_after_the_name`).
     """
     from meshterm.ui.contactlist import ContactRow, _row_marks
-    from meshterm.ui.marks import LOCK_ICON, MANAGED_ICON, MUTED_ICON, NARROW_HASH_MARK
+    from meshterm.ui.marks import LOCK_ICON, MANAGED_ICON, MUTED_ICON
+    from meshterm.ui.widgets import narrow_hash_mark
 
     plain_row = ContactRow(value=1, name="Mathilde")
     narrow_row = ContactRow(value=2, name="Olivier.T", narrow=True)
     every = ContactRow(value=3, name="Steve K.", locked=True, managed=True, muted=True, narrow=True)
 
     assert _row_marks(plain_row) == ""
-    assert _row_marks(narrow_row) == NARROW_HASH_MARK
-    assert _row_marks(every).endswith(NARROW_HASH_MARK)
+    assert _row_marks(narrow_row) == narrow_hash_mark()
+    assert _row_marks(every).endswith(narrow_hash_mark())
     assert [c in _row_marks(every) for c in (LOCK_ICON, MANAGED_ICON, MUTED_ICON)] == [True] * 3
 
 
@@ -377,10 +378,11 @@ def test_the_histogram_names_the_step_of_our_own_radio() -> None:
 def test_a_mesh_above_our_width_blames_our_own_radio() -> None:
     """A clear majority above us is the mesh telling us that the odd node is ours."""
     from meshterm.ui.hashwidths_screen import own_width_note
+    from meshterm.ui.widgets import narrow_hash_mark
 
     mesh = [_width_row(f"n{i}", 3) for i in range(6)]
     assert own_width_note(mesh, ours=1) == (
-        "⚠ most nodes route on 3 bytes — this radio is on 1 byte"
+        f"{narrow_hash_mark()} most nodes route on 3 bytes — this radio is on 1 byte"
     )
     assert own_width_note(mesh, ours=3) is None
     assert own_width_note(mesh[:2], ours=1) is None  # too few nodes to judge
@@ -631,18 +633,22 @@ def test_the_warn_mark_follows_the_font_of_the_terminal(monkeypatch) -> None:
     from rich.cells import cell_len
 
     from meshterm.ui import widgets
-    from meshterm.ui.marks import NARROW_HASH_MARK, NARROW_HASH_MARK_NERD
+    from meshterm.ui.marks import NARROW_HASH_MARK, NARROW_HASH_MARK_NERD, TEXT_PRESENTATION
 
     monkeypatch.setattr(widgets, "powerline_full", lambda: True)
     assert widgets.narrow_hash_mark() == NARROW_HASH_MARK_NERD
     assert widgets.narrow_hash_note(1) == f"({NARROW_HASH_MARK_NERD} 1 byte)"
 
+    # Without that patch the mark carries the text selector: a font with no "warn" of its
+    # own sends the terminal to the emoji font, and a coloured icon is wrong (JP).
     monkeypatch.setattr(widgets, "powerline_full", lambda: False)
-    assert widgets.narrow_hash_mark() == NARROW_HASH_MARK
-    assert widgets.narrow_hash_note(1) == f"({NARROW_HASH_MARK} 1 byte)"
+    plain = NARROW_HASH_MARK + TEXT_PRESENTATION
+    assert widgets.narrow_hash_mark() == plain
+    assert widgets.narrow_hash_note(1) == f"({plain} 1 byte)"
 
     # Each mark is one cell, so a lane measures the same whichever font the reader has.
-    assert cell_len(NARROW_HASH_MARK) == cell_len(NARROW_HASH_MARK_NERD) == 1
+    # The selector is zero cells, so it adds nothing to the one the mark takes.
+    assert cell_len(NARROW_HASH_MARK) == cell_len(NARROW_HASH_MARK_NERD) == cell_len(plain) == 1
 
 
 def test_a_handheld_never_draws_the_nerd_font_mark() -> None:
@@ -651,10 +657,15 @@ def test_a_handheld_never_draws_the_nerd_font_mark() -> None:
     Both handhelds report ``core`` powerline coverage, never ``full``, so the gate that
     picks the Nerd glyph cannot open there. The font inventory test
     (``tests/test_fontset.py``) is the second net under this one.
+
+    The text selector that the mark carries never reaches the console either: the fold at
+    the render boundary removes each zero-width character, so the font needs no glyph
+    for it.
     """
     from meshterm import platforms
     from meshterm.ui import termfont
-    from meshterm.ui.marks import NARROW_HASH_MARK
+    from meshterm.ui.marks import NARROW_HASH_MARK, NARROW_HASH_MARK_NERD, TEXT_PRESENTATION
+    from meshterm.ui.theme import fold_text
     from meshterm.ui.widgets import narrow_hash_mark
 
     for platform in platforms.ALL_PLATFORMS:
@@ -662,4 +673,6 @@ def test_a_handheld_never_draws_the_nerd_font_mark() -> None:
             continue  # a terminal owns its own font, and the reader chooses it
         platforms.set_platform(platform)
         assert termfont.powerline_full() is False
-        assert narrow_hash_mark() == NARROW_HASH_MARK
+        assert NARROW_HASH_MARK_NERD not in narrow_hash_mark()
+        assert fold_text(narrow_hash_mark()) == NARROW_HASH_MARK
+        assert TEXT_PRESENTATION not in fold_text(narrow_hash_mark())

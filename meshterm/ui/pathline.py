@@ -244,11 +244,22 @@ class _ChipColours(NamedTuple):
         fill: The background of the chip.
         ink: The colour of the label.
         soft: The colour of an annotation, and of a hash label after its lit bytes.
+        line: What a **line drawn on the chip** is built from: a fence between the fields
+            of one chip, and the thin seam that two chips of one colour share. It is the
+            colour of the chip itself, which is the label for almost every chip. The field
+            is empty there, and :func:`_rule_of` reads the label instead.
+
+            It differs only where the label is **white**, which is our own chip in a chat
+            and a message that the reader picked. White makes a line as loud as the words,
+            and a line that a selection lights reads as part of the selection
+            (JP, 2026-12-22). There the field holds the hue of the chip, so the line is
+            the same on a picked message as on each other one.
     """
 
     fill: str
     ink: str
     soft: str
+    line: str = ""
 
 
 #: The mark for elided hops (refer to :meth:`PathLine.ellipsized`). It renders as a dim
@@ -1083,7 +1094,8 @@ class PathLine:
         elif hop.dim:
             text.append(hop.label, style="faint")
         elif hop.white_ink and hop.key:
-            fill, ink, _soft = _colours_of(hop)
+            colours = _colours_of(hop)
+            fill, ink = colours.fill, colours.ink
             text.append(f" {hop.label} ", style=f"{_WEIGHT}{ink} on {fill}")
         elif hop.style:
             text.append(hop.label, style=hop.style)
@@ -1261,7 +1273,7 @@ class PathLine:
 
         The colours come from the palette of the platform (:func:`_colours_of`).
         """
-        fill, ink, soft = colours
+        fill, ink, soft = colours.fill, colours.ink, colours.soft
         text = Text()
         text.append(" ", style=f"{_FLAT}on {fill}")
         if hop.lit_bytes > 0 and not hop.dim:
@@ -1313,14 +1325,14 @@ def _spectrum_colours(hop: PathHop) -> _ChipColours:
         return _ChipColours(_DIM_BG, _DIM_FG, _DIM_FG)
     hue = _style_hex(node_style(hop.key)) if hop.key else None
     if hop.white_ink and hue:
-        return _ChipColours(_chip_fill(hue), _WHITE, _WHITE)
+        return _ChipColours(_chip_fill(hue), _WHITE, _WHITE, line=hue)
     if hop.you:
         return _ChipColours(_YOU_BG, _WHITE, _WHITE)
     if hue:
         return _ChipColours(_chip_fill(hue), hue, hue)
     if hop.quiet:
         ink = _WHITE if hop.white_ink else _QUIET_FG
-        return _ChipColours(_QUIET_BG, ink, ink)
+        return _ChipColours(_QUIET_BG, ink, ink, line=_QUIET_FG)
     return _ChipColours(_KEYLESS_BG, _KEYLESS_FG, _KEYLESS_FG)
 
 
@@ -1360,31 +1372,41 @@ def _slot_colours(hop: PathHop) -> _ChipColours:
     hue = _style_hex(node_style(hop.key)) if hop.key else None
     ink = hue if hue in DIM_TWIN else _SLOT_WHITE
     if hop.white_ink and hue:
-        return _ChipColours(DIM_TWIN[ink], _SLOT_WHITE, _SLOT_WHITE)
+        return _ChipColours(DIM_TWIN[ink], _SLOT_WHITE, _SLOT_WHITE, line=ink)
     if hop.quiet and not hue:
         label = _SLOT_WHITE if hop.white_ink else _SLOT_PAGE
-        return _ChipColours(DIM_TWIN[ink], label, label)
+        return _ChipColours(DIM_TWIN[ink], label, label, line=_SLOT_PAGE)
     return _ChipColours(DIM_TWIN[ink], ink, ink)
 
 
+def _rule_of(colours: _ChipColours) -> str:
+    """What a line on the chip is built from: :attr:`_ChipColours.line`, or the label.
+
+    Almost every chip carries a label in its own colour, and the field is empty there.
+    """
+    return colours.line or colours.ink
+
+
 def _spectrum_seam(colours: _ChipColours) -> str:
-    """The line of a thin seam on a truecolor terminal: halfway between label and fill.
+    """The line of a thin seam on a truecolor terminal: halfway between colour and fill.
 
     The halfway point is in OKLab (:func:`~meshterm.ui.oklab.midpoint`), so the line is
-    halfway to the eye. Refer to :meth:`PathLine._seam`.
+    halfway to the eye. It is built from the colour of the chip and never from a white
+    label (:func:`_rule_of`). Refer to :meth:`PathLine._seam`.
     """
-    return oklab.midpoint(colours.ink, colours.fill)
+    return oklab.midpoint(_rule_of(colours), colours.fill)
 
 
 def _slot_seam(colours: _ChipColours) -> str:
-    """The line of a thin seam on the 16-colour console: the label.
+    """The line of a thin seam on the 16-colour console: the colour of the chip.
 
     The console has no colour between a bright slot and its dim twin. The nearest slot to
     the halfway point is the label for most hues, but not for all of them. For yellow on
     brown, it is bright red. For white on light grey (a keyless chip), it is the light grey
-    of the fill, on which the line disappears. The label is correct for each chip.
+    of the fill, on which the line disappears. The colour of the chip is correct for each
+    chip, and it is the label for almost every one of them (:func:`_rule_of`).
     """
-    return colours.ink
+    return _rule_of(colours)
 
 
 #: The colours of a chip, the line of a thin seam, and the two prefixes of the chip styles.
