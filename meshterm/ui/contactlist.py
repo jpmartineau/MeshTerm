@@ -321,15 +321,40 @@ def _row_marks(row: ContactRow, *, width_note: bool = False) -> str:
     )
 
 
+def _name_text(note: str) -> Text:
+    """The note of a row, with the warning sign in its own amber.
+
+    The words stay plain, because they follow a name in the hue of its node and a second
+    colour on them would read as part of the name. The sign is not words: a warning sign is
+    yellow wherever a reader meets one (JP, 2026-12-22), and it is the amber that the mark
+    column gives it on a list too narrow for the note (:func:`_lock_cell`). Thus one
+    contact wears the same sign in both places.
+
+    The highlight of a row leaves it alone. The fold to the cursor white takes the hue of a
+    *name*, and never a colour that says something about a value.
+
+    Args:
+        note: The note, as :func:`_name_note` wrote it. An empty note gives empty text.
+
+    Returns:
+        The note, in at most three runs.
+    """
+    text = Text()
+    head, mark, tail = note.partition(narrow_hash_mark())
+    text.append(head)
+    if mark:
+        text.append(mark, style="warn")
+        text.append(tail)
+    return text
+
+
 def _name_note(row: ContactRow, *, width_note: bool) -> str:
     """The tag after the name of a row: ``  (⚠ 1 byte)``, or an empty string.
 
     It is the shape of the ``(you)`` tag of our own node (:data:`_YOU_TAG`): two spaces and
     a parenthesis, inside the name lane, which is sized to hold it (refer to
-    :meth:`ContactListScreen._widest_name`). The note is **not coloured** (JP, 2026-12-22).
-    The amber of the mark belongs to a surface that draws the mark alone. Here the note
-    follows a name in the hue of its node, and a second colour on the same lane would read
-    as part of the name.
+    :meth:`ContactListScreen._widest_name`). The words of the note are **not coloured**,
+    and its warning sign is (:func:`_name_text`).
 
     A narrow row whose width MeshTerm does not hold draws nothing. That cannot happen
     today, because a width under ours is how a row becomes narrow, and it keeps the note
@@ -886,7 +911,7 @@ def _lane(
     used = cell_len(name) + cell_len(note)
     if note and used <= name_w:
         text.append(name, style=name_hue)
-        text.append(note)
+        text.append_text(_name_text(note))
         text.append(" " * (name_w - used))
     else:
         text.append(fit_cells(name, name_w), style=name_hue)

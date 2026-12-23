@@ -297,7 +297,7 @@ def test_the_contacts_list_writes_the_width_after_the_name() -> None:
         _row_marks,
     )
     from meshterm.ui.marks import NARROW_HASH_MARK
-    from meshterm.ui.widgets import narrow_hash_note
+    from meshterm.ui.widgets import narrow_hash_mark, narrow_hash_note
 
     row = ContactRow(value=1, name="Olivier.T", key="a1b2c3d4", narrow=True, width=1)
     text = _lane(row, 30, 1, 12, CONTACTS_LANES, _lock_lane_width([row], width_note=True))
@@ -307,12 +307,12 @@ def test_the_contacts_list_writes_the_width_after_the_name() -> None:
     # The mark column gives the mark up, so the note never says the same thing twice.
     assert _row_marks(row, width_note=True) == ""
     assert _lock_lane_width([row], width_note=True) == 0
-    noted = {
-        str(span.style)
-        for span in text.spans
-        if NARROW_HASH_MARK in text.plain[span.start : span.end]
-    }
-    assert noted <= {"none", ""}
+    # The sign keeps its amber, and the words of the note stay plain: a second colour on
+    # them would read as part of the name (JP, 2026-12-22).
+    mark = narrow_hash_mark()
+    assert {str(s.style) for s in text.spans if text.plain[s.start : s.end] == mark} == {"warn"}
+    words = [s for s in text.spans if "byte" in text.plain[s.start : s.end]]
+    assert all(str(s.style) in {"none", ""} for s in words)
 
     # The page that has the lane states the width there, so it writes no note at all.
     page = _lane(row, 30, 1, 12, HASH_WIDTH_LANES, _lock_lane_width([row]))

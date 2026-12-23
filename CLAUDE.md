@@ -477,9 +477,11 @@ the colophon, and the live `{version}` placeholders are in
   the author. Where the mark *is* in a chip (a field of `chip_fields`), it keeps that same
   `warn` amber on the chip's fill (`pathline._WARN_MARKS`), and a selection does not whiten
   it: a warning sign is yellow on dark wherever a reader meets one (JP, 2026-12-22), and
-  the Nerd shape cuts its exclamation out, so the fill gives the dark half of the pair. A contact list puts it **after the name, uncoloured** (`_name_note`), the
-  `(you)` tag's shape, and gives up its mark column for it; the amber belongs to the mark
-  drawn alone, and a second colour in the name lane would read as part of the name. Two
+  the Nerd shape cuts its exclamation out, so the fill gives the dark half of the pair. A contact list puts it **after the name** (`_name_note`), the `(you)`
+  tag's shape, and gives up its mark column for it; the **words** of that note stay
+  uncoloured, because a second colour on them would read as part of the name, while the
+  sign keeps its amber (`_name_text`, JP, 2026-12-22) — the same amber the mark column
+  gives it on a list too narrow for the note, so one contact wears one sign. Two
   surfaces keep the bare mark, each because the words have nowhere to go: a **one-line
   preview**, whose row is shared with a message body (`author_chip(narrow=…)`), and **any
   list too narrow for the notes** — the handhelds' 53 cells — where the whole list falls
