@@ -180,7 +180,8 @@ def test_the_chat_writes_the_width_right_of_the_author_chip(powerline) -> None:
     """
     from meshterm.core.models import ChatMessage, Conversation
     from meshterm.ui.chat import ChatScreen
-    from meshterm.ui.pathline import POWERLINE_THIN
+    from meshterm.ui.marks import FIELD_MARK
+    from meshterm.ui.oklab import midpoint
     from meshterm.ui.widgets import (
         chip_fields,
         narrow_hash_mark,
@@ -213,11 +214,18 @@ def test_the_chat_writes_the_width_right_of_the_author_chip(powerline) -> None:
     assert text.count(narrow_hash_mark()) == 1
     assert chip_fields("Olivier.T", narrow_hash_words(1)) in text
 
-    # The width is a field of the chip, with the thin chevron between it and the name. It
-    # is part of the label, so it takes the ink of the label and not the warn amber.
+    # The width is a field of the chip, with a vertical bar between it and the name. The bar
+    # is never a chevron, which this app keeps for the step to the next node.
     header = screen._group_header("Olivier.T", messages[0])
     assert narrow_hash_note(1) not in header.plain  # no parentheses: the fence brackets it
-    assert POWERLINE_THIN in header.plain
+    assert FIELD_MARK in header.plain
+
+    # The fence stands a step back from the words: a chip draws it in the colour of a thin
+    # seam, halfway between the label and the fill, and not in the ink of the label.
+    fence = next(s for s in header.spans if header.plain[s.start] == FIELD_MARK)
+    label = next(s for s in header.spans if header.plain[s.start : s.end].strip() == "Olivier.T")
+    ink, fill = label.style.removeprefix("bold ").split(" on ")
+    assert fence.style == f"{midpoint(ink, fill)} on {fill}"
 
 
 def test_the_messages_list_marks_the_author_of_its_preview(powerline) -> None:

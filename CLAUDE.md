@@ -560,21 +560,23 @@ the colophon, and the live `{version}` placeholders are in
   `sender → recipient`), and a lone hop carries no `PATH_INK`, so a cursor row whitens it
   like any name. A chip in prose never breaks across lines (`render_hanging` holds every
   `whole` run together, spaces and all).
-- **A chip gives each fact a field, fenced by the thin chevron** (`widgets.chip_fields`,
+- **A chip gives each fact a field, fenced by a vertical bar** (`widgets.chip_fields`,
   JP, 2026-12-22). A sender chip can carry more than a name: the `★` of our node or the
   padlock/archive mark before it, and how many bytes of a key the node routes on after it.
   Those are different kinds of fact about one node, so the chip fences them —
-  `🔒 ❯ Olivier.T ❯ ⚠ 1 byte` — the way a powerline status bar divides its segments. The
-  fence is `pathline.POWERLINE_THIN`, the only candidate that fills the cell from ascender
-  to descender (`|` reaches 74% of the line and `│` 94%, measured in MesloLGM Nerd Font),
-  and it is the character a ribbon already draws where two chips share a fill, so the
-  reader meets one shape and not two. It is part of the label, so it takes the label's ink
-  on the chip's fill. A field with room says the width in words
-  (`narrow_hash_words`); a **one-line preview**, whose row is shared with a message body,
-  holds the bare mark in the same field. `POWERLINE_THIN` is a *core* powerline glyph, in
-  both console fonts, so every chip-capable terminal has it — but **arrow mode draws no
-  fence at all** (`★ Name`, `🔒 Name`, the width in words on the page), because the chevron
-  is a glyph of a powerline font.
+  `🔒 │ Olivier.T │ ⚠ 1 byte` — the way a powerline status bar divides its segments. The
+  fence is `marks.FIELD_MARK`, `│`, and **never a chevron**: a chevron is how this app says
+  *the route goes on to the next node*, so one inside a chip would claim its fields are two
+  nodes, and they are facts about one. Of the bars it is the one that nearly fills the cell
+  (94% of the line, where `|` reaches 74% and leaves a gap at each end, measured in MesloLGM
+  Nerd Font), and being box-drawing it needs no patched font and is in both console fonts.
+  It is part of the label but **not in the label's ink**: a chip draws it in the colour of a
+  thin seam, halfway between label and fill (`pathline._seam_line`, the same line two chips
+  of one colour draw between themselves), so it stands a step back from the words it
+  divides. A field with room says the width in words (`narrow_hash_words`); a **one-line
+  preview**, whose row is shared with a message body, holds the bare mark in the same field.
+  **Arrow mode draws no fence at all** (`★ Name`, `🔒 Name`, the width in words on the page),
+  having no chip to divide.
 - **In a chat, we go by our name** (channel, DM, room, and the Messages list's preview —
   nowhere else; JP, 2026-10-13). A route's bare `★` says "you already know who this is",
   but a chat is a conversation between names, so our sender chip and every mention of our

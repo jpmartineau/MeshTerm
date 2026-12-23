@@ -61,9 +61,10 @@ version.
 
 - **A sender chip now divides what it says into fields.** Where your terminal draws the
   rounded chips, the star of your own node, the padlock of a locked contact, and the name
-  each get a field of their own, parted by a thin chevron: `★ ❯ johnputer`. The chevron is
-  the one that fills the whole height of the line, and it is the same shape that a path
-  already draws where two chips meet. A terminal that draws no chips is unchanged.
+  each get a field of their own, with a thin line between them: `★ │ johnputer`. The line
+  is nearly as tall as the row, and it is drawn in a colour halfway between the name and
+  the chip behind it, so it divides the fields without competing with them. A terminal
+  that draws no chips is unchanged.
 
 ### Fixed
 

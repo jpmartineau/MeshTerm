@@ -113,7 +113,7 @@ from rich.text import Text
 from ..core.models import LOCAL_DEVICE_LABEL
 from ..platforms import Platform, on_platform
 from . import oklab
-from .marks import SELF_MARK
+from .marks import FIELD_MARK, SELF_MARK
 from .termfont import powerline_enabled, powerline_full
 from .theme import DIM_TWIN, active_theme, node_style, slot_hex
 
@@ -1250,6 +1250,15 @@ class PathLine:
         the map, on the neutral dark grey :data:`_YOU_BG`. Thus the star in the line and the
         star on the map read as one mark.
 
+        A label that carries more than one fact about its node divides them on
+        :data:`~meshterm.ui.marks.FIELD_MARK` (refer to
+        :func:`~meshterm.ui.widgets.chip_fields`). The bar is a fence inside one chip, so it
+        takes the colour of a **thin seam** (:func:`_seam_line`): halfway between the label
+        and the fill on a truecolor terminal, the label itself on the console. Thus it reads
+        a step back from the words it divides, in the same language as the line that two
+        chips of one colour draw between themselves (JP, 2026-12-22). The full ink would
+        have made the bar as loud as the name.
+
         The colours come from the palette of the platform (:func:`_colours_of`).
         """
         fill, ink, soft = colours
@@ -1261,7 +1270,11 @@ class PathLine:
             text.append(hop.label[split:], style=f"{_FLAT}{soft} on {fill}")
         else:
             weight = _FLAT if hop.dim else _WEIGHT
-            text.append(hop.label, style=f"{weight}{ink} on {fill}")
+            fence = f"{_FLAT}{_seam_line(colours)} on {fill}"
+            for index, field in enumerate(hop.label.split(FIELD_MARK)):
+                if index:
+                    text.append(FIELD_MARK, style=fence)
+                text.append(field, style=f"{weight}{ink} on {fill}")
         if hop.annotation:
             text.append(f" ({hop.annotation})", style=f"{_FLAT}{soft} on {fill}")
         text.append(" ", style=f"{_FLAT}on {fill}")

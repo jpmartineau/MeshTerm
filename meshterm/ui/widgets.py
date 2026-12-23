@@ -47,6 +47,7 @@ from ..platforms import Platform, on_platform
 from .marks import (
     ARCHIVED_ICON,
     DST_NODE,
+    FIELD_MARK,
     LOCK_ICON,
     NARROW_HASH_MARK,
     NARROW_HASH_MARK_NERD,
@@ -61,7 +62,7 @@ from .marks import (
     LabelRgbOf,
     parse_hex,
 )
-from .pathline import POWERLINE_THIN, SELF_GLYPH, PathHop, PathLine, path_line
+from .pathline import SELF_GLYPH, PathHop, PathLine, path_line
 from .termfont import powerline_enabled, powerline_full
 from .theme import glyph, mark_rgb, name_style, node_style, snr_style
 
@@ -844,18 +845,18 @@ def chip_fields(*fields: str) -> str:
     2026-12-22). Those are different kinds of fact about one node, so the chip gives each
     of them a field of its own, the way a status bar made of powerline segments does.
 
-    The fence is :data:`~meshterm.ui.pathline.POWERLINE_THIN`, the **thin** chevron. It is
-    the one separator that fills the cell from the ascender to the descender, because a
-    powerline glyph is cut to do exactly that: the plain ``|`` reaches 74% of the line and
-    leaves a gap at each end, and the box-drawing ``│`` reaches 94% (measured in MesloLGM
-    Nerd Font, JP, 2026-12-22). It is also the character that a path ribbon already draws
-    where two chips share a fill, so a reader meets one shape and not two.
+    The fence is :data:`~meshterm.ui.marks.FIELD_MARK`, a vertical bar, and **never a
+    chevron** (JP, 2026-12-22). A chevron is how this app says *the route goes on to the
+    next node*, so one inside a chip would claim that the fields are two nodes. They are
+    facts about one node. Of the bars, ``│`` is the one that nearly fills the cell: 94% of
+    the line height, where the plain ``|`` reaches 74% and leaves a gap at each end.
 
-    It is part of the label, so it takes the ink of the label on the fill of the chip, as
-    each annotation in a chip does.
+    It is part of the label, but it is **not drawn in the ink of the label**: a chip gives
+    it the colour of a thin seam, halfway between the label and the fill (JP, 2026-12-22).
+    Thus it stands a step back from the words it divides.
 
-    **Only a terminal that draws chips may call this.** The chevron is a Private Use Area
-    glyph of a powerline font. Arrow mode writes the same facts as plain text.
+    **Only a terminal that draws chips calls this.** Arrow mode has no chip to divide, and
+    writes the same facts as plain text.
 
     Args:
         *fields: The fields, in the order that they are drawn. An empty field is left out,
@@ -864,7 +865,7 @@ def chip_fields(*fields: str) -> str:
     Returns:
         The label of the chip. One field gives that field with no fence.
     """
-    return f" {POWERLINE_THIN} ".join(field for field in fields if field)
+    return f" {FIELD_MARK} ".join(field for field in fields if field)
 
 
 def narrow_hash_words(width: int) -> str:

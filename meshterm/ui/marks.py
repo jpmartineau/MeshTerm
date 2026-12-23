@@ -121,6 +121,28 @@ NARROW_HASH_MARK = "⚠"
 #: ours, and which reports ``core``), keep :data:`NARROW_HASH_MARK`.
 NARROW_HASH_MARK_NERD = ""
 
+#: What divides the **fields of one chip**: the padlock or the ``★`` before a name, and how
+#: many bytes of a key the node routes on after it (refer to
+#: :func:`~meshterm.ui.widgets.chip_fields`, JP, 2026-12-22).
+#:
+#: It is a vertical bar, and **never a chevron**. A chevron is how this app says *the route
+#: goes on to the next node*: it is the seam between two hops of a path ribbon, and the
+#: thin one is that seam where the two fills are too close to tell apart (refer to
+#: :data:`~meshterm.ui.pathline.POWERLINE_THIN`). A chevron inside one chip would claim
+#: that the fields are two nodes. The fields are facts about **one** node, so the mark that
+#: divides them must say nothing about routes (JP, 2026-12-22).
+#:
+#: It is drawn **a step back from the words it divides**: a chip gives it the colour of a
+#: thin seam, halfway between the label and the fill (JP, 2026-12-22). Thus it reads as a
+#: fence and not as a word, in the same language as the line that two chips of one colour
+#: draw between themselves.
+#:
+#: Of the bars, this is the one that nearly fills the cell: it reaches 94% of the line
+#: height, where the plain ``|`` reaches 74% and leaves a gap at each end (measured in
+#: MesloLGM Nerd Font). It is a box-drawing character, so each console font of a handheld
+#: has it, and no terminal needs a patched font to draw it.
+FIELD_MARK = "│"
+
 #: Sentinels that name the endpoints of a path on the route graph. ``\x00`` never occurs
 #: in a node hash, so the sentinels can share the namespace of node ids and not collide
 #: with an id.
