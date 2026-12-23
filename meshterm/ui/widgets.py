@@ -811,6 +811,30 @@ def name_chip(
     return hop_chip(hop, role=role)
 
 
+def width_words(width: int) -> str:
+    """How many bytes of a key a node routes on, in words: ``1 byte``, ``3 bytes``."""
+    return f"{width} byte{'s' if width != 1 else ''}"
+
+
+def narrow_hash_note(width: int) -> str:
+    """``(⚠ 1 byte)``: the width of a node that routes on fewer bytes of a key than we do.
+
+    The bare :data:`~meshterm.ui.marks.NARROW_HASH_MARK` says that something about the node
+    is wrong, and it does not say what. The reader had to open the page of the node to find
+    the one number that the mark is about, so each surface says the number with the mark
+    instead (JP, 2026-12-22). The words are the words of the sections of the Hash widths
+    page and of the ``hashes`` row of a node page (:func:`width_words`), so one node reads
+    the same wherever MeshTerm states its width.
+
+    The note is the whole mark, its parentheses included. A surface draws it **in place of**
+    the bare mark, and never beside it.
+
+    Args:
+        width: The width that the node declares, in bytes.
+    """
+    return f"({NARROW_HASH_MARK} {width_words(width)})"
+
+
 def author_chip(
     name: str,
     key: str | None,
@@ -845,6 +869,11 @@ def author_chip(
     it is not exclusive with the two above: a locked contact can route narrow. Thus it
     takes the end of the label and leaves the start to the pair that share it. It is part
     of the label, so it has the colour of the label, as each annotation in a chip does.
+
+    The mark on the chip is for a **one-line preview**, where the chip and the body of the
+    newest message share the row. A transcript has the whole row for its author, so there
+    the width goes on the page to the right of the chip, in words
+    (:func:`narrow_hash_note`, JP, 2026-12-22), and the chip itself carries no mark.
 
     Args:
         name: The name as it must read.

@@ -164,6 +164,7 @@ from .widgets import (
     short_frame,
     tab_air,
     tab_strip,
+    width_words,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -3022,7 +3023,7 @@ def _hash_width_text(width: int, ours: int) -> Text:
     text = Text()
     if narrow:
         text.append(f"{NARROW_HASH_MARK} ", style="warn")
-    text.append(f"{width} byte{'s' if width != 1 else ''}", style="warn" if narrow else None)
+    text.append(width_words(width), style="warn" if narrow else None)
     if ours and width != ours:
         text.append(f"  ·  we route on {ours}", style="muted")
     return text

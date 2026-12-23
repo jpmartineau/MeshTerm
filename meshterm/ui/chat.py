@@ -65,6 +65,7 @@ from .widgets import (
     hop_chip,
     mention_hop,
     mention_mark,
+    narrow_hash_note,
     picked_hop,
     pixel_image_text,
     reaction_lines,
@@ -395,7 +396,8 @@ class ChatScreen(Screen):
                 ``None``, nothing is hidden.
             widths: How many bytes of a key each node routes on, and how many we route on
                 (refer to :mod:`~meshterm.services.hash_widths`). An author that routes on
-                fewer bytes than we do gets the ``⚠`` on its chip. The widths are read one
+                fewer bytes than we do says the width on the page to the right of its chip
+                (refer to :meth:`_group_header`). The widths are read one
                 time, when the chat opens: a node changes the setting with a reflash, not
                 during a conversation. With ``None``, no chip is marked.
         """
@@ -1013,11 +1015,15 @@ class ChatScreen(Screen):
         the ``★`` of our chip (JP, 2026-10-19). Thus the chip shows the state that ^K
         toggles.
 
-        A sender that routes on fewer bytes of a key than our own node does has the ``⚠``
-        after its name (JP, 2026-12-22). The width is a property of the node, not of one
-        message, so it belongs on the chip of the group and not on each line under it
-        (refer to :mod:`~meshterm.services.hash_widths`). ^O opens the page of the author,
-        which says the two widths in words.
+        A sender that routes on fewer bytes of a key than our own node does says so in words
+        on the page to the right of the chip: ``(⚠ 1 byte)``
+        (:func:`~meshterm.ui.widgets.narrow_hash_note`, JP, 2026-12-22). The width is a
+        property of the node, not of one message, so it belongs on the header of the group
+        and not on each line under it (refer to
+        :mod:`~meshterm.services.hash_widths`). The note is outside the chip, because the
+        chip is the author and the width is a reading about the author. Thus it has the
+        ``warn`` amber of the mark, and never the hue of the name. ^O opens the page of the
+        author, which says the two widths in full.
 
         With ``picked``, the selected message is in this group, and the label of the chip
         is white, as the text of that message is (refer to
@@ -1031,10 +1037,12 @@ class ChatScreen(Screen):
         pages = self._pages
         locked = key is not None and pages is not None and pages.lock_state(pages.find(key)) is True
         archived = key is not None and pages is not None and pages.is_archived(key)
-        narrow = self._widths is not None and self._widths.narrow(key)
-        return author_chip(
-            sender, key, locked=locked, archived=archived, narrow=narrow, picked=picked
-        )
+        text = author_chip(sender, key, locked=locked, archived=archived, picked=picked)
+        if self._widths is not None and self._widths.narrow(key):
+            width = self._widths.width_of(key)
+            if width is not None:
+                text.append(f" {narrow_hash_note(width)}", style="warn")
+        return text
 
     def _header_key(self, sender: str, message: ChatMessage) -> str | None:
         """The key that gives the colour of the sender chip of a group: the key of the name.

@@ -73,6 +73,7 @@ from .widgets import (
     format_age,
     format_offset,
     highlighted_hash,
+    narrow_hash_note,
     node_glyph,
 )
 
@@ -278,7 +279,22 @@ HASH_WIDTH_LANES: tuple[ContactLane, ...] = (WIDTH_LANE, HEARD_LANE)
 CLOCK_LANES: tuple[ContactLane, ...] = (OFFSET_LANE, SAMPLE_HEARD_LANE)
 
 
-def _row_marks(row: ContactRow) -> str:
+def _width_note_list(lanes: Sequence[ContactLane]) -> bool:
+    """Whether this list writes a narrow width after the name, and not in the mark column.
+
+    A bare ``⚠`` says that something about the node is wrong, and it does not say what. So a
+    list writes the width in words after the name instead, as ``(⚠ 1 byte)`` (JP,
+    2026-12-22, refer to :func:`~meshterm.ui.widgets.narrow_hash_note`). The one list that
+    keeps the mark is the list that has the ``BYTES`` lane: the Hash widths page states
+    every width in a column of its own, and a note after each name would say it twice.
+
+    Args:
+        lanes: The middle lanes that the list declares.
+    """
+    return not any(lane.field == "width" for lane in lanes)
+
+
+def _row_marks(row: ContactRow, *, width_note: bool = False) -> str:
     """The marks of a row before its type glyph, in one fixed order.
 
     The padlock of a locked contact, the key of a managed node, the ``🙊`` of a muted
@@ -290,16 +306,46 @@ def _row_marks(row: ContactRow) -> str:
     The width is last, because it is the one mark that the user did not set. The three
     before it are states that the user chose for this contact, and a glance down the column
     reads them as a group.
+
+    Args:
+        row: The lane data of the contact.
+        width_note: Whether the list writes the width after the name (refer to
+            :func:`_width_note_list`). Then the column has no width mark at all, because
+            the note replaces it.
     """
     return (
         (glyph(LOCK_ICON) if row.locked else "")
         + (glyph(MANAGED_ICON) if row.managed else "")
         + (glyph(MUTED_ICON) if row.muted else "")
-        + (NARROW_HASH_MARK if row.narrow else "")
+        + (NARROW_HASH_MARK if row.narrow and not width_note else "")
     )
 
 
-def _lock_lane_width(rows: list[ContactRow]) -> int:
+def _name_note(row: ContactRow, *, width_note: bool) -> str:
+    """The tag after the name of a row: ``  (⚠ 1 byte)``, or an empty string.
+
+    It is the shape of the ``(you)`` tag of our own node (:data:`_YOU_TAG`): two spaces and
+    a parenthesis, inside the name lane, which is sized to hold it (refer to
+    :meth:`ContactListScreen._widest_name`). The note is **not coloured** (JP, 2026-12-22).
+    The amber of the mark belongs to a surface that draws the mark alone. Here the note
+    follows a name in the hue of its node, and a second colour on the same lane would read
+    as part of the name.
+
+    A narrow row whose width MeshTerm does not hold draws nothing. That cannot happen
+    today, because a width under ours is how a row becomes narrow, and it keeps the note
+    honest if that ever changes.
+
+    Args:
+        row: The lane data of the contact.
+        width_note: Whether this list writes the note at all (refer to
+            :func:`_width_note_list`).
+    """
+    if not width_note or not row.narrow or row.width is None:
+        return ""
+    return f"  {narrow_hash_note(row.width)}"
+
+
+def _lock_lane_width(rows: list[ContactRow], *, width_note: bool = False) -> int:
     """The width of the mark column in cells: the widest marks of a row and a gap, or ``0``.
 
     The column is on the left of the type glyph. It holds the padlock of a locked contact,
@@ -308,11 +354,11 @@ def _lock_lane_width(rows: list[ContactRow]) -> int:
     there only while a row has a mark, so a list with no marks uses no cells for it. On the
     53 cells of the PicoCalc, those cells are for a name.
     """
-    widest = max((cell_len(_row_marks(row)) for row in rows), default=0)
+    widest = max((cell_len(_row_marks(row, width_note=width_note)) for row in rows), default=0)
     return widest + 1 if widest else 0
 
 
-def _lock_cell(row: ContactRow, lock_w: int) -> Text:
+def _lock_cell(row: ContactRow, lock_w: int, *, width_note: bool = False) -> Text:
     """The mark column of a row: its marks and the gap, or else blanks.
 
     The three marks that the user sets are emoji, which carry their own colour. The ``⚠``
@@ -322,9 +368,9 @@ def _lock_cell(row: ContactRow, lock_w: int) -> Text:
     """
     if not lock_w:
         return Text()
-    marks = _row_marks(row)
+    marks = _row_marks(row, width_note=width_note)
     text = Text(marks.removesuffix(NARROW_HASH_MARK))
-    if row.narrow:
+    if row.narrow and not width_note:
         text.append(NARROW_HASH_MARK, style="warn")
     text.append(" " * (lock_w - cell_len(marks)))
     return text
@@ -789,6 +835,8 @@ def _lane(
     hash_w: int,
     lanes: tuple[ContactLane, ...] = DEFAULT_LANES,
     lock_w: int = 0,
+    *,
+    width_note: bool | None = None,
 ) -> Text:
     """One contact as fixed lanes with colour codes, under the columns of :func:`_header`.
 
@@ -814,18 +862,33 @@ def _lane(
             (:func:`~meshterm.ui.widgets.highlighted_hash` pads a short key to this width).
         lanes: The middle lanes to draw between the name and the key.
         lock_w: The width of the lock column in cells (refer to :func:`_lock_lane_width`).
+        width_note: Whether to write a narrow width after the name. ``None`` reads the
+            lanes (refer to :func:`_width_note_list`). A list that is drawn on a terminal
+            too narrow for the notes passes ``False``, and then the mark column carries the
+            warning instead (refer to :meth:`ContactListScreen._fits_width_notes`).
     """
+    width_note = _width_note_list(lanes) if width_note is None else width_note
     if row.you:
         return _you_lane(row, name_w, prefix_bytes, hash_w, lanes, lock_w)
     mark, mark_style = UNKNOWN_MARK if row.unknown else node_glyph(row.node_type)
     text = Text(no_wrap=True, overflow="ellipsis")
-    text.append_text(_lock_cell(row, lock_w))
+    text.append_text(_lock_cell(row, lock_w, width_note=width_note))
     text.append(mark, style=mark_style)
     text.append(" ")
-    text.append(
-        fit_cells(row.name or "unknown", name_w),
-        style=name_style(row.name, row.key) if row.name else "muted",
-    )
+    name = row.name or "unknown"
+    name_hue = name_style(row.name, row.key) if row.name else "muted"
+    # The name, then the width note where the node routes narrow, in the lane that the list
+    # sized to hold both (refer to :func:`_name_note`). A name long enough to leave no room
+    # for the note takes the whole lane, and the note is dropped: the name is what the row
+    # is for. The lane is sized to the pair, so that is a guard and not a usual row.
+    note = _name_note(row, width_note=width_note)
+    used = cell_len(name) + cell_len(note)
+    if note and used <= name_w:
+        text.append(name, style=name_hue)
+        text.append(note)
+        text.append(" " * (name_w - used))
+    else:
+        text.append(fit_cells(name, name_w), style=name_hue)
     for lane in lanes:
         text.append(_GAP_S)
         text.append_text(_lane_cell(row, lane))
@@ -1061,6 +1124,10 @@ class ContactListScreen(SelectScreen):
         self._declared_lanes = tuple(lanes)
         self._lanes = _sized(self._declared_lanes, self._contact_rows)
         self._pan_table = pan
+        #: Whether the rows write a narrow width after the name instead of a mark in the
+        #: column (refer to :meth:`_fits_width_notes`). The first paint finds the real
+        #: answer, which needs the width of the terminal.
+        self._width_note = _width_note_list(self._declared_lanes)
         #: The cells of the mark column, the type glyph, and the name: the head that stays
         #: still while the table pans. The first paint finds the real value (refer to
         #: :meth:`_pinned_head`).
@@ -1124,7 +1191,7 @@ class ContactListScreen(SelectScreen):
         # The text lanes are as wide as the widest value that the rows have now. A change of
         # the rows (a place that was found) can make a lane wider.
         self._lanes = _sized(self._declared_lanes, self._contact_rows)
-        lock_w = _lock_lane_width(self._contact_rows)
+        lock_w = _lock_lane_width(self._contact_rows, width_note=self._width_note)
         grouped = any(sec.heading for sec in self._sections)
         # In a list that pans, the header pans with the rows, and it holds the same head
         # still. A grouped list pins it for the full page, because the headings below it are
@@ -1155,6 +1222,7 @@ class ContactListScreen(SelectScreen):
                     self._hash_w,
                     self._lanes,
                     lock_w,
+                    width_note=self._width_note,
                 )
                 if section.selectable:
                     items.append(
@@ -1232,15 +1300,16 @@ class ContactListScreen(SelectScreen):
                 return
         self._index = max(0, min(self._index, len(choices) - 1)) if choices else 0
 
-    def _widest_name(self) -> int:
+    def _widest_name(self, width_note: bool | None = None) -> int:
         """The width in cells of the widest rendered name, in all the lanes of the list.
 
         The name lane has the width of its content, not of the terminal. Thus the columns
         stay at the left, and do not move apart when the window becomes wider. The
         measurement includes the usual rows (``unknown`` for a row without a name, as the
-        row renders it), and the name of each row of our node with its ``(you)`` tag, so
-        that the tag always fits.
+        row renders it), the name of each row of our node with its ``(you)`` tag, and the
+        name of each narrow node with its ``(⚠ 1 byte)`` note, so that each tag always fits.
         """
+        width_note = self._width_note if width_note is None else width_note
         widths = [cell_len("unknown")]
         for row in self._contact_rows:
             if row.you:
@@ -1248,7 +1317,10 @@ class ContactListScreen(SelectScreen):
                     cell_len(row.name) + cell_len(_YOU_TAG) if row.name else cell_len("you")
                 )
             else:
-                widths.append(cell_len(row.name or "unknown"))
+                widths.append(
+                    cell_len(row.name or "unknown")
+                    + cell_len(_name_note(row, width_note=width_note))
+                )
         return max(widths)
 
     def _lane_widths(self, width: int) -> tuple[int, int]:
@@ -1272,13 +1344,43 @@ class ContactListScreen(SelectScreen):
             return self._widest_name(), max(_HASH_MIN, *keys, 0)
         lead = (
             _LEAD
-            + _lock_lane_width(self._contact_rows)
+            + _lock_lane_width(self._contact_rows, width_note=self._width_note)
             + sum(_GAP + lane.width for lane in _sized(self._declared_lanes, self._contact_rows))
         )
         name_cap = max(_NAME_MIN, width - lead - _HASH_MIN)
         name_w = max(_NAME_MIN, min(self._widest_name(), name_cap))
         hash_w = max(_HASH_MIN, width - lead - name_w)
         return name_w, hash_w
+
+    def _fits_width_notes(self, width: int) -> bool:
+        """Whether the name lane can hold the ``(⚠ 1 byte)`` notes on a terminal this wide.
+
+        The note says in words what the bare ``⚠`` only pointed at, and it costs about
+        twelve cells of the name lane. A wide terminal has them. The 53 cells of a handheld
+        do not, and there the lane would drop the note and the row would say nothing at all
+        about the width. So the list falls back to the mark in its column, which is what the
+        column is for: the reader keeps the warning, and the words are on the page of the
+        node either way.
+
+        The question is asked of the **list**, and not of one row, so that the rows of one
+        paint agree. A row drawn with the note beside two rows drawn with the mark would
+        put the same fact in two places in one column of the eye.
+
+        Args:
+            width: The width of the terminal in cells.
+        """
+        if not _width_note_list(self._declared_lanes):
+            return False
+        if self._pan_table:
+            return True  # a list that pans cuts nothing, so the note always fits
+        if not any(_name_note(row, width_note=True) for row in self._contact_rows):
+            return True  # nothing is narrow: the answer changes no row
+        lead = (
+            _LEAD
+            + _lock_lane_width(self._contact_rows, width_note=True)
+            + sum(_GAP + lane.width for lane in _sized(self._declared_lanes, self._contact_rows))
+        )
+        return self._widest_name(width_note=True) <= max(_NAME_MIN, width - lead - _HASH_MIN)
 
     def _pinned_head(self, name_w: int, width: int) -> int:
         """The cells of a row that stay still while the table pans, for a terminal ``width`` wide.
@@ -1290,7 +1392,7 @@ class ContactListScreen(SelectScreen):
         """
         if not self._pan_table:
             return 0
-        head = _lock_lane_width(self._contact_rows) + 2 + name_w
+        head = _lock_lane_width(self._contact_rows, width_note=self._width_note) + 2 + name_w
         return min(head, max(0, (width - 2) // 2))
 
     def render_body(self, width: int) -> list[str]:
@@ -1304,9 +1406,13 @@ class ContactListScreen(SelectScreen):
         if self._places is not None and self._places.revision != self._place_rev:
             # The sections, not the flat rows: a grouped list must keep its groups.
             self.update_rows(self._sections)
+        # The width notes first: they take cells from the name lane, so the lane is sized
+        # after the list knows whether it draws them (refer to :meth:`_fits_width_notes`).
+        note = self._fits_width_notes(width)
+        was, self._width_note = self._width_note, note
         name_w, hash_w = self._lane_widths(width)
         anchor = self._pinned_head(name_w, width)
-        if (name_w, hash_w, anchor) != (self._name_w, self._hash_w, self._anchor):
+        if (name_w, hash_w, anchor, note) != (self._name_w, self._hash_w, self._anchor, was):
             self._name_w, self._hash_w, self._anchor = name_w, hash_w, anchor
             self._rebuild()
         return super().render_body(width)

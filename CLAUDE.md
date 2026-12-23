@@ -455,8 +455,7 @@ the colophon, and the live `{version}` placeholders are in
   `clock_corrected`. Channel rows from before schema 21 get their arrival once from the
   packet log (`services/arrival_backfill.py`: a stored GRP_TXT with the same text *and*
   sender time is the message, its first copy the arrival); a DM has no such proof.
-- **A narrow hash wears `⚠`** (warn), on the author's chip, after the name (JP,
-  2026-12-22). Every MeshCore header declares a path-hash width in the top two bits of its
+- **A narrow hash says how narrow: `(⚠ 1 byte)`** (JP, 2026-12-22). Every MeshCore header declares a path-hash width in the top two bits of its
   path byte, and the node that *starts* a packet writes it from its own `path_hash_mode`,
   so the field says how many bytes of a key that node routes on. A mesh must agree about
   it: a node left on one byte while its neighbours moved to two or three is the node whose
@@ -466,10 +465,21 @@ the colophon, and the live `{version}` placeholders are in
   **advert** names its own originator, so only an advert attributes a width to a node
   (`observations.hash_size`, schema 25; `services/hash_widths.py`, which drops a prefix two
   nodes of different widths share) — and absent is never narrow. The width is the *node's*,
-  not the message's, so the mark rides the chip once per group rather than each time: the
-  padlock and the archive mark hold the place before the name, and this one takes the end
-  of the label, in the label's colour, since the two states are *not* exclusive. The node
-  page's `hashes` row says the two widths in words.
+  not the message's, so it is stated once per author rather than each time. **The bare
+  `⚠` is only ever a fallback**: a mark that says something is wrong without saying what
+  sent the reader to the node page for one number, so each surface with the cells writes
+  `widgets.narrow_hash_note` instead, in the words `width_words` gives it everywhere
+  (`1 byte`, `3 bytes`). A chat's group header puts it on the **page to the right of the
+  chip**, in `warn`, never inside it — the chip is the author, the width is a reading about
+  the author. A contact list puts it **after the name, uncoloured** (`_name_note`), the
+  `(you)` tag's shape, and gives up its mark column for it; the amber belongs to the mark
+  drawn alone, and a second colour in the name lane would read as part of the name. Two
+  surfaces keep the bare mark, each because the words have nowhere to go: a **one-line
+  preview**, whose row is shared with a message body (`author_chip(narrow=…)`), and **any
+  list too narrow for the notes** — the handhelds' 53 cells — where the whole list falls
+  back together (`_fits_width_notes`), so one column of the eye never mixes the two. The
+  Hash widths page keeps the mark too, its `BYTES` lane having said the number already. The
+  node page's `hashes` row says both widths.
 - Node types (shared with the map): `★` you (white) · `●` companion · `▲` repeater ·
   `■` room server · `◉` sensor · `○` unknown. **Every type mark is white** (JP,
   2026-10-14; they were pink, violet, white, orange): the shape is the type. Each keeps its

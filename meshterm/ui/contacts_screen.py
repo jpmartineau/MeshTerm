@@ -321,6 +321,11 @@ class ContactsScreen(ContactListScreen):
                     muted=node_muted(self._mutes, c.public_key or c.key_prefix, c.name),
                     narrow=self._widths is not None
                     and self._widths.narrow(c.public_key or c.key_prefix),
+                    # The width itself, which the row writes after the name where it is
+                    # under ours (refer to :func:`~meshterm.ui.contactlist._name_note`).
+                    width=self._widths.width_of(c.public_key or c.key_prefix)
+                    if self._widths is not None
+                    else None,
                 )
             )
         return rows

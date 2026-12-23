@@ -50,7 +50,7 @@ from .contactlist import (
 from .marks import NARROW_HASH_MARK
 from .menus import fit_cells, section_heading
 from .tui import Separator
-from .widgets import ContactsSort
+from .widgets import ContactsSort, width_words
 
 if TYPE_CHECKING:
     from ..core.models import Contact
@@ -100,11 +100,6 @@ class WidthRow:
     def label(self) -> str:
         """The name to show, or the node id that stands in for it."""
         return self.name or self.node_id
-
-
-def width_words(width: int) -> str:
-    """The width in words: ``1 byte``, ``3 bytes``."""
-    return f"{width} byte{'s' if width != 1 else ''}"
 
 
 def compare_words(width: int, ours: int) -> str:

@@ -117,8 +117,14 @@ def test_a_prefix_that_two_nodes_of_different_widths_share_answers_for_nobody(
     assert widths.narrow("aa11bb22ccff") is False
 
 
-def test_the_sender_chip_wears_the_warn_mark_after_the_name(powerline) -> None:
-    """The place before the name belongs to the padlock and the archive mark."""
+def test_the_preview_chip_wears_the_warn_mark_after_the_name(powerline) -> None:
+    """The place before the name belongs to the padlock and the archive mark.
+
+    A one-line preview shares its row with the body of the newest message, so there the
+    chip keeps the bare mark. A transcript has the whole row, and it writes the width in
+    words instead (refer to
+    :func:`test_the_chat_writes_the_width_right_of_the_author_chip`).
+    """
     from meshterm.ui.marks import LOCK_ICON, NARROW_HASH_MARK
     from meshterm.ui.widgets import author_chip
 
@@ -160,11 +166,18 @@ def test_the_node_page_row_names_the_two_widths() -> None:
     assert _hash_width_text(2, 0).plain == "2 bytes"  # no device: state it, compare nothing
 
 
-def test_the_chat_marks_the_group_of_a_narrow_author(powerline) -> None:
-    """The transcript draws the mark one time for the group, not after each time."""
+def test_the_chat_writes_the_width_right_of_the_author_chip(powerline) -> None:
+    """The transcript says the width one time for the group, not after each time.
+
+    The bare mark says that something is wrong without saying what, so the header of the
+    group states the number in words (JP, 2026-12-22). It is on the page to the right of
+    the chip, and never inside it: the chip is the author, and the width is a reading about
+    the author.
+    """
     from meshterm.core.models import ChatMessage, Conversation
     from meshterm.ui.chat import ChatScreen
     from meshterm.ui.marks import NARROW_HASH_MARK
+    from meshterm.ui.widgets import narrow_hash_note
 
     powerline(True)
 
@@ -189,7 +202,18 @@ def test_the_chat_marks_the_group_of_a_narrow_author(powerline) -> None:
     text = _strip_ansi("\n".join(screen._render_grouped(72)))
 
     assert text.count(NARROW_HASH_MARK) == 1
+    assert narrow_hash_note(1) in text
     assert "Olivier.T" in text
+
+    # The note is outside the chip, in the warn amber of the mark, and the chip has no mark.
+    header = screen._group_header("Olivier.T", messages[0])
+    assert header.plain.endswith(f" {narrow_hash_note(1)}")
+    marked = {
+        str(span.style)
+        for span in header.spans
+        if NARROW_HASH_MARK in header.plain[span.start : span.end]
+    }
+    assert marked == {"warn"}
 
 
 def test_the_messages_list_marks_the_author_of_its_preview(powerline) -> None:
@@ -211,8 +235,13 @@ def test_the_messages_list_marks_the_author_of_its_preview(powerline) -> None:
         assert NARROW_HASH_MARK not in _preview_text(narrow, key_of).plain
 
 
-def test_the_contacts_list_marks_a_narrow_contact_last_in_its_column() -> None:
-    """None of the four marks excludes another: each says a different thing about one node."""
+def test_the_hash_widths_page_marks_a_narrow_contact_last_in_its_column() -> None:
+    """None of the four marks excludes another: each says a different thing about one node.
+
+    The page with the ``BYTES`` lane is the one list that keeps the mark in the column. Each
+    other list writes the width after the name instead (refer to
+    :func:`test_the_contacts_list_writes_the_width_after_the_name`).
+    """
     from meshterm.ui.contactlist import ContactRow, _row_marks
     from meshterm.ui.marks import LOCK_ICON, MANAGED_ICON, MUTED_ICON, NARROW_HASH_MARK
 
@@ -237,6 +266,55 @@ def test_the_mark_column_draws_the_narrow_mark_in_warn() -> None:
 
     assert NARROW_HASH_MARK in cell.plain
     assert styles == ["warn"]
+
+
+def test_the_contacts_list_writes_the_width_after_the_name() -> None:
+    """A list with no ``BYTES`` lane says the number, and gives the mark column up for it.
+
+    The note is **not coloured** (JP, 2026-12-22): it follows a name in the hue of its node,
+    so a second colour on the same lane would read as part of the name.
+    """
+    from meshterm.ui.contactlist import (
+        CONTACTS_LANES,
+        HASH_WIDTH_LANES,
+        ContactRow,
+        _lane,
+        _lock_lane_width,
+        _row_marks,
+    )
+    from meshterm.ui.marks import NARROW_HASH_MARK
+    from meshterm.ui.widgets import narrow_hash_note
+
+    row = ContactRow(value=1, name="Olivier.T", key="a1b2c3d4", narrow=True, width=1)
+    text = _lane(row, 30, 1, 12, CONTACTS_LANES, _lock_lane_width([row], width_note=True))
+
+    assert f"Olivier.T  {narrow_hash_note(1)}" in text.plain
+    assert text.plain.count(NARROW_HASH_MARK) == 1
+    # The mark column gives the mark up, so the note never says the same thing twice.
+    assert _row_marks(row, width_note=True) == ""
+    assert _lock_lane_width([row], width_note=True) == 0
+    noted = {
+        str(span.style)
+        for span in text.spans
+        if NARROW_HASH_MARK in text.plain[span.start : span.end]
+    }
+    assert noted <= {"none", ""}
+
+    # The page that has the lane states the width there, so it writes no note at all.
+    page = _lane(row, 30, 1, 12, HASH_WIDTH_LANES, _lock_lane_width([row]))
+    assert narrow_hash_note(1) not in page.plain
+    assert page.plain.count(NARROW_HASH_MARK) == 1
+
+
+def test_a_narrow_row_with_no_width_writes_no_note() -> None:
+    """The note is the number. With no number there is nothing to write, and no mark either."""
+    from meshterm.ui.contactlist import CONTACTS_LANES, ContactRow, _lane, _lock_lane_width
+    from meshterm.ui.marks import NARROW_HASH_MARK
+
+    row = ContactRow(value=1, name="Olivier.T", key="a1b2c3d4", narrow=True)
+    text = _lane(row, 30, 1, 12, CONTACTS_LANES, _lock_lane_width([row], width_note=True))
+
+    assert NARROW_HASH_MARK not in text.plain
 
 
 def _width_row(name: str, width: int, **kw):
@@ -484,3 +562,45 @@ def test_our_own_width_is_always_a_step_of_the_histogram() -> None:
     rows = [_width_row("Mathilde", 1), _width_row("Olivier.T", 1)]
     text = _strip_ansi(hash_widths_screen(rows, ours=4).render_body(72))
     assert "4 bytes  ·  ours" in text
+
+
+def test_a_narrow_terminal_keeps_the_mark_in_the_column() -> None:
+    """The note costs about twelve cells of the name lane, and 53 cells do not have them.
+
+    The handheld would drop the note and say nothing at all about the width, so the list
+    falls back to the mark that its column is for. Every row of one paint agrees, so the
+    same fact is never in two places in one column of the eye.
+    """
+    import re
+
+    from meshterm.ui.contactlist import (
+        CONTACTS_LANES,
+        SORT_COLUMNS,
+        ContactListScreen,
+        ContactRow,
+        ContactSection,
+    )
+    from meshterm.ui.marks import NARROW_HASH_MARK
+    from meshterm.ui.widgets import ContactsSort, narrow_hash_note
+
+    rows = [
+        ContactRow(value=1, name="Olivier.T", key="a1b2c3d4e5f6", narrow=True, width=1),
+        ContactRow(value=2, name="Mathilde", key="d4e5f6a7b8c9"),
+    ]
+
+    def _plain(width: int) -> str:
+        screen = ContactListScreen(
+            "Contacts",
+            sections=[ContactSection(rows=rows)],
+            prefix_bytes=1,
+            lanes=CONTACTS_LANES,
+            sort=ContactsSort.from_name("name", SORT_COLUMNS),
+        )
+        return re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(screen.render_body(width)))
+
+    wide = _plain(72)
+    assert narrow_hash_note(1) in wide
+
+    handheld = _plain(53)
+    assert narrow_hash_note(1) not in handheld
+    assert handheld.count(NARROW_HASH_MARK) == 1
