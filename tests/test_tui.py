@@ -594,6 +594,60 @@ def test_select_pageup_pagedown_jump_by_a_screenful() -> None:
     assert _run(screen, "enter") == 25 - 10  # Then it moved one page back up.
 
 
+def test_a_page_jump_is_measured_in_lines_and_not_in_rows() -> None:
+    """A page is a screen of lines, and the rows of a list do not stand one to a line.
+
+    A section heading takes a line, the blank before it takes a line, and a row with a
+    detail label takes two. The jump counted *rows* and moved by that many lines and by
+    every one of those as well, so one press went past the page it was meant to turn (JP,
+    2026-12-22: a list of six sections moved 23 lines where a page was 19).
+    """
+    items: list = []
+    for group in range(6):
+        items.append(section_heading(f"Group {group}"))
+        items += [Choice(f"row {group}-{i}", (group, i)) for i in range(10)]
+    screen = SelectScreen("pick", items)
+    viewport = 20
+    body = screen.render_body(72)
+    screen.note_metrics(total=len(body), viewport=viewport)
+    page = screen._page_step
+
+    screen.handle("end")
+    screen.render_body(72)
+    for _ in range(4):
+        was = screen.cursor_line()
+        screen.handle("pageup")
+        screen.render_body(72)
+        moved = was - screen.cursor_line()
+        assert 0 < moved <= page, f"PageUp moved {moved} lines, and a page is {page}"
+
+    for _ in range(4):
+        was = screen.cursor_line()
+        screen.handle("pagedown")
+        screen.render_body(72)
+        moved = screen.cursor_line() - was
+        assert 0 < moved <= page, f"PageDown moved {moved} lines, and a page is {page}"
+
+
+def test_a_page_jump_always_moves_one_row_and_stops_at_each_end() -> None:
+    """A row taller than a page can still be left, and nothing in this app rolls over."""
+    items = [Choice(f"row {i}", i, detail=f"a second line for row {i}") for i in range(8)]
+    screen = SelectScreen("pick", items)
+    body = screen.render_body(72)
+    screen.note_metrics(total=len(body), viewport=2)  # a page of one line, under a two-line row
+    screen.render_body(72)
+
+    screen.handle("pagedown")
+    assert screen._index == 1  # the page is shorter than the row, and the press still moves
+    screen.handle("pageup")
+    assert screen._index == 0
+    screen.handle("pageup")
+    assert screen._index == 0  # the first row clamps, and does not roll to the last
+    screen.handle("end")
+    screen.handle("pagedown")
+    assert screen._index == len(items) - 1
+
+
 def _grouped_menu(default: object = None) -> SelectScreen:
     """A menu of two sections. Each section is long enough to scroll past a small viewport."""
     items: list = [section_heading("Channels")]

@@ -10,6 +10,7 @@ row visible. A choice value can be any object. Thus the same screen operates the
 from __future__ import annotations
 
 import inspect
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -523,6 +524,10 @@ class SelectScreen(Screen):
         self._key_hint = key_hint
         self._hshift = 0
         self._last_width = 0  # the last render width, for the overflow check of the footer
+        #: The body line that each row starts on, written while the body is planned. It is
+        #: empty until the first paint, and :meth:`_page_index` falls back to a count of
+        #: rows while it is (refer to :meth:`render_body`).
+        self._choice_lines: list[int] = []
         if footer_hint is None:
             footer_hint = (
                 f"↑↓ move · {FILTER_ATOM} · Enter select · Esc back"
@@ -940,6 +945,7 @@ class SelectScreen(Screen):
         # the section that governs. Separators stay when the filter applies (refer to
         # _rows), so the pins continue to work while the list narrows.
         self._sticky_headers = []
+        self._choice_lines = []  # written again at each paint (refer to :meth:`_page_index`)
         self._pinned_header = None
         block: list[str] | None = None  # the heading block that still takes lines, if any
         if self._query:
@@ -1006,6 +1012,7 @@ class SelectScreen(Screen):
             is_sel = item is selected
             if is_sel:
                 cursor_at = len(lines)
+            self._choice_lines.append(len(lines))
             lines.append(self._row_drawer(item, is_sel, width))
             # Resolved here, not in the drawer. Whether the row is one line tall or two is
             # part of the layout, so a callable detail is read during the plan. The drawer
@@ -1168,6 +1175,45 @@ class SelectScreen(Screen):
 
         return draw
 
+    def _page_index(self, direction: int, count: int) -> int:
+        """The row that PageUp or PageDown lands on: one viewport of **lines** away.
+
+        A page is a screen of lines, and the rows of a list do not stand one to a line. A
+        section heading takes a line, so does the blank before it, so does a column header,
+        and a row with a detail label takes two. Moving the highlight by
+        :attr:`~meshterm.ui.tui.screen.Screen._page_step` *rows*, which is what this list
+        did, moved it by that many lines **and** every one of those, so one press went past
+        the end of the page that it was meant to turn (JP, 2026-12-22: a list of six
+        sections moved 23 lines where a page was 19).
+
+        So the jump is measured where the reader measures it. :attr:`_choice_lines` holds
+        the body line that each row starts on, written while the body is planned, and the
+        landing row is the last one still inside the page in that direction.
+
+        The press always moves at least one row, so a row taller than a page can still be
+        left, and it clamps at both ends: nothing in this app rolls over.
+
+        Args:
+            direction: ``-1`` for PageUp, ``1`` for PageDown.
+            count: How many rows the list has now.
+        """
+        if count <= 0:
+            return 0
+        last = count - 1
+        rows = self._choice_lines
+        if len(rows) != count or not 0 <= self._index <= last:
+            # No layout yet: a key that arrives before the first paint. Fall back to the
+            # count of rows, which is what this did before, and never worse than nothing.
+            return max(0, min(last, self._index + direction * self._page_step))
+        target = rows[self._index] + direction * self._page_step
+        if direction < 0:
+            # The topmost row whose first line is still at or past the target line.
+            landing = bisect_left(rows, target)
+            return max(0, min(landing, self._index - 1))
+        # The last row that starts at or before the target line.
+        landing = bisect_right(rows, target) - 1
+        return min(last, max(landing, self._index + 1))
+
     def cursor_line(self) -> int | None:
         """Return the body line index of the highlighted row."""
         return getattr(self, "_cursor", None)
@@ -1192,9 +1238,9 @@ class SelectScreen(Screen):
             if choices:
                 self._index = min(len(choices) - 1, self._index + 1)
         elif action == "pageup":
-            self._index = max(0, self._index - self._page_step)
+            self._index = self._page_index(-1, len(choices))
         elif action == "pagedown":
-            self._index = min(len(choices) - 1, self._index + self._page_step) if choices else 0
+            self._index = self._page_index(1, len(choices))
         elif action in ("home", "ctrl_home"):
             # The jump goes to the top of the page, not only to the first choice. The lines
             # above it (a heading, its preamble, a lead-in note) also scroll back onto the

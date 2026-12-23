@@ -59,6 +59,15 @@ version.
 
 ### Fixed
 
+- **Page Up and Page Down now move by one page.** They moved by more, and sometimes by
+  much more. A page is a screen of lines, but MeshTerm counted rows, and a row is not
+  always one line. A section heading takes a line, the blank line before it takes another,
+  and a message in a chat takes as many lines as its text needs. Every one of those was
+  added to the jump. So one press of Page Up in a list of six groups moved 23 lines where
+  a page was 19, and in a chat it could pass several screens at once. Both now move by
+  exactly one screen of lines, they always move at least one row, and they stop at the
+  first row and at the last.
+
 - **Bluetooth works again with the newest MeshCore library.** Version 2.3.24 of that
   library changed how it writes to a radio, and MeshTerm did not follow the change. The
   link opened, no command ever left your computer, and MeshTerm reported that your

@@ -4640,3 +4640,62 @@ async def test_a_sent_message_carries_the_time_that_it_went_out(repo: Repository
     finally:
         await chat.stop()
         await device.disconnect()
+
+
+def test_a_page_jump_in_a_chat_is_measured_in_lines_and_not_in_messages() -> None:
+    """A page is a screen of lines, and a message is not one line.
+
+    A message carries its author chip when it starts a group, a day divider when it starts
+    a day, a blank line before either, and a body that wraps. The jump counted *messages*
+    and moved by that many lines and by every one of those as well, so one press went far
+    past the page it was meant to turn (JP, 2026-12-22).
+    """
+    import datetime as dt
+
+    session = _StubSession()
+    now = dt.datetime.now(dt.timezone.utc)
+    messages = [
+        ChatMessage(
+            text=f"message {i} with a body long enough to wrap across more than one line",
+            outbound=bool(i % 3),
+            peer="d4e5f6a7",
+            acked=True,
+            created_at=now - dt.timedelta(minutes=40 - i),
+        )
+        for i in range(40)
+    ]
+    screen = _screen(session, send=None, messages=messages)
+    viewport = 20
+    body = screen._render_grouped(72)
+    screen.note_metrics(len(body), viewport)
+    page = screen._page_step
+    assert len(body) > 3 * page, "the transcript must be several pages tall for the test"
+
+    def block_start(index: int) -> int:
+        """The line that the block of a message starts on: its divider, chip, and body."""
+        bounds = screen._render_cache["boundaries"]
+        return bounds[index - 1] if index else 0
+
+    screen.handle("up")  # the selection starts on the newest message
+    for _ in range(5):
+        was = screen._selected
+        if was is None:
+            break
+        start = block_start(was)
+        screen.handle("pageup")
+        screen._render_grouped(72)
+        assert screen._selected is not None
+        moved = start - block_start(screen._selected)
+        assert 0 < moved <= page, f"PageUp moved {moved} lines, and a page is {page}"
+
+    # Down past the newest message clears the selection and sticks to the live tail, which
+    # is what the down arrow off the last message does. The two keys must not disagree.
+    screen.handle("ctrl_end")
+    screen.handle("up")
+    screen._render_grouped(72)
+    for _ in range(10):
+        if screen._selected is None:
+            break
+        screen.handle("pagedown")
+        screen._render_grouped(72)
+    assert screen._selected is None

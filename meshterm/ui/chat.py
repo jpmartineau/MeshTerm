@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -1594,11 +1595,11 @@ class ChatScreen(Screen):
         elif action == "up":
             self._move_selection(-1)
         elif action == "pageup":
-            self._move_selection(-self._page_step)
+            self._move_selection(self._page_delta(-1))
         elif action == "down":
             self._move_selection(1)
         elif action == "pagedown":
-            self._move_selection(self._page_step)
+            self._move_selection(self._page_delta(1))
         elif action == "ctrl_home":
             if self._messages:
                 self._selected = self._drawn(0, 1)
@@ -1987,6 +1988,49 @@ class ChatScreen(Screen):
                 return index
             index += step
         return None
+
+    def _page_delta(self, direction: int) -> int:
+        """How many messages one page of **lines** is, from where the selection is now.
+
+        A page is a screen of lines, and a message is not one line. It carries its author
+        chip when it starts a group, a day divider when it starts a day, a blank line before
+        either, a body that wraps, a reaction line, a picture. Moving the selection by
+        :attr:`~meshterm.ui.tui.screen.Screen._page_step` *messages*, which is what this
+        screen did, moved it by that many lines and by every one of those as well, so one
+        press went far past the page that it was meant to turn (JP, 2026-12-22).
+
+        The renderer already records where each message starts: ``boundaries`` holds the
+        line after each message, so the line that message ``i`` starts on is the boundary
+        of the message before it (refer to :meth:`_render_grouped`). The landing message is
+        the last one still inside the page in that direction.
+
+        The line that it measures is the start of the **block** of a message, and not the
+        line of its body: the block is the message with the day divider, the author chip,
+        and the blank line that belong to it, which is what the reader sees move. Thus the
+        jump is never more than one page, whatever furniture the messages between carry.
+
+        The press always moves at least one message, and going **down past the newest** one
+        gives a delta that :meth:`_move_selection` reads as past the end, which clears the
+        selection and sticks to the live tail. That is what ``↓`` off the last message does,
+        and the two keys must not disagree.
+
+        Args:
+            direction: ``-1`` for PageUp, ``1`` for PageDown.
+        """
+        page = self._page_step
+        cache = self._render_cache
+        bounds = cache["boundaries"] if cache else ()
+        cur = self._selected
+        if not bounds or cur is None or not 0 <= cur < len(bounds):
+            return direction * page  # nothing drawn yet: the old count of messages
+        last = len(bounds) - 1
+        starts = [0, *bounds[:-1]]
+        target = starts[cur] + direction * page
+        if direction < 0:
+            return max(0, min(bisect_left(starts, target), cur - 1)) - cur
+        if target >= bounds[-1]:
+            return last - cur + 1  # past the newest message: back to the compose line
+        return min(last, max(bisect_right(starts, target) - 1, cur + 1)) - cur
 
     def _move_selection(self, delta: int) -> None:
         """Move the reply selection by ``delta`` messages (negative = toward older).
