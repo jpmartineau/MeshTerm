@@ -74,7 +74,7 @@ from ..core.mutes import Mutes, muted_entries, node_muted
 from ..services import hash_widths
 from ..services.hash_widths import HashWidths
 from .archived_screen import open_archived
-from .contactlist import CONTACTS_LANES, ContactListScreen, ContactRow
+from .contactlist import CONTACTS_LANES, YOU, ContactListScreen, ContactRow
 from .locked_screen import open_locked
 from .menus import icon_lane, marked_label, splice_if_room
 from .muted_screen import open_muted
@@ -89,10 +89,6 @@ if TYPE_CHECKING:
     from ..services.places import PlaceService
     from .map_render import MapMarker
     from .map_screen import Locator
-
-#: A stable identity for the row of our node. The lane data of this row has no key when no
-#: device answered. Enter on this row opens the detail page of our node.
-YOU = ("you",)
 
 #: The sentinels of the tail of the contact list (different from each
 #: :class:`~meshterm.core.models.Contact` and from :data:`YOU`): the sweep, the way to what

@@ -43,6 +43,7 @@ from .contactlist import (
     HASH_WIDTH_LANES,
     HASH_WIDTH_SORT_COLUMNS,
     HASH_WIDTH_SORT_OPENS_ASCENDING,
+    YOU,
     ContactListScreen,
     ContactRow,
     ContactSection,
@@ -201,7 +202,13 @@ def _contact_rows(rows: Sequence[WidthRow], ours: int) -> list[ContactRow]:
 
     A node that nothing names gives ``None`` for the name, so the list draws its muted
     ``unknown`` and leaves its key lane unlit: a bare hash that stands in for a name never
-    takes a hue. The value of each row is the contact that Enter opens.
+    takes a hue.
+
+    The value of each row is the contact that Enter opens. Our own row takes
+    :data:`~meshterm.ui.contactlist.YOU` instead, because there is no contact record for
+    ourselves, and the page opens the node page of our node for it. A ``None`` there read
+    as a cancel to the caller, and so the page closed on the row it opens highlighted
+    (JP, 2026-12-23).
 
     Args:
         rows: The nodes of one section.
@@ -209,7 +216,7 @@ def _contact_rows(rows: Sequence[WidthRow], ours: int) -> list[ContactRow]:
     """
     return [
         ContactRow(
-            value=row.contact,
+            value=YOU if row.you else row.contact,
             name=row.name,
             key=(row.key or row.node_id or "").lower().removeprefix("0x"),
             node_type=row.node_type,

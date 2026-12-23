@@ -166,7 +166,14 @@ async def width_rows(ctx: AppContext) -> tuple[list[WidthRow], int]:
 
 
 async def _open_page(ctx: AppContext, rows: list[WidthRow], ours: int) -> None:
-    """Run the Hash widths page. Enter opens the node page, and Esc comes back to the row."""
+    """Run the Hash widths page. Enter opens the node page, and Esc comes back to the row.
+
+    Only ``CANCEL`` means that the user left. A row with nothing to open resolves ``None``,
+    and the page stays: a key that opens nothing must do nothing, and never close the page
+    under the reader (JP, 2026-12-23). Our own row carries
+    :data:`~meshterm.ui.contactlist.YOU`, which opens the node page of our node.
+    """
+    from ..ui.contactlist import YOU
     from ..ui.hashwidths_screen import hash_widths_screen
     from ..ui.node_detail_screen import open_node_detail
     from ..ui.surface import TuiUi
@@ -178,11 +185,13 @@ async def _open_page(ctx: AppContext, rows: list[WidthRow], ours: int) -> None:
     async with session.stay(screen) as visit:
         while True:
             chosen = await visit.result()
-            if chosen is CANCEL or chosen is None:
+            if chosen is CANCEL:
                 return
+            if chosen is None:
+                continue  # a row with no node page: the key opens nothing
             # The page opens to look. The verbs that manage a contact belong to the
             # Contacts list, and this page is not that list.
-            await open_node_detail(ctx, chosen, manage=False)
+            await open_node_detail(ctx, None if chosen == YOU else chosen, manage=False)
 
 
 def _facts(rows: list[WidthRow], ours: int) -> Facts:

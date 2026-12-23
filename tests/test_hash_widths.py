@@ -676,3 +676,30 @@ def test_a_handheld_never_draws_the_nerd_font_mark() -> None:
         assert NARROW_HASH_MARK_NERD not in narrow_hash_mark()
         assert fold_text(narrow_hash_mark()) == NARROW_HASH_MARK
         assert TEXT_PRESENTATION not in fold_text(narrow_hash_mark())
+
+
+def test_our_own_row_opens_our_node_page_and_never_closes_the_list() -> None:
+    """Enter on our own row must open the node page of our node, not leave the page.
+
+    Our radio has no contact record, so the row once carried ``None``. The caller reads
+    ``None`` as "the user left", and so the page closed as soon as it opened: our row is
+    pinned first, and on a radio that routes narrow it is also in the first section (JP,
+    2026-12-23, on the PicoCalc, where our node routes on one byte).
+    """
+    from meshterm.core.models import Contact
+    from meshterm.ui.contactlist import YOU
+    from meshterm.ui.hashwidths_screen import WidthRow, hash_widths_screen
+
+    hers = Contact(name="Mathilde", public_key="cd" * 32, key_prefix="cd" * 6)
+    rows = [
+        WidthRow(width=1, name="us", key="ab" * 32, node_id="ab" * 6, you=True),
+        WidthRow(width=3, name="Mathilde", key="cd" * 32, node_id="cd" * 6, contact=hers),
+    ]
+    screen = hash_widths_screen(rows, ours=1)
+    choices = [row for row in screen._rows() if hasattr(row, "value")]
+
+    assert choices[0].value == YOU  # pinned first, in the section of its own width
+    assert choices[1].value == hers
+    # No row of a page built from real data resolves None, which the caller cannot tell
+    # from a cancel. A row that still does leaves the page standing (refer to _open_page).
+    assert all(row.value is not None for row in choices)

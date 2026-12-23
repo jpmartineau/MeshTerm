@@ -76,6 +76,13 @@ version.
 
 ### Fixed
 
+- **The Hash widths page no longer closes when you press Enter on your own node.** Your
+  radio is on that page, in the group of its own width, and it is the first row. MeshTerm
+  keeps no contact record for your own node, so that row had nothing to open, and the page
+  read the empty answer as "go back" and closed. Enter there now opens the page of your
+  node, as it does for every other row. A row that truly has nothing to open leaves the
+  page standing.
+
 - **Page Up and Page Down now move by one page.** They moved by more, and sometimes by
   much more. A page is a screen of lines, but MeshTerm counted rows, and a row is not
   always one line. A section heading takes a line, the blank line before it takes another,

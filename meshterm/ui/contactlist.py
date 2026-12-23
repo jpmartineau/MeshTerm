@@ -402,6 +402,16 @@ def _lock_cell(row: ContactRow, lock_w: int, *, width_note: bool = False) -> Tex
     return text
 
 
+#: A stable identity for the row of **our own node** on a contact list. There is no
+#: :class:`~meshterm.core.models.Contact` record for ourselves, so a page that lists our
+#: node beside its contacts gives the row this value, and Enter on it opens the node page
+#: of our node (``open_node_detail(ctx, None)``).
+#:
+#: It is shared, because more than one page lists our node: the Contacts screen and the
+#: Hash widths page. A page that left the value ``None`` instead made Enter on that row
+#: look like a cancel to its caller, and the page closed (JP, 2026-12-23).
+YOU = ("you",)
+
 #: The muted ``(you)`` tag on the lane of our node (refer to :func:`_lane`). Its width is part
 #: of the content size of the name lane, so the tag is never cut.
 _YOU_TAG = "  (you)"
