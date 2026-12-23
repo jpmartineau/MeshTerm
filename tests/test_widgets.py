@@ -359,23 +359,30 @@ def test_self_chip_is_white_on_the_fill_of_our_key(powerline) -> None:
     The fill is the fill that our hue gives each chip, and the white label tells our chip
     from the other senders, whose label is their hue (JP, 2026-10-14).
     """
+    from meshterm.ui.widgets import chip_fields
+
     powerline(True)
     ours = self_chip("Me", "5e7f", role=ORIGIN)
     theirs = name_chip("Me", "5e7f", role=ORIGIN)
 
-    assert "★ Me" in ours.plain  # the star in the chip, in the white of the label
-    ink, normal = _span_style(ours, "★ Me"), _span_style(theirs, "Me")
+    # The star is a field of its own, fenced from the name (JP, 2026-12-22).
+    label = chip_fields("★", "Me")
+    assert label in ours.plain  # the star in the chip, in the white of the label
+    ink, normal = _span_style(ours, label), _span_style(theirs, "Me")
     assert ink.bgcolor.name == normal.bgcolor.name
     assert ink.color.name == "#ffffff"
 
 
 def test_self_chip_is_a_padded_block_without_powerline(powerline) -> None:
     """With no chips, our name is the same pair, padded as a chip is."""
+    from meshterm.ui.widgets import chip_fields
+
     powerline(True)
-    fill = _span_style(self_chip("Me", "5e7f"), "★ Me").bgcolor.name
+    fill = _span_style(self_chip("Me", "5e7f"), chip_fields("★", "Me")).bgcolor.name
     powerline(False)
     chip = self_chip("Me", "5e7f")
 
+    # No chip, so no fence: the chevron is a glyph of a powerline font.
     assert chip.plain == " ★ Me "
     style = _span_style(chip, " ★ Me ")
     assert (style.color.name, style.bgcolor.name) == ("#ffffff", fill)

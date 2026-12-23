@@ -57,6 +57,14 @@ version.
   Zero. MeshTerm draws the console of those two with a font of its own, so it already knows
   what they can draw. ([#46](https://github.com/jpmartineau/MeshTerm/issues/46))
 
+### Changed
+
+- **A sender chip now divides what it says into fields.** Where your terminal draws the
+  rounded chips, the star of your own node, the padlock of a locked contact, and the name
+  each get a field of their own, parted by a thin chevron: `★ ❯ johnputer`. The chevron is
+  the one that fills the whole height of the line, and it is the same shape that a path
+  already draws where two chips meet. A terminal that draws no chips is unchanged.
+
 ### Fixed
 
 - **Page Up and Page Down now move by one page.** They moved by more, and sometimes by

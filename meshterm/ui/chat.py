@@ -49,6 +49,7 @@ from . import pixelart
 from .compose import MentionEditor
 from .pathline import PATH_INK, PathHop
 from .qr import QrScreen, qr_strip
+from .termfont import powerline_enabled
 from .theme import snr_style
 from .tui.prompt import (
     CHANNEL_BYTE_LIMIT,
@@ -1038,11 +1039,14 @@ class ChatScreen(Screen):
         pages = self._pages
         locked = key is not None and pages is not None and pages.lock_state(pages.find(key)) is True
         archived = key is not None and pages is not None and pages.is_archived(key)
-        text = author_chip(sender, key, locked=locked, archived=archived, picked=picked)
-        if self._widths is not None and self._widths.narrow(key):
-            width = self._widths.width_of(key)
-            if width is not None:
-                text.append(f" {narrow_hash_note(width)}", style="warn")
+        narrow = self._widths is not None and self._widths.narrow(key)
+        width = self._widths.width_of(key) if narrow and self._widths is not None else None
+        text = author_chip(
+            sender, key, locked=locked, archived=archived, narrow=narrow, width=width, picked=picked
+        )
+        if narrow and width is not None and not powerline_enabled():
+            # Arrow mode draws no chip, so the width goes on the page after the name.
+            text.append(f" {narrow_hash_note(width)}", style="warn")
         return text
 
     def _header_key(self, sender: str, message: ChatMessage) -> str | None:

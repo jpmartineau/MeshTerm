@@ -61,7 +61,7 @@ from .marks import (
     LabelRgbOf,
     parse_hex,
 )
-from .pathline import SELF_GLYPH, PathHop, PathLine, path_line
+from .pathline import POWERLINE_THIN, SELF_GLYPH, PathHop, PathLine, path_line
 from .termfont import powerline_enabled, powerline_full
 from .theme import glyph, mark_rgb, name_style, node_style, snr_style
 
@@ -836,6 +836,47 @@ def narrow_hash_mark() -> str:
     return NARROW_HASH_MARK_NERD if powerline_full() else NARROW_HASH_MARK
 
 
+def chip_fields(*fields: str) -> str:
+    """Join the fields of one chip with the thin chevron, and pad each of them.
+
+    A chip can carry more than a name: the ``★`` of our node or the padlock of a locked
+    contact before it, and how many bytes of a key the node routes on after it (JP,
+    2026-12-22). Those are different kinds of fact about one node, so the chip gives each
+    of them a field of its own, the way a status bar made of powerline segments does.
+
+    The fence is :data:`~meshterm.ui.pathline.POWERLINE_THIN`, the **thin** chevron. It is
+    the one separator that fills the cell from the ascender to the descender, because a
+    powerline glyph is cut to do exactly that: the plain ``|`` reaches 74% of the line and
+    leaves a gap at each end, and the box-drawing ``│`` reaches 94% (measured in MesloLGM
+    Nerd Font, JP, 2026-12-22). It is also the character that a path ribbon already draws
+    where two chips share a fill, so a reader meets one shape and not two.
+
+    It is part of the label, so it takes the ink of the label on the fill of the chip, as
+    each annotation in a chip does.
+
+    **Only a terminal that draws chips may call this.** The chevron is a Private Use Area
+    glyph of a powerline font. Arrow mode writes the same facts as plain text.
+
+    Args:
+        *fields: The fields, in the order that they are drawn. An empty field is left out,
+            so a caller passes a field that a node does not have as ``""``.
+
+    Returns:
+        The label of the chip. One field gives that field with no fence.
+    """
+    return f" {POWERLINE_THIN} ".join(field for field in fields if field)
+
+
+def narrow_hash_words(width: int) -> str:
+    """``⚠ 1 byte``: the mark and the width, with no parentheses.
+
+    This is the form for a **field of a chip**, which the fences around it already set
+    apart (refer to :func:`chip_fields`). Running text needs its own bracket, and
+    :func:`narrow_hash_note` adds it.
+    """
+    return f"{narrow_hash_mark()} {width_words(width)}"
+
+
 def narrow_hash_note(width: int) -> str:
     """``(⚠ 1 byte)``: the width of a node that routes on fewer bytes of a key than we do.
 
@@ -852,7 +893,7 @@ def narrow_hash_note(width: int) -> str:
     Args:
         width: The width that the node declares, in bytes.
     """
-    return f"({narrow_hash_mark()} {width_words(width)})"
+    return f"({narrow_hash_words(width)})"
 
 
 def author_chip(
@@ -862,6 +903,7 @@ def author_chip(
     locked: bool = False,
     archived: bool = False,
     narrow: bool = False,
+    width: int | None = None,
     picked: bool = False,
 ) -> Text:
     """The author of a message in a chat: the chip of the node, which closes on the point.
@@ -883,17 +925,25 @@ def author_chip(
     to :meth:`~meshterm.ui.node_detail_screen.ContactPages.lock_state`). An archived mark
     wins if a caller asks for both.
 
-    An author that routes on **fewer bytes** of a key than our own node does has the ``⚠``
-    of the app after its name, at the other end of the label
-    (:data:`~meshterm.ui.marks.NARROW_HASH_MARK`, JP, 2026-12-22). It is a third state, and
-    it is not exclusive with the two above: a locked contact can route narrow. Thus it
-    takes the end of the label and leaves the start to the pair that share it. It is part
-    of the label, so it has the colour of the label, as each annotation in a chip does.
+    An author that routes on **fewer bytes** of a key than our own node does says so after
+    its name. The mark and the padlock are not exclusive: a locked contact can route
+    narrow, so the pair keep the start of the label and the width takes the end.
 
-    The mark on the chip is for a **one-line preview**, where the chip and the body of the
-    newest message share the row. A transcript has the whole row for its author, so there
-    the width goes on the page to the right of the chip, in words
-    (:func:`narrow_hash_note`, JP, 2026-12-22), and the chip itself carries no mark.
+    **The chip gives each fact a field of its own** (JP, 2026-12-22). A mark before the
+    name and a width after it are different kinds of fact about one node, so a terminal
+    that draws chips fences them with the thin chevron: ``🔒 ❯ Olivier.T ❯ ⚠ 1 byte``
+    (refer to :func:`chip_fields`). The width reads in words there, because the field has
+    room for them and a bare mark says that something is wrong without saying what.
+
+    A **one-line preview** shares its row with the body of the newest message, so there the
+    caller gives no ``width`` and the field holds the bare mark: four cells of a crowded
+    row, in place of fourteen. It is still a field, because a chip speaks one language
+    wherever it is drawn, and only the words inside it are shorter.
+
+    Arrow mode writes the plain forms that it always wrote (``🔒 Olivier.T``). The chevron
+    is a glyph of a powerline font, and nothing may emit it where the terminal cannot draw
+    one. There a caller that gave a ``width`` says it in words after the name, so the chip
+    adds no mark of its own and the fact is never stated twice.
 
     Args:
         name: The name as it must read.
@@ -902,16 +952,34 @@ def author_chip(
         archived: Whether the author is a contact that a sweep took off the device.
         narrow: Whether the author routes on fewer bytes of a key than we do (refer to
             :meth:`~meshterm.services.hash_widths.HashWidths.narrow`).
+        width: How many bytes it routes on, where the caller has the room to say it. With a
+            value, and where the terminal draws chips, the chip carries ``⚠ 1 byte`` as a
+            field of its own. ``None`` keeps the bare mark that ``narrow`` asks for.
         picked: Whether the selected message of the chat is in the group of this chip.
             Then the label is white (refer to :func:`picked_hop`).
 
     Returns:
         The chip as a one-line :class:`Text`.
     """
-    mark = ARCHIVED_ICON if archived else LOCK_ICON if locked else ""
-    label = f"{glyph(mark)} {name}" if mark else name
-    if narrow:
-        label = f"{label} {narrow_hash_mark()}"
+    mark = (
+        glyph(ARCHIVED_ICON if archived else LOCK_ICON if locked else "")
+        if (archived or locked)
+        else ""
+    )
+    if powerline_enabled():
+        if not narrow:
+            note = ""
+        elif width is None:
+            note = narrow_hash_mark()  # the short form of a crowded row: the mark alone
+        else:
+            note = narrow_hash_words(width)
+        label = chip_fields(mark, name, note)
+    else:
+        label = f"{mark} {name}" if mark else name
+        if narrow and width is None:
+            # The bare mark is the short form. A caller that gave a width has room for the
+            # words, and writes them itself where no chip can hold a field.
+            label = f"{label} {narrow_hash_mark()}"
     hop = PathHop(label, key=key or None, quiet=True)
     return hop_chip(picked_hop(hop) if picked else hop, role=ORIGIN)
 
@@ -947,7 +1015,11 @@ def self_chip(name: str | None, key: str | None, *, role: str | None = None) -> 
     """
     if not name or not key:
         return name_chip("", you=True, role=role)
-    return hop_chip(PathHop(f"{SELF_GLYPH} {name}", key=key, white_ink=True), role=role)
+    # The star is a field of the chip where the terminal draws chips, as the padlock of a
+    # locked sender is (refer to :func:`chip_fields`, JP, 2026-12-22). Arrow mode keeps the
+    # plain pair: the chevron is a glyph of a powerline font.
+    label = chip_fields(SELF_GLYPH, name) if powerline_enabled() else f"{SELF_GLYPH} {name}"
+    return hop_chip(PathHop(label, key=key, white_ink=True), role=role)
 
 
 def mention_mark(key: str | None) -> Text:

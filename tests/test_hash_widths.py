@@ -126,7 +126,7 @@ def test_the_preview_chip_wears_the_warn_mark_after_the_name(powerline) -> None:
     :func:`test_the_chat_writes_the_width_right_of_the_author_chip`).
     """
     from meshterm.ui.marks import LOCK_ICON
-    from meshterm.ui.widgets import author_chip, narrow_hash_mark
+    from meshterm.ui.widgets import author_chip, chip_fields, narrow_hash_mark
 
     powerline(True)
     mark = narrow_hash_mark()
@@ -135,9 +135,12 @@ def test_the_preview_chip_wears_the_warn_mark_after_the_name(powerline) -> None:
     both = author_chip("Lakeside", "a1b2c3d4", locked=True, narrow=True).plain
 
     assert mark not in plain
-    assert narrow.index("Lakeside") < narrow.index(mark)
+    assert chip_fields("Lakeside", mark) in narrow
     # A lock and a narrow hash are not exclusive, so the chip carries the two at once.
-    assert both.index(LOCK_ICON) < both.index("Lakeside") < both.index(mark)
+    assert chip_fields(LOCK_ICON, "Lakeside", mark) in both
+    # With a width, the field says the number, because the field has room for the words.
+    wide = author_chip("Lakeside", "a1b2c3d4", narrow=True, width=1).plain
+    assert chip_fields("Lakeside", f"{mark} 1 byte") in wide
 
 
 def test_the_mark_takes_the_colour_of_the_label(powerline) -> None:
@@ -177,7 +180,13 @@ def test_the_chat_writes_the_width_right_of_the_author_chip(powerline) -> None:
     """
     from meshterm.core.models import ChatMessage, Conversation
     from meshterm.ui.chat import ChatScreen
-    from meshterm.ui.widgets import narrow_hash_mark, narrow_hash_note
+    from meshterm.ui.pathline import POWERLINE_THIN
+    from meshterm.ui.widgets import (
+        chip_fields,
+        narrow_hash_mark,
+        narrow_hash_note,
+        narrow_hash_words,
+    )
 
     powerline(True)
 
@@ -202,18 +211,13 @@ def test_the_chat_writes_the_width_right_of_the_author_chip(powerline) -> None:
     text = _strip_ansi("\n".join(screen._render_grouped(72)))
 
     assert text.count(narrow_hash_mark()) == 1
-    assert narrow_hash_note(1) in text
-    assert "Olivier.T" in text
+    assert chip_fields("Olivier.T", narrow_hash_words(1)) in text
 
-    # The note is outside the chip, in the warn amber of the mark, and the chip has no mark.
+    # The width is a field of the chip, with the thin chevron between it and the name. It
+    # is part of the label, so it takes the ink of the label and not the warn amber.
     header = screen._group_header("Olivier.T", messages[0])
-    assert header.plain.endswith(f" {narrow_hash_note(1)}")
-    marked = {
-        str(span.style)
-        for span in header.spans
-        if narrow_hash_mark() in header.plain[span.start : span.end]
-    }
-    assert marked == {"warn"}
+    assert narrow_hash_note(1) not in header.plain  # no parentheses: the fence brackets it
+    assert POWERLINE_THIN in header.plain
 
 
 def test_the_messages_list_marks_the_author_of_its_preview(powerline) -> None:

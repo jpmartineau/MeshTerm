@@ -477,6 +477,7 @@ def test_preview_draws_the_author_and_the_mentions_as_the_transcript_does(powerl
     ``★`` stays.
     """
     from meshterm.ui.pathline import POWERLINE_ROUND_CLOSE, POWERLINE_ROUND_OPEN, POWERLINE_SEP
+    from meshterm.ui.widgets import chip_fields
 
     powerline(True)
     theirs = ChatMessage(text="Bob: hi @[Alice]", is_channel=True, channel_idx=0)
@@ -486,7 +487,7 @@ def test_preview_draws_the_author_and_the_mentions_as_the_transcript_does(powerl
     mine = ChatMessage(text="yo", outbound=True, is_channel=True, channel_idx=0)
     assert _preview_text(mine, _NO_KEYS).plain == f"{POWERLINE_ROUND_OPEN} ★ {POWERLINE_SEP} yo"
     us = ("Me", _OUR_KEY)
-    ours = f"{POWERLINE_ROUND_OPEN} ★ Me {POWERLINE_SEP} yo"
+    ours = f"{POWERLINE_ROUND_OPEN} {chip_fields('★', 'Me')} {POWERLINE_SEP} yo"
     assert _preview_text(mine, _NO_KEYS, us=us).plain == ours
     named = ChatMessage(text="Bob: hi @[Me]", is_channel=True, channel_idx=0)
     me = POWERLINE_SEP + " Me " + POWERLINE_ROUND_CLOSE
@@ -3780,15 +3781,28 @@ def test_k_locks_and_unlocks_the_author_of_the_selected_message(tmp_path: Path) 
     assert "^K lock" in screen.footer_hint
 
 
+def _marked(mark: str, name: str, chips: bool) -> str:
+    """How a sender chip reads with a mark before the name, in each rendering mode.
+
+    A terminal that draws chips gives the mark a field of its own, fenced with the thin
+    chevron (refer to :func:`~meshterm.ui.widgets.chip_fields`, JP, 2026-12-22). Arrow mode
+    draws no chip, so it keeps the plain pair.
+    """
+    from meshterm.ui.widgets import chip_fields
+
+    return chip_fields(mark, name) if chips else f"{mark} {name}"
+
+
 @pytest.mark.parametrize("chips", [True, False])
 def test_a_locked_author_has_the_padlock_on_its_sender_chip(
     tmp_path: Path,
     powerline,  # noqa: ANN001
     chips: bool,
 ) -> None:
-    """A locked contact reads ``🔒 Name`` on its sender chip, as our chip reads ``★ Name``.
+    """A locked contact wears the padlock on its sender chip, as our chip wears the ``★``.
 
-    JP, 2026-10-19. The padlock is in the label, so arrow mode has it too. The transcript
+    JP, 2026-10-19. The padlock is in the label, so arrow mode has it too, and a terminal
+    that draws chips fences it as a field of its own (JP, 2026-12-22). The transcript
     keeps the lines of each message in a cache, but a change of the locks draws the chips
     again: here the lock goes away as the node page would remove it, with no key press in
     the chat.
@@ -3816,8 +3830,9 @@ def test_a_locked_author_has_the_padlock_on_its_sender_chip(
         pages=pages,  # type: ignore[arg-type]
     )
     shown = _strip_ansi(screen.render_body(60))
-    assert "\U0001f512 Alice" in shown
-    assert "\U0001f512 Bob" not in shown  # Bob is not a contact, so he has no lock
+    # The padlock is a field of its own where the terminal draws chips (JP, 2026-12-22).
+    assert _marked("\U0001f512", "Alice", chips) in shown
+    assert _marked("\U0001f512", "Bob", chips) not in shown  # not a contact, so no lock
 
     pages.set_locked(alice, False)  # type: ignore[attr-defined]
     shown = _strip_ansi(screen.render_body(60))
@@ -3863,9 +3878,9 @@ def test_an_archived_author_wears_the_archive_mark_on_its_sender_chip(
         pages=pages,  # type: ignore[arg-type]
     )
     shown = _strip_ansi(screen.render_body(60))
-    assert "\U0001f4be Alice" in shown
+    assert _marked("\U0001f4be", "Alice", chips) in shown
     assert "\U0001f512" not in shown  # an archived contact has no lock to show
-    assert "\U0001f4be Bob" not in shown  # Bob was never a contact of this device
+    assert _marked("\U0001f4be", "Bob", chips) not in shown  # never a contact of this device
 
     store.unarchive(dev, alice.public_key)
     shown = _strip_ansi(screen.render_body(60))
@@ -3878,7 +3893,9 @@ def test_an_archived_author_wears_the_archive_mark_on_its_sender_chip(
     store.archive(dev, alice, when=1_700_000_000)
     set_platform(PICOCALC_LYRA)
     screen._render_cache = None  # the platform is not part of the cache key
-    assert "⌂ Alice" in _strip_ansi(screen.render_body(53))
+    # The thin chevron is a *core* powerline glyph, so the console font of the handheld has
+    # it and its chips carry fields as every other chip does.
+    assert _marked("⌂", "Alice", chips) in _strip_ansi(screen.render_body(53))
 
 
 async def test_ctrl_k_unarchives_the_author_that_it_cannot_lock(
