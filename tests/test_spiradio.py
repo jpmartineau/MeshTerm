@@ -9,6 +9,7 @@ the steps of the shutdown on any platform.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import sys
@@ -791,3 +792,83 @@ def test_meshterm_devices_lists_the_spi_radio(
     assert [(r["target"], r["transport"], r["active"]) for r in rows] == [
         ("/dev/spidev1.0", "spi", True)
     ]
+
+
+def test_the_loopback_send_keeps_the_frame_counts_of_the_library_level() -> None:
+    """A group of sends never puts the sent count ahead, so the library keeps the link.
+
+    The library declares a TCP link lost when its sent count goes five ahead of its
+    received count, and the counts are the counts of the whole session (refer to
+    :func:`meshterm.core.spiradio._disarm_frame_count`). On the loopback of the node that
+    MeshTerm starts, that reading can only be wrong, so each send puts the counts level.
+    """
+
+    class FakeConnection:
+        def __init__(self) -> None:
+            self._send_count = 0
+            self._receive_count = 0
+            self.sent: list[bytes] = []
+
+        async def send(self, data: bytes) -> bool:
+            self._send_count += 1
+            self.sent.append(data)
+            return True
+
+    class FakeManager:
+        def __init__(self, connection: FakeConnection) -> None:
+            self.connection = connection
+
+    class FakeClient:
+        def __init__(self, connection: FakeConnection) -> None:
+            self.connection_manager = FakeManager(connection)
+
+    connection = FakeConnection()
+    spiradio._disarm_frame_count(FakeClient(connection))
+
+    async def six_sends() -> None:
+        await asyncio.gather(*(connection.send(b"x") for _ in range(6)))
+
+    asyncio.run(six_sends())
+
+    assert connection._send_count == 6, "each send still reaches the library"
+    assert connection._send_count - connection._receive_count <= 1
+    assert len(connection.sent) == 6
+
+
+def test_the_frame_count_guard_wraps_the_send_of_the_library_once() -> None:
+    """A reconnect that disarms the same connection again never stacks a second wrapper."""
+
+    class FakeConnection:
+        def __init__(self) -> None:
+            self._send_count = 0
+            self._receive_count = 0
+
+        async def send(self, data: bytes) -> bool:
+            self._send_count += 1
+            return True
+
+    class FakeClient:
+        def __init__(self, connection: FakeConnection) -> None:
+            self.connection_manager = type("M", (), {"connection": connection})()
+
+    connection = FakeConnection()
+    client = FakeClient(connection)
+    spiradio._disarm_frame_count(client)
+    first = connection.send
+    spiradio._disarm_frame_count(client)
+    assert connection.send is first
+
+
+def test_the_frame_count_guard_does_nothing_when_the_library_does_not_count() -> None:
+    """A library version with no counters needs no guard, and the guard never fails."""
+
+    class Bare:
+        async def send(self, data: bytes) -> bool:
+            return True
+
+    bare = Bare()
+    spiradio._disarm_frame_count(
+        type("C", (), {"connection_manager": type("M", (), {"connection": bare})()})()
+    )
+    assert bare.send.__name__ == "send"
+    spiradio._disarm_frame_count(None)

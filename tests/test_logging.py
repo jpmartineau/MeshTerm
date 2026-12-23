@@ -108,3 +108,20 @@ def test_a_nonsense_level_still_starts_the_app() -> None:
     """
     assert level_from_name("WARN") == logging.WARNING
     assert level_from_name("") == logging.WARNING
+
+
+def test_a_library_logs_at_info_until_the_user_asks_for_debug(tmp_path: Path) -> None:
+    """The DEBUG level reaches the client library too, because it says what MeshTerm cannot.
+
+    The library writes the one line that says why it declared a link dead, and that line
+    is DEBUG. While it was pinned at INFO, the log of a user who turned the level up said
+    nothing about the drop.
+    """
+    configure_logging(Console(quiet=True), tmp_path, file_level=logging.WARNING, quiet=True)
+    assert logging.getLogger("meshcore").level == logging.INFO
+
+    configure_logging(Console(quiet=True), tmp_path, file_level=logging.DEBUG, quiet=True)
+    assert logging.getLogger("meshcore").level == logging.DEBUG
+
+    logging.getLogger("meshcore").debug("TCP disconnect detected: sent 7, received 2")
+    assert "TCP disconnect detected" in _read(tmp_path)

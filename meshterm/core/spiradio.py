@@ -957,6 +957,48 @@ async def start_node(wiring: SpiWiring, state: Path, *, node_name: str) -> NodeP
 # --- the device ----------------------------------------------------------------------------
 
 
+def _disarm_frame_count(mc: object) -> None:
+    """Stop the client library from calling the loopback dead when its frame count drifts.
+
+    The client library counts the frames that it sends and the frames that it receives on
+    a TCP connection. When the sent count goes five ahead of the received count, it
+    declares the link lost and refuses each later command (``TCP_DISCONNECT_THRESHOLD`` in
+    ``meshcore.tcp_cx``). The counts are the counts of the whole session, and nothing puts
+    them back. Thus each group of commands that MeshTerm starts together leaves the sent
+    count further ahead, and the budget of five runs out. Then the watcher of the session
+    reads a dead link, the reconnect dialog opens, and the node stops and starts again.
+    Measured on a Cardputer Zero: four commands together leave the sent count three ahead
+    for the rest of the run, and six commands together end the run at once.
+
+    For the node that MeshTerm starts itself, that reading can only be wrong. The peer is
+    a child process on the same machine. A socket that breaks is reported
+    (``connection_lost``), and a node that dies is reported too (:attr:`NodeProcess.alive`,
+    which :meth:`SpiRadioDevice.link_present` reads first). A loopback socket cannot go
+    deaf while both of its ends live. Thus MeshTerm puts the received count level with the
+    sent count before each send, and the budget never runs out. A companion on a real
+    network keeps the count, because there a peer that stops answering has no other signal.
+
+    The function does nothing when the library does not count. Thus a later version that
+    drops the counters needs no change here.
+
+    Args:
+        mc: The connected client of the library.
+    """
+    connection = getattr(getattr(mc, "connection_manager", None), "connection", None)
+    send = getattr(connection, "send", None)
+    if send is None or not hasattr(connection, "_send_count"):
+        return
+    if getattr(connection, "_meshterm_level_count", False):
+        return  # already disarmed: never wrap a wrapper
+
+    async def send_with_a_level_count(data: object) -> object:
+        connection._receive_count = connection._send_count
+        return await send(data)
+
+    connection.send = send_with_a_level_count
+    connection._meshterm_level_count = True
+
+
 class SpiRadioDevice(MeshCoreDevice):
     """A companion connection to a node that MeshTerm starts on the radio of the host.
 
@@ -1010,6 +1052,7 @@ class SpiRadioDevice(MeshCoreDevice):
         except BaseException:
             await self._stop_node()
             raise
+        _disarm_frame_count(self._mc)
 
     async def link_present(self) -> bool:  # noqa: D102 - inherited docstring
         if self._node is not None and not self._node.alive:

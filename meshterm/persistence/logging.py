@@ -161,7 +161,7 @@ def configure_logging(
     file_handler.setFormatter(_FileFormatter(_LINE_FORMAT, datefmt=_TIME_FORMAT))
     logger.addHandler(file_handler)
 
-    _quiet_library_console(file_handler)
+    _quiet_library_console(file_handler, file_level)
 
     return logger
 
@@ -239,7 +239,7 @@ class _FileFormatter(logging.Formatter):
 _LIBRARY_LOGGERS: tuple[str, ...] = ("meshcore", "asyncio")
 
 
-def _quiet_library_console(file_handler: logging.Handler) -> None:
+def _quiet_library_console(file_handler: logging.Handler, file_level: int) -> None:
     """Keep the output of noisy third-party libraries off the terminal (it corrupts the TUI).
 
     The ``meshcore`` client calls ``logging.basicConfig(level=INFO)`` when it is imported.
@@ -253,9 +253,18 @@ def _quiet_library_console(file_handler: logging.Handler) -> None:
        ``file_handler``. Thus its records still go to the log, but they never get to the
        console, also if some other code path installs a stream handler on the root logger.
 
+    A library logger keeps its own level, INFO, which is as much as the log needs while
+    MeshTerm works correctly. But when the user asks for DEBUG, the library gets DEBUG
+    too. A library says what MeshTerm cannot see from outside, and the user who turns the
+    level up wants exactly that. The connection count of the client library is an example:
+    it writes the one line that says why it declared a link dead, and that line is DEBUG
+    (refer to :func:`meshterm.core.spiradio._disarm_frame_count`).
+
     Args:
         file_handler: The file handler of the application. It also gets the library
             records.
+        file_level: The log level of the file, from the ``log_level`` preference. A level
+            below INFO applies to the libraries also.
     """
     root = logging.getLogger()
     if not any(isinstance(h, logging.NullHandler) for h in root.handlers):
@@ -264,7 +273,7 @@ def _quiet_library_console(file_handler: logging.Handler) -> None:
     for name in _LIBRARY_LOGGERS:
         lib = logging.getLogger(name)
         _drop_handlers(lib)
-        lib.setLevel(logging.INFO)
+        lib.setLevel(min(logging.INFO, file_level))
         lib.propagate = False
         lib.addHandler(file_handler)
 

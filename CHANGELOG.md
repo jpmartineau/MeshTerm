@@ -76,6 +76,21 @@ version.
 
 ### Fixed
 
+- **A radio on the SPI bus no longer drops its connection again and again.** On a machine
+  that drives the radio itself, such as M5Stack's Cardputer Zero or a uConsole, MeshTerm
+  starts a small node beside the app and talks to it over a local socket. The client
+  library counts the frames that go each way on such a socket, and it calls the link dead
+  when the sent count goes five ahead of the received count. Those are the counts of the
+  whole run, and nothing puts them back, so every group of commands that MeshTerm sent
+  together used up part of the budget. When the budget ran out, the connection dropped, the
+  app offered to connect again, and the next run ran out in its turn. MeshTerm now keeps
+  the counts level on that socket. A real break is still caught, by the socket itself and
+  by the node beside the app, which MeshTerm watches.
+
+- **The log now says what the client library saw.** Setting the **Log level** preference to
+  DEBUG asked for everything, but the library stayed at INFO, so the line that says why a
+  link was declared dead never reached the file. The library now follows the level you set.
+
 - **The Hash widths page no longer closes when you press Enter on your own node.** Your
   radio is on that page, in the group of its own width, and it is the first row. MeshTerm
   keeps no contact record for your own node, so that row had nothing to open, and the page
