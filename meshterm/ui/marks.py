@@ -97,8 +97,9 @@ MUTED_ICON = "🙊"
 #: node does (JP, 2026-12-22). It is the ``⚠`` warn mark of the app, which the font of each
 #: handheld draws, and not an icon: the width is a fault to notice, not a state to switch.
 #: A chat puts it at the end of the label of the sender chip, after the name, because the
-#: place before the name belongs to the padlock and the archive mark. It takes the colour
-#: of the label, as each annotation in a chip does, so the shape alone carries the warning.
+#: place before the name belongs to the padlock and the archive mark. It keeps the ``warn``
+#: amber there, as it does on each other surface: a warning sign is yellow on dark wherever
+#: a reader meets one (JP, 2026-12-22), and the fill of a chip is dark for every hue.
 #: The node page says the two widths in words (refer to
 #: :mod:`~meshterm.services.hash_widths`). A node that agrees with us, and a node whose
 #: width we never heard, draw nothing: the mark is the exception.

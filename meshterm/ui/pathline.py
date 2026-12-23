@@ -113,7 +113,7 @@ from rich.text import Text
 from ..core.models import LOCAL_DEVICE_LABEL
 from ..platforms import Platform, on_platform
 from . import oklab
-from .marks import FIELD_MARK, SELF_MARK
+from .marks import FIELD_MARK, NARROW_HASH_MARK, NARROW_HASH_MARK_NERD, SELF_MARK
 from .termfont import powerline_enabled, powerline_full
 from .theme import DIM_TWIN, active_theme, node_style, slot_hex
 
@@ -411,6 +411,22 @@ def _style_hex(style: str) -> str | None:
 #: same result. JP set the value on the HSV wheel. The two greys, which are ``0.18`` apart,
 #: keep their interlock by the metric alone.
 SEAM_BLUR = 0.06
+
+#: The marks that keep a colour of their own **inside** a chip: the warning triangle of a
+#: narrow hash, in each shape that a font can draw it
+#: (:func:`~meshterm.ui.widgets.narrow_hash_mark`).
+#:
+#: Each other character of a label takes the ink of the chip. A warning sign does not,
+#: because a warning sign is yellow on dark wherever a reader meets one, and that pair is
+#: how it is read at a glance (JP, 2026-12-22: "I do want it to be black and yellow, like
+#: it normally is"). It keeps the ``warn`` amber on the fill of the chip, which is dark
+#: for every hue, so the mark arrives in the two colours it has everywhere else in this
+#: app. The shape is solid and the exclamation is cut out of it, so the fill shows through
+#: the cut and gives the dark half of the pair.
+#:
+#: A selection does not take it either. A picked message turns its words white and leaves
+#: the sign alone, as it leaves the lines between the fields alone.
+_WARN_MARKS = frozenset({NARROW_HASH_MARK, NARROW_HASH_MARK_NERD})
 
 
 def _fills_blur(before: str, after: str) -> bool:
@@ -1233,6 +1249,30 @@ class PathLine:
         return Text(POWERLINE_SEP, style=f"{_FLAT}{before.fill} on {after.fill}")
 
     @staticmethod
+    def _runs(label: str, words: str, warn: str) -> list[tuple[str, str]]:
+        """Cut a label into runs, so that a warning sign keeps its own ink.
+
+        Almost every label is one run. A label that carries a warning sign
+        (:data:`_WARN_MARKS`) is three: the words before it, the sign, and the words after.
+
+        Args:
+            label: The field of the chip, already free of the fence.
+            words: The style of the words.
+            warn: The style of a warning sign.
+
+        Returns:
+            The runs in order, each with the style to draw it in.
+        """
+        runs: list[tuple[str, str]] = []
+        for char in label:
+            style = warn if char in _WARN_MARKS else words
+            if runs and runs[-1][1] == style:
+                runs[-1] = (runs[-1][0] + char, style)
+            else:
+                runs.append((char, style))
+        return runs
+
+    @staticmethod
     def _notch(fill: str) -> Text:
         """The left edge of a chip: the point, cut inward out of its own fill.
 
@@ -1271,6 +1311,9 @@ class PathLine:
         chips of one colour draw between themselves (JP, 2026-12-22). The full ink would
         have made the bar as loud as the name.
 
+        A warning sign in the label keeps its own amber (:data:`_WARN_MARKS`), and so the
+        chip can carry three inks: the words, the lines, and the sign.
+
         The colours come from the palette of the platform (:func:`_colours_of`).
         """
         fill, ink, soft = colours.fill, colours.ink, colours.soft
@@ -1283,10 +1326,13 @@ class PathLine:
         else:
             weight = _FLAT if hop.dim else _WEIGHT
             fence = f"{_FLAT}{_seam_line(colours)} on {fill}"
+            words = f"{weight}{ink} on {fill}"
+            warn = f"{_FLAT}{_style_hex('warn') or ink} on {fill}"
             for index, field in enumerate(hop.label.split(FIELD_MARK)):
                 if index:
                     text.append(FIELD_MARK, style=fence)
-                text.append(field, style=f"{weight}{ink} on {fill}")
+                for run, style in PathLine._runs(field, words, warn):
+                    text.append(run, style=style)
         if hop.annotation:
             text.append(f" ({hop.annotation})", style=f"{_FLAT}{soft} on {fill}")
         text.append(" ", style=f"{_FLAT}on {fill}")

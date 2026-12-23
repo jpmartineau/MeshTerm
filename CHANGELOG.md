@@ -66,11 +66,13 @@ version.
   the chip behind it, so it divides the fields without competing with them. A message you
   pick turns its name white, and the lines between the fields stay as they were: the
   selection lights the words, and not the chrome around them.
-- **The warning mark of a narrow hash is no longer drawn as a coloured icon.** Where your
-  font has no warning sign of its own, your terminal took one from the emoji font, and an
-  amber triangle arrived among the plain marks. MeshTerm now asks for the plain shape. A
-  terminal whose font has none at all still shows the emoji, and a patched Nerd Font gets
-  a filled triangle that the font itself draws.
+- **The warning sign of a narrow hash is drawn by MeshTerm, and no longer by your emoji
+  font.** Where your font has no warning sign of its own, the terminal took one from the
+  emoji font, which chooses its own colours and its own shape. MeshTerm now asks for the
+  plain form, and a patched Nerd Font supplies a filled triangle instead. In a sender chip
+  the sign keeps the amber it has everywhere else in the app, on the dark fill of the chip,
+  so it reads as the yellow-on-dark warning sign you know. Picking the message turns the
+  words white and leaves the sign as it is.
 
 ### Fixed
 

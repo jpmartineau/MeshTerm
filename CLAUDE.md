@@ -474,7 +474,10 @@ the colophon, and the live `{version}` placeholders are in
   the mark goes out with `marks.TEXT_PRESENTATION` (`U+FE0E`, zero cells, folded away before
   a handheld's console; JP, 2026-12-22). A chat's group header puts it on the **page to the
   right of the chip**, in `warn`, never inside it — the chip is the author, the width is a reading about
-  the author. A contact list puts it **after the name, uncoloured** (`_name_note`), the
+  the author. Where the mark *is* in a chip (a field of `chip_fields`), it keeps that same
+  `warn` amber on the chip's fill (`pathline._WARN_MARKS`), and a selection does not whiten
+  it: a warning sign is yellow on dark wherever a reader meets one (JP, 2026-12-22), and
+  the Nerd shape cuts its exclamation out, so the fill gives the dark half of the pair. A contact list puts it **after the name, uncoloured** (`_name_note`), the
   `(you)` tag's shape, and gives up its mark column for it; the amber belongs to the mark
   drawn alone, and a second colour in the name lane would read as part of the name. Two
   surfaces keep the bare mark, each because the words have nowhere to go: a **one-line
