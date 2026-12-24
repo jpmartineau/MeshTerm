@@ -66,11 +66,17 @@ screen is the node itself, in full:
     under faint ``…`` marks at the edges, so that the user can read it to the end. A
     long row that is not selected gets an ellipsis.
 
-    Only good routes are drawn. MeshTerm removes stale evidence and outliers that are
-    much weaker. Thus the list has the routes that the user can trust, not each chain
-    that was ever heard. Enter on a route prepares a trace on it. (Nothing transmits
-    here. Enter opens the trace screen with that path.) When there is no route evidence
-    to list, the ``🎯 Trace — auto route …`` action is shown instead.
+    One row is of a different kind, and it says so: ``as heard``, with the age of the
+    arrival. It is a chain that a packet from this node really walked, copied from the
+    relay path of what the device overheard, and not a route that a ranking proposed. So
+    it is the one row that no filter removes and no hop limit shortens. Each other row is
+    an answer to "how do we reach this node". This row is a record of one arrival.
+
+    Of the ranked routes, only good ones are drawn. MeshTerm removes stale evidence and
+    outliers that are much weaker. Thus the list has the routes that the user can trust,
+    not each chain that the evidence can connect. Enter on a route prepares a trace on
+    it. (Nothing transmits here. Enter opens the trace screen with that path.) When there
+    is no route evidence to list, the ``🎯 Trace — auto route …`` action is shown instead.
 
 * **The ways in.** The action rows of each tab (``↑↓`` moves the highlight through them,
   and Enter commits). There is no Back row: Esc on each tab closes the page and goes back
@@ -3182,9 +3188,19 @@ def _route_path_line(
 
 
 def _route_context(
-    hops_out: tuple[str, ...], tag: str, weakest: float | None, samples: int
+    hops_out: tuple[str, ...],
+    tag: str,
+    weakest: float | None,
+    samples: int,
+    heard_at: datetime | None = None,
 ) -> Text:
-    """The line of context under one route (refer to :func:`_route_line`)."""
+    """The line of context under one route (refer to :func:`_route_line`).
+
+    A ``heard`` route says **when** instead of how often. The other rows answer "how do we
+    reach this node now", and a count of readings is the confidence in that answer. This
+    row answers "where did a packet from it really go", and that is one arrival, which is
+    worth nothing to the reader without its date.
+    """
     atoms: list[Text] = [hops_atom(len(hops_out))]
     if weakest is not None:
         snr = Text("weakest ", style="muted")
@@ -3196,6 +3212,11 @@ def _route_context(
         atoms.append(Text("★ best", style="brand"))
     elif tag == "device":
         atoms.append(Text("device route", style="accent"))
+    elif tag == "heard":
+        heard = Text("as heard", style="accent")
+        if heard_at is not None:
+            heard.append(f" {format_ago(age_seconds(heard_at))}", style="muted")
+        atoms.append(heard)
     context = Text()
     for i, atom in enumerate(atoms):
         if i:
@@ -3315,7 +3336,7 @@ def _routes_view(
         return _RoutesView(note="no key to route to")
     has_evidence = (
         device_route is not None
-        or any(s.source in ("observed", "outbound") for s in scenarios)
+        or any(s.source in ("observed", "outbound", "heard") for s in scenarios)
         or topo.link(topo.self_id, canonical_target) is not None
     )
     if not has_evidence:
@@ -3335,15 +3356,21 @@ def _routes_view(
         best_hops = ()
 
     # The selectable routes, in order and with no duplicates (outbound hops us → target).
-    entries: list[tuple[tuple[str, ...], str, float | None, int]] = []
+    entries: list[tuple[tuple[str, ...], str, float | None, int, datetime | None]] = []
     seen: set[tuple[str, ...]] = set()
 
-    def add(hops_out: tuple[str, ...], tag: str, weakest: float | None, samples: int) -> None:
+    def add(
+        hops_out: tuple[str, ...],
+        tag: str,
+        weakest: float | None,
+        samples: int,
+        heard_at: datetime | None = None,
+    ) -> None:
         key = tuple(hops_out)
         if key in seen:
             return
         seen.add(key)
-        entries.append((key, tag, weakest, samples))
+        entries.append((key, tag, weakest, samples, heard_at))
 
     if best_hops is not None:
         if suggested is not None:
@@ -3357,11 +3384,18 @@ def _routes_view(
     for scenario in scenarios:
         if scenario.source == "outbound":
             add(scenario.hops, "", scenario.weakest_snr, scenario.samples)
+    # Each chain on which the device really heard this node. These are not alternatives
+    # that the evidence can support: they are what the mesh did, so neither the outlier
+    # test nor the staleness test applies to them. A chain that the device heard a year
+    # ago is still a true statement about that day, and the row says when.
+    for scenario in scenarios:
+        if scenario.source == "heard":
+            add(scenario.hops, "heard", scenario.weakest_snr, scenario.samples, scenario.heard_at)
     for scenario in _good_alternatives(topo, scenarios, canonical_target):
         add(scenario.hops, "", scenario.weakest_snr, scenario.samples)
 
     routes: list[_Route] = []
-    for hops_out, tag, weakest, samples in entries:
+    for hops_out, tag, weakest, samples, heard_at in entries:
         spec = render_forced_spec(hops_out, target_hash, width_bytes) if target_hash else ""
         line = _route_path_line(
             node_label,
@@ -3376,7 +3410,7 @@ def _routes_view(
                 draw=tuple(reversed(hops_out)),
                 spec=spec,
                 path=line.text(),
-                context=_route_context(hops_out, tag, weakest, samples),
+                context=_route_context(hops_out, tag, weakest, samples, heard_at),
                 line=line,
             )
         )

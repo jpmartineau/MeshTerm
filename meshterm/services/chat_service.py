@@ -38,6 +38,7 @@ from ..core.models import (
 from ..core.mutes import NameKeyResolver, silenced
 from ..core.regions import WILDCARD, normalize
 from .arrival_backfill import backfill_arrivals
+from .origin_backfill import backfill_origins
 from .sound import SoundEvent
 
 if TYPE_CHECKING:
@@ -50,13 +51,13 @@ if TYPE_CHECKING:
 #: is still possible.
 _AWAITING_CAP = 16
 
-#: How long the name-to-key resolver of the mute check is kept before it is built again.
-#: A muted channel sender is named by text, so the check has to change that name into a key
+#: How long the name-to-key resolver of the service is kept before it is built again.
+#: A channel sender is named by text, so each reader has to change that name into a key
 #: (refer to :mod:`~meshterm.core.mutes`), and that costs one scan of the stored node names.
-#: The service builds it at most this often, and only while somebody is actually muted. Ten
-#: seconds is far shorter than the time a new node takes to be worth resolving, and far
-#: longer than a burst of messages.
-_MUTE_RESOLVER_TTL_S = 10.0
+#: The service builds it at most this often, and the mute check asks for it only while
+#: somebody is actually muted. Ten seconds is far shorter than the time a new node takes to
+#: be worth resolving, and far longer than a burst of messages.
+_NAME_RESOLVER_TTL_S = 10.0
 
 #: Called with a message when its ack arrives after the send stopped its wait for the ack.
 LateAck = Callable[[ChatMessage], None]
@@ -118,11 +119,11 @@ class ChatService:
         # that wants to know when its ack arrives (refer to :meth:`_settle_ack`).
         self._awaiting: OrderedDict[str, tuple[ChatMessage, LateAck | None]] = OrderedDict()
         self._ack_unsubscribe: Unsubscribe | None = None
-        # The name-to-key resolver that the mute check uses for a channel sender, and when
-        # it was built (refer to :meth:`_mute_resolver`). It is built only while the user
-        # has muted somebody, so an install with no mutes never pays for it.
-        self._mute_keys: NameKeyResolver | None = None
-        self._mute_keys_at = 0.0
+        # The name-to-key resolver that the service uses for a channel sender, and when it
+        # was built (refer to :meth:`_name_resolver`). The mute check asks for it only
+        # while the user has muted somebody. The origin backfill asks one time at the start.
+        self._name_keys: NameKeyResolver | None = None
+        self._name_keys_at = 0.0
 
     @property
     def active(self) -> bool:
@@ -300,9 +301,11 @@ class ChatService:
         This is best-effort, because MeshTerm did not store the old map from slot to
         channel.
 
-        Then it starts the search of the packet log for the arrival time of the old channel
-        messages (refer to :mod:`~meshterm.services.arrival_backfill`). That search runs in
-        the background, because a large log takes time to decrypt.
+        Then it starts the two searches of the packet log: the arrival time of the old
+        channel messages (refer to :mod:`~meshterm.services.arrival_backfill`), and the
+        sender of the old channel packets (refer to
+        :mod:`~meshterm.services.origin_backfill`). Both run in the background, because a
+        large log takes time to decrypt, and both read the same stored rows.
         """
         try:
             await self.refresh_channels()
@@ -311,18 +314,35 @@ class ChatService:
             slots = await self._ctx.devstate.channel_slots()
             channels = {channel_identity(s.name, s.secret): (s.name, s.secret) for s in slots}
             if channels:
-                self._backfill = asyncio.ensure_future(self._backfill_arrivals(channels))
+                self._backfill = asyncio.ensure_future(self._backfill_history(channels))
         except Exception as exc:  # noqa: BLE001 - the priming is best-effort, and never fatal
             self._ctx.log.debug("chat: channel priming failed: %s", exc)
 
-    async def _backfill_arrivals(self, channels: dict[str, tuple[str, bytes]]) -> None:
-        """Run the arrival backfill. A failure is logged and never stops the chat service."""
+    async def _backfill_history(self, channels: dict[str, tuple[str, bytes]]) -> None:
+        """Run the two backfills over the stored channel packets, one after the other.
+
+        They are not run at the same time, because each decrypts the same rows and a
+        handheld has one core to give them. A failure in one is logged and never stops the
+        chat service, or the other backfill.
+
+        Args:
+            channels: The channels on the device: identity to ``(name, secret)``.
+        """
         try:
             changed = await backfill_arrivals(self._ctx.repo, channels)
             if changed:
                 self._ctx.log.info("chat: %d old channel messages got their arrival time", changed)
         except Exception as exc:  # noqa: BLE001 - the backfill is best-effort, and never fatal
             self._ctx.log.warning("chat: arrival backfill failed: %s", exc)
+        try:
+            key_of = await self._name_resolver()
+            if key_of is None:
+                return
+            changed = await backfill_origins(self._ctx.repo, channels, key_of)
+            if changed:
+                self._ctx.log.info("chat: %d old channel packets got their sender", changed)
+        except Exception as exc:  # noqa: BLE001 - the backfill is best-effort, and never fatal
+            self._ctx.log.warning("chat: origin backfill failed: %s", exc)
 
     async def stop(self) -> None:
         """Stop the storage of messages, and close the run record. Idempotent.
@@ -512,26 +532,28 @@ class ChatService:
         channel_muted = bool(message.is_channel and store.is_muted(channel_id))
         if not store.any_writer_muted():
             return channel_muted, False
-        return channel_muted, silenced(message, store, await self._mute_resolver())
+        return channel_muted, silenced(message, store, await self._name_resolver())
 
-    async def _mute_resolver(self) -> NameKeyResolver | None:
-        """The name-to-key resolver of the mute check, built again when it is stale.
+    async def _name_resolver(self) -> NameKeyResolver | None:
+        """The name-to-key resolver of the service, built again when it is stale.
 
-        A channel packet has no sender field, so a muted sender is found by changing the
-        name that it wrote back into a key, with the app-wide rule (refer to
-        :func:`~meshterm.services.trace_runner.make_name_key_resolver`). Building that
-        resolver reads the contacts and one scan of the stored node names, which is far too
-        much for each message that arrives. Thus it is kept for
-        :data:`_MUTE_RESOLVER_TTL_S`, and it is built only from
-        :meth:`_is_muted`, which asks for it only while somebody is muted.
+        A channel packet has no sender field, so the sender is found by changing the name
+        that it wrote back into a key, with the app-wide rule (refer to
+        :func:`~meshterm.services.trace_runner.make_name_key_resolver`). Two readers ask
+        for it: the mute check, for each message while somebody is muted, and the origin
+        backfill, one time at the start (refer to
+        :mod:`~meshterm.services.origin_backfill`). Building the resolver reads the
+        contacts and does one scan of the stored node names, which is far too much for each
+        message that arrives. Thus it is kept for :data:`_NAME_RESOLVER_TTL_S`, and an
+        install with no mutes builds it one time.
 
         Returns:
             The resolver, or ``None`` when MeshTerm cannot read the names now. A mute by
             key still works then, because it needs no name at all.
         """
         now = time.monotonic()
-        if self._mute_keys is not None and now - self._mute_keys_at < _MUTE_RESOLVER_TTL_S:
-            return self._mute_keys
+        if self._name_keys is not None and now - self._name_keys_at < _NAME_RESOLVER_TTL_S:
+            return self._name_keys
         devstate = getattr(self._ctx, "devstate", None)
         if devstate is None:
             return None
@@ -540,12 +562,12 @@ class ChatService:
             stored_names, named_at = self._ctx.repo.node_names_with_times()
         except Exception as exc:  # noqa: BLE001 - a mute by key must survive a read failure
             self._ctx.log.debug("chat: cannot resolve names for the mute check: %s", exc)
-            return self._mute_keys
+            return self._name_keys
         from .trace_runner import make_name_key_resolver
 
-        self._mute_keys = make_name_key_resolver(contacts, stored_names, heard=named_at)
-        self._mute_keys_at = now
-        return self._mute_keys
+        self._name_keys = make_name_key_resolver(contacts, stored_names, heard=named_at)
+        self._name_keys_at = now
+        return self._name_keys
 
     async def _is_listed(self, message: Message, channel_id: str | None) -> bool:
         """Whether the Chat picker lists the conversation of the message (refer to _notifies).

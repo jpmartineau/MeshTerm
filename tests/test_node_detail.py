@@ -1771,3 +1771,35 @@ async def test_a_this_node_row_runs_its_tool_and_a_rename_opens_the_page_again(
         if not task.done():
             task.cancel()
         ctx.repo.close()
+
+
+def test_routes_view_lists_the_chain_on_which_the_node_was_really_heard() -> None:
+    """A chain that a flood walked gets its own row, tagged and dated, past the hop limit.
+
+    The ranked families cannot propose six relays, and the staleness and outlier filters
+    do not apply to a row that states what happened rather than what is likely.
+    """
+    from meshterm.persistence.repository import PacketPath
+
+    long_hops = [
+        "1a1a1a1a1a1a",
+        "2b2b2b2b2b2b",
+        "3c3c3c3c3c3c",
+        "4d4d4d4d4d4d",
+        "5e5e5e5e5e5e",
+        "3d63c6429436",
+    ]
+    topo = build_topology(
+        self_id=US + "0" * 52,
+        contacts=[HUB, FAR],
+        trace_paths=[],
+        packet_paths=[PacketPath(utcnow(), "f2c24f54551e", 5.0, long_hops, routed=False)],
+        neighbour_links=[],
+    )
+    view = _view(topo, topo.suggested("f2c24f54551e"), None, "f2c24f54551e", "Far", [HUB, FAR])
+    heard = [r for r in view.routes if "as heard" in r.context.plain]
+    assert len(heard) == 1
+    assert heard[0].context.plain.startswith("6 hops")
+    assert "as heard now" in heard[0].context.plain
+    # Drawn inbound: the contact on the left, our node on the right.
+    assert heard[0].draw == tuple(long_hops)

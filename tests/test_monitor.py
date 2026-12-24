@@ -435,3 +435,64 @@ async def test_monitor_service_start_without_device_is_safe(tmp_path: Path) -> N
     assert repo.observation_count() == 0
     assert repo.list_runs() == []  # the service opens the run row only if needed, so none
     repo.close()
+
+
+# -- the sender of an overheard channel packet ------------------------------------------------
+
+
+class _ChannelState:
+    """A stub device state that answers the two reads that the origin stamp needs."""
+
+    def __init__(self, contacts: list) -> None:  # noqa: ANN001
+        from meshterm.core.channel_probe import ChannelSlot
+        from meshterm.core.channels import DEFAULT_PUBLIC_SECRET
+
+        self._slots = [ChannelSlot(idx=0, name="Public", secret=DEFAULT_PUBLIC_SECRET)]
+        self._contacts = contacts
+
+    async def channel_slots(self) -> list:
+        return self._slots
+
+    async def contacts(self) -> list:
+        return self._contacts
+
+
+async def test_the_monitor_gives_an_overheard_channel_packet_its_sender(tmp_path: Path) -> None:
+    """A GRP_TXT names no sender on the wire, so the recorder reads it out of the body.
+
+    Without this, the relay path of the packet begins at the first relay, and the link
+    that says which repeater heard the sender never reaches the evidence graph.
+    """
+    from meshterm.core.channels import DEFAULT_PUBLIC_SECRET
+    from meshterm.core.events import MeshEvent
+    from meshterm.core.models import Contact
+    from meshterm.demo.traffic import grp_txt_body
+
+    key = "e95ea4e81cd7bf56" + "0" * 48
+    repo = Repository(tmp_path / "origin.db")
+    ctx = _StubContext(repo, MockDevice())
+    ctx.devstate = _ChannelState([Contact(public_key=key, name="River Rat")])
+    service = MonitorService(ctx)
+    await service.start()
+
+    body = grp_txt_body(DEFAULT_PUBLIC_SECRET, "River Rat: Quand on veux", utcnow())
+    heard = Observation(node=None, kind="packet", path="966750,dadada", snr=1.0, raw=body)
+    stranger = Observation(
+        node=None,
+        kind="packet",
+        path="966750",
+        snr=1.0,
+        raw=grp_txt_body(DEFAULT_PUBLIC_SECRET, "Nobody: hello", utcnow()),
+    )
+    for observation in (heard, stranger):
+        ctx.events.publish(MeshEvent.observation_event(observation))
+    await asyncio.sleep(0.05)
+    await service.stop()
+
+    origins = {(p.origin, tuple(p.hops)) for p in repo.packet_paths()}
+    assert origins == {
+        ("e95ea4e81cd7", ("966750", "dadada")),
+        (None, ("966750",)),  # a name that no contact claims leaves the packet as it was
+    }
+    assert heard.node is None  # the event object itself is never changed
+    repo.close()

@@ -1309,3 +1309,89 @@ def test_composer_for_a_target_known_by_name_only_still_mirrors_the_route() -> N
     actions = [payload for kind, payload in screen._rows() if kind == "action"]
     assert "auto" not in actions  # no key: the session has no route to plan
     assert actions == ["use"]
+
+
+# -- the chains that our node really heard ----------------------------------------------------
+
+
+_LONG = ("1a1a1a1a1a1a", "2b2b2b2b2b2b", "3c3c3c3c3c3c", "4d4d4d4d4d4d", "5e5e5e5e5e5e")
+_CHAIN = Contact(name="Chain", public_key="c0ffeec0ffee" + "0" * 52, key_prefix="c0ffeec0ffee")
+
+
+def _flood(origin: str, hops, when=None, snr: float = 5.0) -> PacketPath:  # noqa: ANN001
+    """One overheard flood: the relays in propagation order, the origin first."""
+    return PacketPath(when or utcnow(), origin, snr, list(hops), routed=False)
+
+
+def test_a_heard_chain_is_offered_however_long_it_is() -> None:
+    """A chain that a flood really walked is pinned, past the hop limit of the ranking.
+
+    The limit bounds the search of the ranked family. This family does no search: it
+    repeats what the mesh did. Six relays is more than any ranking would ever propose, and
+    the row is still the truest statement on the page.
+    """
+    packets = [_flood("c0ffeec0ffee", [*_LONG, "3d63c6429436"])]
+    topo = _topo(packet_paths=packets, contacts=[REPEATER, FAR, LEAF, _CHAIN])
+    scenarios = topo.scenarios("c0ffeec0ffee")
+    assert scenarios[0].source == "heard"
+    # The packet came inward, so the route out of our node is its mirror.
+    assert scenarios[0].hops == ("3d63c6429436", *reversed(_LONG))
+    assert scenarios[0].heard_at is not None
+
+
+def test_the_ranked_families_keep_a_chain_that_they_can_reach_themselves() -> None:
+    """A chain is not a better answer to "which route now" for having carried one packet.
+
+    The heard family runs last, so a chain that the evidence graph ranks by itself stays
+    with the ranking, and the suggested route does not change.
+    """
+    packets = [_flood("f2c24f54551e", ["3d63c6429436"]) for _ in range(4)]
+    topo = _topo(packet_paths=packets)
+    scenarios = topo.scenarios("f2c24f54551e")
+    assert [s.hops for s in scenarios].count(("3d63c6429436",)) == 1
+    assert next(s for s in scenarios if s.hops == ("3d63c6429436",)).source == "observed"
+    best = topo.suggested("f2c24f54551e")
+    assert best is not None and best.hops == ("3d63c6429436",)
+
+
+def test_only_the_newest_unranked_chain_is_pinned() -> None:
+    """One row states what happened last. The older long chains stay under the hop limit."""
+    now = utcnow()
+    old = [*_LONG, "3d63c6429436"]
+    new = [*_LONG, "27d4396a2967"]
+    packets = [
+        _flood("c0ffeec0ffee", old, when=now - timedelta(hours=2)),
+        _flood("c0ffeec0ffee", new, when=now),
+    ]
+    topo = _topo(packet_paths=packets, contacts=[REPEATER, FAR, LEAF, _CHAIN])
+    heard = [s for s in topo.scenarios("c0ffeec0ffee") if s.source == "heard"]
+    assert [s.hops for s in heard] == [("27d4396a2967", *reversed(_LONG))]
+
+
+def test_a_routed_packet_records_no_chain() -> None:
+    """The path of a direct-routed packet is the route that was left, which nothing walked."""
+    packet = PacketPath(utcnow(), "c0ffeec0ffee", 5.0, ["3d63c6429436"], routed=True)
+    topo = _topo(packet_paths=[packet], contacts=[REPEATER, FAR, LEAF, _CHAIN])
+    assert topo.heard_routes("c0ffeec0ffee") == []
+
+
+def test_a_packet_with_no_sender_records_no_chain() -> None:
+    """A path with no start names no route to anywhere, so it gives links and nothing more."""
+    topo = _topo(packet_paths=[_flood(None, ["3d63c6429436", "f2c24f54551e"])])
+    assert topo.heard_routes("f2c24f54551e") == []
+    assert topo.link("3d63c6429436", "f2c24f54551e") is not None  # the links are still learned
+
+
+def test_the_copies_of_one_chain_count_together_and_the_newest_wins() -> None:
+    """Each copy of one chain adds to its count, and the row carries the latest arrival."""
+    now = utcnow()
+    packets = [
+        _flood("c0ffeec0ffee", ["3d63c6429436"], when=now - timedelta(minutes=5), snr=1.0),
+        _flood("c0ffeec0ffee", ["3d63c6429436"], when=now, snr=9.0),
+    ]
+    topo = _topo(packet_paths=packets, contacts=[REPEATER, FAR, LEAF, _CHAIN])
+    routes = topo.heard_routes("c0ffeec0ffee")
+    assert len(routes) == 1
+    assert routes[0].copies == 2
+    assert routes[0].when == now
+    assert routes[0].snr == 9.0

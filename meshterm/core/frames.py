@@ -70,6 +70,15 @@ from typing import Any
 #: to a repeater, its response, and a returned path all use this envelope.
 ADDRESSED_CLASSES = frozenset({"REQ", "RESPONSE", "TEXT_MSG", "PATH"})
 
+#: The route types whose ``path`` field is an instruction for the route, and not a record of
+#: where the packet went. The sender writes the route, and each relay consumes its own hop
+#: from the front, so what remains is the part that the packet still had to go through. The
+#: flood types add to the path instead: there each relay appends itself, so the path is the
+#: chain on which the packet arrived. The library gives names to the two route bits of the
+#: header (refer to its ``ROUTE_TYPENAMES``). Anything that reads a stored path as a chain of
+#: relays must first ask this question of its route type.
+ROUTED_TYPES = frozenset({"DIRECT", "TC_DIRECT"})
+
 #: The payload classes that carry the ``[channel hash][MAC][ciphertext]`` channel envelope:
 #: the text messages of a channel and its datagrams. This module decodes only ``GRP_DATA``,
 #: because the library already decodes ``GRP_TXT`` itself, into the same field names. But

@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from ..core.connection import Unsubscribe
 from ..core.events import EventKind, MeshEvent
-from ..core.models import Observation, utcnow
+from ..core.models import NameKeyResolver, Observation, utcnow
+from .channel_origin import channel_origin
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -41,6 +43,13 @@ ACTIVITY_BUCKET_S = 60
 #: the header and the dashboard to make their charts as wide as any realistic terminal (two
 #: buckets for each cell), and still draw history, not padding.
 ACTIVITY_BUCKETS = 360
+
+#: How long (seconds) the service keeps the channel keys and the name resolver that give an
+#: overheard channel packet its origin (refer to :meth:`MonitorService._stamp_channel_origin`).
+#: Both come from reads that cost much more than one packet does, and neither changes often:
+#: a contact is added, or a channel slot is edited, between messages, not between copies of
+#: one message. This is the same shape as the resolver cache of the chat service.
+_ORIGIN_TTL_S = 300.0
 
 
 class MonitorService:
@@ -107,6 +116,12 @@ class MonitorService:
         # traffic, and the older buckets hold the history from the database. The activity
         # charts use this boundary for their colours.
         self._start_bucket = int(time.time() // ACTIVITY_BUCKET_S)
+        # The two reads that give an overheard channel packet its origin (refer to
+        # :meth:`_stamp_channel_origin`), each cached for _ORIGIN_TTL_S. A packet arrives
+        # much more often than a contact is added or a channel slot is edited.
+        self._origin_channels: list[tuple[str, bytes]] | None = None
+        self._origin_keys: NameKeyResolver | None = None
+        self._origin_at = 0.0
         self._seed_from_history()
 
     def _seed_from_history(self) -> None:
@@ -266,11 +281,82 @@ class MonitorService:
                     self._run_id = self._ctx.repo.start_run(
                         "monitor", {"mode": "background"}, self._ctx.profile_name
                     )
+                obs = await self._stamp_channel_origin(obs)
                 self._ctx.repo.record_observation(self._run_id, obs)
             except Exception as exc:  # noqa: BLE001 - a failed write must never stop the capture
                 self._ctx.log.debug("monitor: failed to record observation: %s", exc)
             finally:
                 self._queue.task_done()
+
+    async def _stamp_channel_origin(self, obs: Observation) -> Observation:
+        """Give an overheard channel packet the node id of its sender, when MeshTerm can.
+
+        A ``GRP_TXT`` packet names no sender on the wire, so it arrives with an empty
+        ``node``. Its relay path then begins at the first relay, and the link that says
+        which repeater heard the sender is lost to the evidence graph. MeshTerm holds the
+        key of each channel that the device is in, so it decrypts the body, reads the
+        ``Name: `` prefix, and resolves that name to one key (refer to
+        :mod:`~meshterm.services.channel_origin`, which has the full reasoning and the
+        limit).
+
+        A packet that is not an unattributed channel text goes through unchanged, and so
+        does one whose name MeshTerm cannot give to exactly one node. Each failure here is
+        best effort: a packet is always recorded, with or without its origin.
+
+        Args:
+            obs: The observation that is about to be recorded.
+
+        Returns:
+            The same observation, or a copy of it that carries the origin.
+        """
+        raw = obs.raw if isinstance(obs.raw, dict) else None
+        if obs.node or obs.kind != "packet" or raw is None:
+            return obs
+        if raw.get("payload_typename") != "GRP_TXT":
+            return obs
+        channels, key_of = await self._origin_sources()
+        if not channels or key_of is None:
+            return obs
+        try:
+            node = channel_origin(
+                raw.get("chan_hash"), raw.get("cipher_mac"), raw.get("crypted"), channels, key_of
+            )
+        except Exception as exc:  # noqa: BLE001 - a packet is recorded with or without its origin
+            self._ctx.log.debug("monitor: cannot read the sender of a channel packet: %s", exc)
+            return obs
+        return replace(obs, node=node) if node else obs
+
+    async def _origin_sources(self) -> tuple[list[tuple[str, bytes]], NameKeyResolver | None]:
+        """The channel keys and the name resolver that :meth:`_stamp_channel_origin` needs.
+
+        Both are cached for :data:`_ORIGIN_TTL_S`, because a packet arrives much more often
+        than a channel slot is edited or a contact is added. The slot read itself is the
+        session cache of the device state, so this cache only saves the rebuild of the two
+        tables, not a read of the radio.
+
+        Returns:
+            The channels as ``(name, secret)`` pairs, and the name resolver. The pair is
+            ``([], None)`` when MeshTerm cannot read either one now.
+        """
+        now = time.monotonic()
+        if self._origin_keys is not None and now - self._origin_at < _ORIGIN_TTL_S:
+            return (self._origin_channels or []), self._origin_keys
+        devstate = getattr(self._ctx, "devstate", None)
+        if devstate is None:
+            return [], None
+        try:
+            slots = await devstate.channel_slots()
+            contacts = await devstate.contacts()
+            stored_names, named_at = self._ctx.repo.node_names_with_times()
+        except Exception as exc:  # noqa: BLE001 - the stamp is best effort, and never fatal
+            self._ctx.log.debug("monitor: cannot read the channels or the contacts: %s", exc)
+            return (self._origin_channels or []), self._origin_keys
+        from .trace_runner import make_name_key_resolver
+
+        self._origin_channels = [(s.name, s.secret) for s in slots if s.secret]
+        self._origin_keys = make_name_key_resolver(contacts, stored_names, heard=named_at)
+        self._origin_at = now
+        return self._origin_channels, self._origin_keys
 
     async def stop(self) -> None:
         """Stop the storage of observations in the history, and close the run record.

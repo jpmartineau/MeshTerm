@@ -47,7 +47,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from ..core.channels import decrypt_channel_text, split_channel_sender
-from ..core.frames import ENDPOINT_HASH_BYTES
+from ..core.frames import ENDPOINT_HASH_BYTES, ROUTED_TYPES
 from ..core.models import ChatMessage, Observation
 
 if TYPE_CHECKING:
@@ -76,13 +76,6 @@ _DIRECT_WINDOW = timedelta(seconds=90)
 #: window. Two messages composed one second apart must each still have a span to search.
 #: Without this minimum, the midpoint between them can leave one of them no span at all.
 _MIN_HALF_WINDOW = timedelta(seconds=2)
-
-#: Route types whose ``path`` field is an instruction for the route, not a record of where
-#: the packet went. The sender writes the route, and the relays consume it. The library
-#: gives names to the two route bits of the header (refer to its ``ROUTE_TYPENAMES``). The
-#: flood types add to the path instead. Before, MeshTerm read each path here as a flood
-#: path.
-_ROUTED_TYPES = frozenset({"DIRECT", "TC_DIRECT"})
 
 #: Packet classes that carry a direct (addressed) text message. This is the payload class
 #: that the meshcore library names, spelled exactly as the library reports it (refer to
@@ -160,7 +153,7 @@ def _frame_hops(observation: Observation) -> tuple[str, ...]:
 def _frame_routed(raw: dict) -> bool | None:
     """Whether a packet was direct-routed, or ``None`` when its route type was not kept."""
     name = str(raw.get("route_typename") or "").upper()
-    return name in _ROUTED_TYPES if name and name != "UNK" else None
+    return name in ROUTED_TYPES if name and name != "UNK" else None
 
 
 def _texts_match(wire: str, stored: str) -> bool:

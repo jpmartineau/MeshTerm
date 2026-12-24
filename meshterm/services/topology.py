@@ -346,6 +346,34 @@ class HopSuggestion:
 
 
 @dataclass(slots=True)
+class HeardRoute:
+    """One chain on which our node really heard a packet from another node.
+
+    This is not an enumeration over the evidence graph. It is a chain that a flood actually
+    walked, copied from the relay path of a stored packet. Thus it can hold a hop sequence
+    that no ranking would ever propose, and it is the only evidence here that needs no
+    inference at all.
+
+    The hops are stored in **outbound** order (our node outward, toward the origin of the
+    packet), so that they can go straight into a :class:`PathScenario`. The packet carries
+    them in the other order, because it travelled the other way.
+
+    Attributes:
+        hops: The canonical ids of the relays, from our node outward, without the two
+            endpoints.
+        when: When our node last heard a packet that walked this chain.
+        copies: How many stored packets walked it.
+        snr: The SNR (dB) of the most recent of those arrivals, measured on the last link
+            into our node.
+    """
+
+    hops: tuple[str, ...]
+    when: datetime | None = None
+    copies: int = 0
+    snr: float | None = None
+
+
+@dataclass(slots=True)
 class PathScenario:
     """One candidate outbound route to a target, ready for a trace.
 
@@ -359,7 +387,7 @@ class PathScenario:
         hops: The canonical ids of the intermediate repeaters, in order from our node
             outward, without the two endpoints (empty means to trace the target directly).
         source: The evidence class that proposed the route (``device``, ``outbound``,
-            ``direct``, ``observed``).
+            ``direct``, ``observed``, ``heard``).
         score: The ranking score (higher first): the strength of the weakest link of the
             path, with a penalty for the hop count. Direct and device scenarios with no
             observed evidence score 0.
@@ -369,6 +397,9 @@ class PathScenario:
             measure of confidence).
         rank: For an ``outbound`` scenario, the place of its outbound path in the list of
             the user, from 1. It is 0 for each other source.
+        heard_at: For a ``heard`` scenario, when our node last heard a packet walk this
+            chain. ``None`` for each other source, which states no single moment: a ranked
+            route is an answer about now, and this is a record of one arrival.
     """
 
     label: str
@@ -378,6 +409,7 @@ class PathScenario:
     weakest_snr: float | None = None
     samples: int = 0
     rank: int = 0
+    heard_at: datetime | None = None
 
     def spec(self, target_hash: str, width_bytes: int, *, relays: bool = True) -> str:
         """Render the scenario as a forced-path spec, with the return leg.
@@ -437,6 +469,16 @@ class MeshTopology:
         # search). The search is the most costly part of an open that uses the topology.
         self._graph_version = 0
         self._routes_memo: dict[tuple, list[tuple[str, ...]]] = {}
+        # The chains on which our node really heard each other node: origin id → hops
+        # (outbound order) → the reading. This is evidence of a different kind from the
+        # links, and it is kept apart from them: a link is a fact about two nodes, and a
+        # heard route is a fact about one whole chain. Refer to :meth:`add_heard`.
+        self._heard: dict[str, dict[tuple[str, ...], HeardRoute]] = {}
+        # Each node id that :meth:`_merge_node` folded into another, mapped to the id that
+        # it became. The links are relabelled in place, but a stored chain holds the ids as
+        # they were at the time of the walk, and :meth:`canonical` cannot know about a
+        # merge that no contact explains. Refer to :meth:`_settled`.
+        self._merged: dict[str, str] = {}
 
     # --- identity ----------------------------------------------------------------
 
@@ -531,6 +573,98 @@ class MeshTopology:
                 link.heard_at.setdefault(b, []).append(snr)
             if when is not None and (link.last_seen is None or when > link.last_seen):
                 link.last_seen = when
+
+    def add_heard(
+        self,
+        origin: str | None,
+        hops: Sequence[str | None],
+        *,
+        when: datetime | None = None,
+        snr: float | None = None,
+    ) -> None:
+        """Record the chain on which one packet from ``origin`` reached our node.
+
+        The chain is kept whole, beside the links that :meth:`add_walk` takes from it. A
+        link says that two nodes can hear each other. This says that one specific sequence
+        of them carried a packet from end to end. That is the one claim about a route that
+        needs no inference, and it is why :meth:`scenarios` can offer a chain that is
+        longer than anything it would ever rank.
+
+        The caller gives the hops in propagation order, as the packet carries them (the
+        relay nearest the origin first). They are reversed here into the outbound order
+        that a scenario uses. A hop that cannot be resolved (``None``) makes the whole
+        chain worthless, because the missing node breaks the sequence, so it is dropped. A
+        chain with no relays is dropped too: it says the same as the direct scenario, which
+        :meth:`scenarios` always offers.
+
+        Args:
+            origin: The canonical id of the node that sent the packet. ``None`` drops the
+                chain: a path with no start names no route to anywhere.
+            hops: The canonical ids of the relays, in propagation order.
+            when: When our node heard this copy.
+            snr: The SNR (dB) at which our node heard it.
+        """
+        if not origin or not hops or any(not hop for hop in hops):
+            return
+        chain = tuple(reversed([str(hop) for hop in hops]))
+        if origin in chain:  # a path through its own origin is not a route to it
+            return
+        routes = self._heard.setdefault(origin, {})
+        route = routes.get(chain)
+        if route is None:
+            routes[chain] = HeardRoute(hops=chain, when=when, copies=1, snr=snr)
+            return
+        route.copies += 1
+        if when is not None and (route.when is None or when > route.when):
+            route.when = when
+            route.snr = snr
+
+    def _settled(self, node: str) -> str:
+        """The id that ``node`` has after each prefix merge of the graph.
+
+        :meth:`canonical` widens a hop that a contact explains. A hop that no contact
+        explains can still have been folded into a longer id by
+        :meth:`coalesce_prefixes`, and only :attr:`_merged` knows about that fold.
+        """
+        seen = node
+        for _ in range(len(self._merged) + 1):
+            nxt = self._merged.get(seen)
+            if nxt is None or nxt == seen:
+                return seen
+            seen = nxt
+        return seen
+
+    def heard_routes(self, origin: str) -> list[HeardRoute]:
+        """The chains on which our node really heard ``origin``, the most recent first.
+
+        Each hop is settled against the merges that followed the walk, so the ids are the
+        ones that the rest of the graph uses now. Two chains that differed only in a hop
+        width before the settle become one, and their copies add up.
+
+        Args:
+            origin: The canonical id of the node that sent the packets.
+
+        Returns:
+            The chains, newest first. A node that we only ever heard direct has none.
+        """
+        folded: dict[tuple[str, ...], HeardRoute] = {}
+        for route in self._heard.get(origin, {}).values():
+            hops = tuple(dict.fromkeys(self._settled(hop) for hop in route.hops))
+            merged = folded.get(hops)
+            if merged is None:
+                folded[hops] = HeardRoute(
+                    hops=hops, when=route.when, copies=route.copies, snr=route.snr
+                )
+                continue
+            merged.copies += route.copies
+            if route.when is not None and (merged.when is None or route.when > merged.when):
+                merged.when = route.when
+                merged.snr = route.snr
+        return sorted(
+            folded.values(),
+            key=lambda r: (r.when is not None, r.when or self._now, r.copies),
+            reverse=True,
+        )
 
     def coalesce_prefixes(self) -> None:
         """Merge each under-specified node id into the one longer id that it can be.
@@ -780,6 +914,13 @@ class MeshTopology:
         if adjacency is None:
             adjacency = self._adjacency()
         self._graph_version += 1  # the graph changes shape, so cached searches expire
+        # Record the fold, so that a chain stored before it still names the node that its
+        # hop became. A merge can follow a merge, so each entry that pointed at ``src``
+        # moves on to ``dst`` with it.
+        for short, settled in self._merged.items():
+            if settled == src:
+                self._merged[short] = dst
+        self._merged[src] = dst
         for far in adjacency.pop(src, ()):
             link = self._links.pop((src, far) if src < far else (far, src), None)
             if link is None:
@@ -920,7 +1061,7 @@ class MeshTopology:
     ) -> list[PathScenario]:
         """Rank the candidate outbound routes to ``target``.
 
-        Four families, without duplicates, in this order of priority:
+        Five families, without duplicates, in this order of priority:
 
         1. **device**: the route that the firmware itself learned from received floods
            (the route that an auto-routed trace walks), when the caller supplies one.
@@ -933,6 +1074,14 @@ class MeshTopology:
         4. **observed**: the strongest simple paths through the evidence graph (the score
            is the weakest link, with a penalty for each hop). This family gives the paths
            that the device never learned, but that the data supports.
+        5. **heard**: the chains on which our node really heard the target (refer to
+           :meth:`heard_routes`). This family is last, so a chain that the ranking above
+           reaches itself stays that family's: a chain is not a better answer to "which
+           route do we take now" for having carried one packet. What this family adds is
+           the chain that no ranking would propose. The newest such chain is **pinned**,
+           whatever its score and however many hops it has, because
+           :data:`_MAX_SCENARIO_HOPS` bounds a search that this family does not do. The
+           older chains compete with the ranked routes, under the same cap as they have.
 
         Each scenario stores only an outbound leg. The return is always those hops in
         mirror order, so there is nothing to rank there. But :meth:`PathScenario.spec`
@@ -957,8 +1106,17 @@ class MeshTopology:
         seen: set[tuple[str, ...]] = {s.hops for s in first}
         out: list[PathScenario] = []
 
-        def add(label: str, hops: tuple[str, ...], source: str) -> None:
-            if hops in seen or len(hops) > _MAX_SCENARIO_HOPS or target in hops:
+        def add(
+            label: str,
+            hops: tuple[str, ...],
+            source: str,
+            *,
+            capped: bool = True,
+            heard_at: datetime | None = None,
+        ) -> None:
+            if hops in seen or target in hops:
+                return
+            if capped and len(hops) > _MAX_SCENARIO_HOPS:
                 return
             seen.add(hops)
             score, weakest, samples = self._score_route(hops, target)
@@ -970,6 +1128,7 @@ class MeshTopology:
                     score=score,
                     weakest_snr=weakest,
                     samples=samples,
+                    heard_at=heard_at,
                 )
             )
 
@@ -985,15 +1144,32 @@ class MeshTopology:
         add("direct", (), "direct")
         for hops in self._best_routes(target, k=_MAX_SCENARIOS):
             add("observed path", hops, "observed")
+        # The chains on which our node really heard the target. This family comes last, so
+        # a chain that the ranking can reach itself stays that family's: the question
+        # "which route do we take now" is answered by the evidence, and a chain is not a
+        # better answer to it for having carried one packet. What this family adds is the
+        # chain that no ranking would ever propose. The newest such chain is pinned and
+        # keeps no hop cap, because _MAX_SCENARIO_HOPS bounds the search of the family
+        # above, and this family does no search. The older ones compete under that cap.
+        heard: list[PathScenario] = []
+        for route in self.heard_routes(target):
+            pin = not heard
+            before = len(out)
+            add("heard path", route.hops, "heard", capped=not pin, heard_at=route.when)
+            if pin and len(out) > before:
+                heard = [out.pop()]
 
         # Rank the observed evidence, but keep the device route pinned at the top. It is
         # the reference point for the comparison of each alternative. The outbound routes
-        # go in front of a device route that starts on a path the user did not name.
+        # go in front of a device route that starts on a path the user did not name. The
+        # newest heard route follows them: it is the one row that states what happened,
+        # and each row under it states what the evidence can support.
         rest = sorted(out, key=lambda s: (-s.score, len(s.hops)))
         starts_outbound = bool(device) and any(
             device[0].hops[: len(path)] == path for path in outbound
         )
         head = device + first if (starts_outbound or not first) else first + device
+        head = head + heard
         return (head + rest)[: max(_MAX_SCENARIOS, len(head))]
 
     def outbound_scenarios(
@@ -1350,7 +1526,10 @@ def build_topology(
       to our node.
     * **packets**: packets in the RX log: the relay chain, with the originator first when
       known, and always with our node at the end (we heard the last relay). The measured
-      SNR is for that last link only.
+      SNR is for that last link only. A flooded packet whose originator is known also
+      keeps its chain **whole**, beside the links that it gave
+      (:meth:`MeshTopology.add_heard`). A direct-routed packet does not: its path is the
+      part of its route that was left, and no node walked that.
     * **neighbour reports**: links that a remote repeater reported about itself when we
       read its neighbour table: one two-node walk for each entry, with the SNR as the
       repeater measured it. This is the only evidence here that does not come from our
@@ -1390,15 +1569,22 @@ def build_topology(
 
     for packet in packet_paths:
         nodes = []
-        if packet.origin:
-            nodes.append(topo.canonical(packet.origin))
-        nodes.extend(topo.canonical(h) for h in packet.hops)
+        origin = topo.canonical(packet.origin) if packet.origin else None
+        if origin:
+            nodes.append(origin)
+        relays = [topo.canonical(h) for h in packet.hops]
+        nodes.extend(relays)
         nodes.append(us)
         if len(nodes) < 2:
             continue
         # Only the last link (last relay → us) has the measured reception SNR.
         snrs = [None] * (len(nodes) - 2) + [packet.snr]
         topo.add_walk(nodes, snrs=snrs, when=packet.when, source="packet")
+        # The whole chain, kept beside the links that it just gave (refer to add_heard).
+        # Only a flood records where it went: the path of a direct-routed packet is the
+        # part of its route that was left, which is not a chain that anything walked.
+        if not packet.routed:
+            topo.add_heard(origin, relays, when=packet.when, snr=packet.snr)
 
     for reported in neighbour_links:
         # The repeater measured the SNR when it received from its neighbour. add_walk

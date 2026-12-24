@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..core.frames import ADDRESSED_CLASSES, CHANNEL_CLASSES, ENDPOINT_HASH_BYTES
+from ..core.frames import ADDRESSED_CLASSES, CHANNEL_CLASSES, ENDPOINT_HASH_BYTES, ROUTED_TYPES
 from ..core.models import (
     PATH_TRACE_TARGET,
     ChatMessage,
@@ -282,12 +282,20 @@ class PacketPath:
             us (or from the origin, when there are no relays).
         hops: The relay hashes in propagation order: the hop nearest the origin first,
             and the repeater that we heard last. Empty for a direct (zero-hop) packet.
+        routed: Whether the packet was **direct-routed** rather than flooded. This decides
+            what :attr:`hops` means, the same as for an arrival of a message (refer to
+            :attr:`~meshterm.services.message_paths.Arrival.routed`). A flooded packet
+            adds to its path as it goes, so the hops are the chain on which it reached us.
+            A routed packet carries a route that its sender wrote and its relays consume,
+            so the hops are the part of the route that the packet still had to go through.
+            ``None`` for history that was stored before MeshTerm kept the route type.
     """
 
     when: datetime
     origin: str | None
     snr: float | None
     hops: list[str]
+    routed: bool | None = None
 
 
 @dataclass(slots=True)
@@ -734,7 +742,7 @@ class Repository:
             One :class:`PacketPath` for each stored packet observation.
         """
         rows = self._conn.execute(
-            "SELECT node, snr, path, observed_at FROM observations "
+            "SELECT node, snr, path, route, observed_at FROM observations "
             "WHERE kind = 'packet' AND path IS NOT NULL ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
@@ -745,7 +753,16 @@ class Repository:
             except (TypeError, ValueError):
                 continue  # a malformed row gives no evidence
             hops = [h for h in (row["path"] or "").split(",") if h]
-            paths.append(PacketPath(when=when, origin=row["node"], snr=row["snr"], hops=hops))
+            route = row["route"]
+            paths.append(
+                PacketPath(
+                    when=when,
+                    origin=row["node"],
+                    snr=row["snr"],
+                    hops=hops,
+                    routed=(route in ROUTED_TYPES) if route else None,
+                )
+            )
         return paths
 
     def record_neighbours(
@@ -2859,6 +2876,82 @@ class Repository:
         """
         self._conn.execute(
             "INSERT OR REPLACE INTO app_state(key, value) VALUES ('arrival_backfill', ?)",
+            (json.dumps(sorted(set(channel_ids))),),
+        )
+        self._conn.commit()
+
+    def channel_packets_without_origin(self) -> list[tuple[str, str, str, tuple[int, ...]]]:
+        """Each stored channel packet that still has no sender, grouped by its ciphertext.
+
+        A ``GRP_TXT`` observation is stored with an empty ``node``, because the packet names
+        no sender on the wire (refer to :mod:`~meshterm.services.channel_origin`). These are
+        the rows that :mod:`~meshterm.services.origin_backfill` can still attribute. A row
+        with no relay path is not returned: its origin would add no link to the evidence
+        graph, which is the only reason to find it.
+
+        The copies of one message have the same ciphertext, so the query groups them. Thus
+        the backfill decrypts one message one time, and stamps each copy of it.
+
+        Returns:
+            ``(chan_hash, cipher_mac, crypted, row ids)`` for each message.
+        """
+        rows = self._conn.execute(
+            "SELECT chan_hash, cipher_mac, crypted, GROUP_CONCAT(id) AS ids FROM observations "
+            "WHERE kind = 'packet' AND node IS NULL AND path IS NOT NULL "
+            "AND payload_typename = 'GRP_TXT' "
+            "AND chan_hash IS NOT NULL AND cipher_mac IS NOT NULL AND crypted IS NOT NULL "
+            "GROUP BY chan_hash, cipher_mac, crypted"
+        ).fetchall()
+        out: list[tuple[str, str, str, tuple[int, ...]]] = []
+        for r in rows:
+            ids = tuple(int(i) for i in str(r["ids"] or "").split(",") if i)
+            if ids:
+                out.append((r["chan_hash"], r["cipher_mac"], r["crypted"], ids))
+        return out
+
+    def set_packet_origins(self, origins: Iterable[tuple[int, str]]) -> int:
+        """Give stored packets the sender that the backfill proved.
+
+        Only a row that still has no origin changes. Thus this never writes over what the
+        recorder learned from an advert, and a second run changes nothing.
+
+        Args:
+            origins: ``(row id, canonical node id)`` pairs.
+
+        Returns:
+            The number of rows that changed.
+        """
+        cur = self._conn.executemany(
+            "UPDATE observations SET node = ? WHERE id = ? AND node IS NULL",
+            [(node, row_id) for row_id, node in origins],
+        )
+        self._conn.commit()
+        return cur.rowcount
+
+    def origin_backfill_done(self) -> set[str]:
+        """The channels whose packets :mod:`~meshterm.services.origin_backfill` searched.
+
+        Returns:
+            The channel identities. The backfill does not search these again.
+        """
+        row = self._conn.execute(
+            "SELECT value FROM app_state WHERE key = 'origin_backfill'"
+        ).fetchone()
+        if row is None:
+            return set()
+        try:
+            return {str(cid) for cid in json.loads(row["value"])}
+        except (ValueError, TypeError):
+            return set()
+
+    def mark_origin_backfill_done(self, channel_ids: Iterable[str]) -> None:
+        """Record the channels that the backfill searched (refer to :meth:`origin_backfill_done`).
+
+        Args:
+            channel_ids: All the searched channels, the earlier ones included.
+        """
+        self._conn.execute(
+            "INSERT OR REPLACE INTO app_state(key, value) VALUES ('origin_backfill', ?)",
             (json.dumps(sorted(set(channel_ids))),),
         )
         self._conn.commit()
