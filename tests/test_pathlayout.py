@@ -24,7 +24,13 @@ from meshterm.ui.pathlayout import (
     layout_graph,
 )
 from meshterm.ui.pathlayout import (
+    _bends as bends,
+)
+from meshterm.ui.pathlayout import (
     _crossings as crossings,
+)
+from meshterm.ui.pathlayout import (
+    _joins as joins,
 )
 from meshterm.ui.pathlayout import (
     _ordered as ordered,
@@ -319,7 +325,149 @@ def test_a_large_graph_uses_the_sweeps_and_keeps_its_order(max_rows: int) -> Non
     lane = sweep_rows(net, order, lanes, tight=False)
     for column in order:
         rows = [lane[item] for item in column]
-        assert rows == sorted(rows) and len(set(rows)) == len(rows)
+        assert rows == sorted(rows)
+        # Two items are on one lane only where the two are track points that can join.
+        can = joins(net, column)
+        assert all(a < b or can[at + 1] for at, (a, b) in enumerate(pairwise(rows)))
+
+
+#: A fan with the shape of a real graph from the node page. Three walks leave the origin
+#: through ``hub`` and ``mid``, and ``alt`` is a second way from ``hub`` to ``low``.
+_REAL_FAN = [
+    ("hub", "mid", "gate"),
+    ("hub", "mid", "side", "gate"),
+    ("far", "near", "hub", "mid", "low"),
+    ("hub", "alt", "low"),
+    ("spur", "hub", "mid", "low"),
+    ("hub", "mid", "low"),
+    ("hub", "wide", "gate"),
+]
+
+#: A fan in which three long lines leave the origin: to our node, to ``hub``, and to ``cc``.
+_JOIN_FAN = [(), ("hub",), ("aa", "hub"), ("bb", "hub"), ("cc",)]
+
+
+def test_a_node_slides_to_spread_the_markers_over_the_columns() -> None:
+    """Two columns share four relays two and two, not three and one.
+
+    ``aa`` and ``bb`` are each the only relay of a walk, so each can be in the column of
+    ``cc`` or in the column of ``dd``. The fullest column is equally full each way. The
+    layout then puts one of them in each column, so no column stacks three markers.
+    """
+    layout = _layout([("aa",), ("bb",), ("cc", "dd")])
+    columns: dict[int, list[str]] = {}
+    for node in ("aa", "bb", "cc", "dd"):
+        columns.setdefault(layout.pos[node][0], []).append(node)
+    assert sorted(len(nodes) for nodes in columns.values()) == [2, 2]
+    assert layout.pos["aa"][0] != layout.pos["bb"][0]
+
+
+def test_a_relay_takes_the_column_and_the_lane_that_make_its_path_level() -> None:
+    """A second way between two relays sits in the free column, level with its next relay.
+
+    ``alt`` can be in the column of ``mid`` or in the column of ``low``. In the column of
+    ``mid`` it is level with ``low``, so the walk through it has one bend less, and the
+    graph needs four lanes.
+    """
+    layout = _layout(_REAL_FAN, width=137, max_rows=22)
+    assert layout.pos["alt"][0] == layout.pos["mid"][0]
+    assert layout.pos["alt"][1] == layout.pos["low"][1]
+    assert len(set(layout.lane.values())) == 4
+    assert layout.rows == 3 * LANE_PITCH_ROWS + 4
+    assert layout.crossings == 0
+
+
+def test_two_lines_from_one_node_join_next_to_that_node() -> None:
+    """Two long lines that leave the origin share one track point in the next column.
+
+    A lane for each line needs five lanes in the column of ``aa`` and ``bb``. With the
+    join, the direct line and the line to ``hub`` are one line as far as that column, and
+    the graph needs four lanes.
+    """
+    layout = _layout(_JOIN_FAN, width=100, max_rows=22)
+    direct = layout.vias[frozenset((SRC_NODE, DST_NODE))]
+    (to_hub,) = layout.vias[frozenset((SRC_NODE, "hub"))]
+    assert direct[0] == to_hub  # one place, in the column next to the origin
+    assert to_hub[0] == layout.pos["aa"][0]
+    assert layout.rows == 3 * LANE_PITCH_ROWS + 4
+    assert layout.crossings == 0
+
+
+def _shared_places(seat) -> list[list[int]]:  # noqa: ANN001
+    """The groups of items of one column that are on one lane."""
+    shared = []
+    for column in seat.net.cols:
+        by_lane: dict[int, list[int]] = {}
+        for item in column:
+            by_lane.setdefault(seat.lane[item], []).append(item)
+        shared += [items for items in by_lane.values() if len(items) > 1]
+    return shared
+
+
+def test_only_track_points_with_a_common_node_share_a_place() -> None:
+    """With label rows between the lanes, a shared place is always a join.
+
+    Each group of items on one lane of one column must be track points, and their edges
+    must all leave one node in the column before or all arrive at one node in the next
+    column. A marker never shares a place.
+    """
+    groups = 0
+    for seed in range(40):
+        walks = _walks(_random_fan(seed, routes=5, pool=7, longest=4))
+        seat = seated(walks, tuple(range(len(walks), 0, -1)), 22, LANE_PITCH_ROWS)
+        assert seat.gap > 1  # the form with label rows
+        for items in _shared_places(seat):
+            groups += 1
+            assert all(item not in seat.net.nodes for item in items)
+            assert frozenset.intersection(*(seat.net.bonds[item] for item in items))
+    assert groups  # the fans do have joins, so the test examined some
+
+
+def test_a_short_budget_keeps_its_label_rows_when_joins_let_each_column_fit() -> None:
+    """Five items in one column, on a budget of three lanes, still get label rows.
+
+    The three long lines from the origin join in the column of ``aa`` and ``bb``. Thus
+    the column fits on three lanes that are two text rows apart, and the direct line (the
+    strongest path) stays level.
+    """
+    layout = _layout(_JOIN_FAN, width=76, max_rows=9)
+    rows = sorted({_text_row(y) for _x, y in layout.pos.values()})
+    assert [b - a for a, b in pairwise(rows)] == [2, 2]
+    direct = layout.vias[frozenset((SRC_NODE, DST_NODE))]
+    level = {layout.pos[SRC_NODE][1], layout.pos[DST_NODE][1], *(y for _x, y in direct)}
+    assert len(level) == 1
+
+
+def test_a_short_budget_goes_tight_before_it_bends_the_strongest_path() -> None:
+    """Joins that fit a column but bend the strongest path are refused.
+
+    On three lanes, this fan fits only if the walk through ``aa`` and ``bb`` bends. With
+    no limit on the lanes, that walk is level. Thus the layout uses the tight form, where
+    the markers are on text rows directly, and the walk stays level.
+    """
+    paths = [("aa", "bb"), ("aa", "cc", "bb"), ("bb",), ("dd", "bb")]
+    walks = _walks(paths)
+    seat = seated(walks, (4, 3, 2, 1), 9, LANE_PITCH_ROWS)
+    assert seat.gap == 1  # the tight form
+    layout = _layout(paths, width=76, max_rows=9)
+    best = (SRC_NODE, "aa", "bb", DST_NODE)
+    assert len({layout.pos[node][1] for node in best}) == 1
+
+
+@pytest.mark.parametrize("max_rows", [8, 9, 10, 12])
+def test_label_rows_on_a_short_budget_never_cost_the_strongest_path_a_bend(max_rows: int) -> None:
+    """A short budget with label rows bends the strongest path no more than a tall budget."""
+    kept = 0
+    for seed in range(40):
+        walks = _walks(_random_fan(seed, routes=5, pool=7, longest=4))
+        ranks = tuple(range(len(walks), 0, -1))
+        short = seated(walks, ranks, max_rows, LANE_PITCH_ROWS)
+        tall = seated(walks, ranks, 40, LANE_PITCH_ROWS)
+        if short.gap == 1:
+            continue  # the tight form
+        kept += 1
+        assert bends(short.net, list(short.lane)) <= bends(tall.net, list(tall.lane))
+    assert kept  # some fans do keep their label rows at this budget
 
 
 def test_the_limits_leave_an_ordinary_graph_exact() -> None:

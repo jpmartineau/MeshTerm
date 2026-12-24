@@ -17,11 +17,13 @@ layered drawing:
    remaining distance to our node. The rank is rounded, and then moved so that each edge
    goes at least one column forward. Then a node slides to an emptier column when that
    makes the fullest column smaller, because the fullest column sets the height of the
-   graph (refer to :func:`_tune_columns`). The columns are evenly spaced across the canvas.
+   graph. A node also slides when that spreads the markers more evenly over the columns,
+   so that a column does not stack three markers beside a column with one (refer to
+   :func:`_tune_columns`). The columns are evenly spaced across the canvas.
 2. **Track points.** An edge that crosses more than one column gets a *track point* in each
    column that it crosses. A track point holds a place in its column exactly as a marker
-   does. Thus a long edge never goes through a marker that it does not visit, and never
-   goes along another edge. It bends around them, on a graph lane of its own.
+   does. Thus a long edge never goes through a marker that it does not visit. It bends
+   around the marker, on a graph lane of its own.
 3. **Order.** The order of the markers and track points in each column is chosen to give
    the fewest crossings. The search starts from the vertical order of the *routes* (each
    order of the routes, while they are few), because a good order of the routes untangles
@@ -36,14 +38,26 @@ The layout does not keep a straight path through the middle of the graph. The pa
 the highest priority only weighs more than the other paths in step 4, so it is usually the
 most level line, on whichever graph lane makes the full picture clean.
 
+**Joins.** Each marker has a place of its own. Two track points usually have a place each
+too, but two long edges that come from one node, or that go on to one node, are one line
+near that node. Thus, in the column next to that node, their two track points can share a
+place: a *join*. The two edges draw as one line between the node and the shared place, and
+they divide there. A join has a small price in step 4, so the layout joins two lines only
+when that makes the picture more level or lets it use fewer graph lanes (refer to
+:func:`_joins`). A line never joins a line with which it has no common node.
+
 **Two forms of the rows.** While the row budget can hold a label row between each two
 graph lanes, each graph lane is ``lane_pitch`` text rows from the next graph lane (or two
-text rows, when that pitch is too tall). A budget that is too short for that changes to
-the *tight form*: the markers and track points go on text rows directly, one text row
-apart. There, a column that has more markers and track points than the budget has text
-rows lets two of them share a text row, at a price, and the least bad share comes first
-(refer to :func:`_row_states`). Thus a graph always fits its row budget, on a desktop and
-on a handheld.
+text rows, when that pitch is too tall). A column can have more markers and track points
+than a short budget has such lanes. Then the layout first tries to keep the label rows:
+it gives the graph only the lanes that the budget holds, so some track points must join.
+It keeps that picture when each column fits, and when the path with the highest priority
+bends no more than it does with no limit on the lanes. If not, the rows change to the
+*tight form*: the markers and track points go on text rows directly, one text row apart.
+There, a column that has more markers and track points than the budget has text rows lets
+two of them share a text row, at a price, and the least bad share comes first (refer to
+:func:`_row_states`). Thus a graph always fits its row budget, on a desktop and on a
+handheld.
 
 **Large graphs.** The exact steps are exponential in the number of routes and in the
 height of a column. The real graphs are small (a few routes, three to five graph lanes), so
@@ -97,7 +111,8 @@ _PAD_ROWS = 2 * GRAPH_END_DOTS // 4
 #: The cost of one lane of vertical travel on an edge segment, by the kind of the segment.
 #: A segment of the path with the highest priority costs most, so that path bends least. A
 #: segment between two track points costs more than a plain segment, so a long edge stays
-#: level across the columns that it only crosses.
+#: level across the columns that it only crosses. A segment between two track points of
+#: the path with the highest priority keeps the higher cost of that path.
 _W_PLAIN = 2
 _W_BEST = 9
 _W_TRACK = 6
@@ -109,6 +124,13 @@ _W_CENTRE = 3
 #: The cost of one lane of error in the distance between the two members of a pair that is
 #: walked in both directions. The pair must stay a tidy vertical pair, so the cost is high.
 _W_PAIR = 50.0
+
+#: The price of a *join*: two track points on one lane, where their two edges go on to the
+#: same node in the next column, or come from the same node in the column before. The two
+#: lines are one line between that node and the shared place. A join costs less than two
+#: lanes of travel on a plain segment, so the layout joins two lines when that lets a node
+#: sit two lanes nearer to its neighbours, and not only to move a bend.
+_W_JOIN = 3
 
 #: The prices of a column that is too full, in the tight form of the rows (refer to
 #: :func:`_row_states`). ``_W_STARVED``: a marker with a line directly above it and directly
@@ -417,8 +439,13 @@ def _tune_columns(
     The height of the graph is its fullest column: the markers in it, plus one track point
     for each edge that goes across it. A node often has more than one column that keeps all
     its edges forward. This pass moves one node at a time to the column that makes the
-    fullest column emptier (then the columns more even, then the edges shorter), until no
-    move helps. A node that gains nothing stays on its balanced column.
+    fullest column emptier, until no move helps. Between two moves that leave the fullest
+    column equally full, these measures decide, in this order: the columns hold more equal
+    numbers of markers and track points, then more equal numbers of markers alone, then the
+    edges are shorter. The markers alone count because a marker has a label and a track
+    point has none: a column of three markers beside a column of track points is harder to
+    read than two columns that share the markers. A node that gains nothing stays on its
+    balanced column.
     """
     ends = {rep[SRC_NODE], rep[DST_NODE]}
     size: dict[str, int] = {}
@@ -431,13 +458,23 @@ def _tune_columns(
         ins[v].append(u)
     col = dict(col)
     counts = [0] * (last + 1)
+    marks = [0] * (last + 1)
     span = 0
     for r, at in col.items():
         counts[at] += size[r]
+        marks[at] += size[r]
     for u, v in edges:
         span += col[v] - col[u]
         for at in range(col[u] + 1, col[v]):
             counts[at] += 1
+
+    def even(r: str, to: int) -> int:
+        """How unevenly the markers spread over the columns, with ``r`` in column ``to``."""
+        was = col[r]
+        return sum(
+            (n - size[r] if at == was else n + size[r] if at == to else n) ** 2
+            for at, n in enumerate(marks)
+        )
 
     def moved(r: str, to: int) -> tuple[list[int], int]:
         """The counts and the span with ``r`` in column ``to``."""
@@ -457,7 +494,7 @@ def _tune_columns(
                 trial[at] += 1
         return trial, span + (to - was) * (len(ins[r]) - len(outs[r]))
 
-    best = (max(counts), sum(n * n for n in counts), span)
+    best = (max(counts), sum(n * n for n in counts), sum(n * n for n in marks), span)
     for _ in range(4 * len(col)):
         move: tuple[str, int, list[int], int] | None = None
         for r in col:
@@ -469,12 +506,14 @@ def _tune_columns(
                 if to == col[r]:
                     continue
                 trial, trial_span = moved(r, to)
-                got = (max(trial), sum(n * n for n in trial), trial_span)
+                got = (max(trial), sum(n * n for n in trial), even(r, to), trial_span)
                 if got < best:
                     best, move = got, (r, to, trial, trial_span)
         if move is None:
             break
         r, to, counts, span = move
+        marks[col[r]] -= size[r]
+        marks[to] += size[r]
         col[r] = to
     return col
 
@@ -500,6 +539,10 @@ class _Net:
         left: The items in the column to the left to which a segment joins each item.
         right: The same for the column to the right.
         tracks: The track points of each long edge, from left to right.
+        bonds: The nodes next to each track point, as keys. A track point has a key for
+            the node at the left end of its edge when that node is in the column before,
+            and a key for the node at the right end when that node is in the next column.
+            Two track points with a common key can share a place (a *join*).
         group: The number of the two-way group of each marker that is in one.
         routes: The paths that go through each item.
     """
@@ -519,6 +562,7 @@ class _Net:
             columns[col[node]].append(node)
         raw: list[list[tuple[object, object, int]]] = [[] for _ in range(last)]
         chains: dict[frozenset[str], list[object]] = {}
+        spans: dict[frozenset[str], tuple[str, str]] = {}
         seen: set[frozenset[str]] = set()
         for seq in seqs:
             for u, v in pairwise(seq):
@@ -535,9 +579,12 @@ class _Net:
                     chain.append(point)
                 chain.append(b)
                 chains[key] = chain[1:-1]
+                spans[key] = (a, b)
                 for at, (left, right) in enumerate(pairwise(chain)):
                     on_node = isinstance(left, str) or isinstance(right, str)
-                    raw[col[a] + at].append((left, right, weight if on_node else _W_TRACK))
+                    raw[col[a] + at].append(
+                        (left, right, weight if on_node else max(weight, _W_TRACK))
+                    )
 
         index: dict[object, int] = {}
         for column in columns:
@@ -558,6 +605,17 @@ class _Net:
         self.tracks = {
             key: tuple(index[p] for p in chain) for key, chain in chains.items() if chain
         }
+        self.bonds: dict[int, frozenset[int]] = {}
+        for key, chain in chains.items():
+            a, b = spans[key]
+            for point in chain:
+                c = point[1]  # type: ignore[index]
+                keys = []
+                if c == col[a] + 1:
+                    keys.append(2 * index[a])
+                if c == col[b] - 1:
+                    keys.append(2 * index[b] + 1)
+                self.bonds[index[point]] = frozenset(keys)
         members: dict[str, list[int]] = {}
         for node in nodes:
             members.setdefault(rep[node], []).append(index[node])
@@ -887,18 +945,64 @@ def _ordered(
 _States = list[tuple[tuple[int, ...], float]]
 
 
-def _lane_states(n: int, lanes: int) -> _States | None:
-    """Each way to put ``n`` ordered items on distinct lanes, or ``None`` if they are too many."""
-    states: _States = []
-    for state in combinations(range(lanes), n):
-        if len(states) >= _STATE_CAP:
-            return None
-        states.append((state, 0.0))
-    return states
-
-
 class _TooManyStates(Exception):
     """A column has more placements than :data:`_STATE_CAP`."""
+
+
+def _joins(net: _Net, column: tuple[int, ...]) -> list[bool]:
+    """Whether each item of a column can share a place with the item before it (a join).
+
+    Two track points can, when their edges go on to the same node in the next column, or
+    come from the same node in the column before. The first entry is always ``False``.
+    """
+    bonds = [net.bonds.get(item) for item in column]
+    return [False] + [bool(a and b and a & b) for a, b in pairwise(bonds)]
+
+
+def _lane_states(net: _Net, column: tuple[int, ...], lanes: int) -> _States | None:
+    """Each way to put the ordered items of a column on lanes, with its price.
+
+    Each item has a lane of its own, in the order of the column. The exception is a join:
+    track points that are next to each other, and whose edges all go on to one node or all
+    come from one node, can be on one lane, at the price of :data:`_W_JOIN` for each track
+    point after the first. Returns ``None`` when the placements are more than
+    :data:`_STATE_CAP`.
+    """
+    n = len(column)
+    can = _joins(net, column)
+    states: _States = []
+    if not any(can):
+        for state in combinations(range(lanes), n):
+            if len(states) >= _STATE_CAP:
+                return None
+            states.append((state, 0.0))
+        return states
+    bonds = [net.bonds.get(item, frozenset()) for item in column]
+    # The least number of lanes that the items after each item still need.
+    need = [0] * n
+    for i in range(n - 2, -1, -1):
+        need[i] = need[i + 1] + (0 if can[i + 1] else 1)
+
+    def grow(i: int, acc: tuple[int, ...], keys: frozenset[int], cost: float) -> None:
+        if i == n:
+            if len(states) >= _STATE_CAP:
+                raise _TooManyStates
+            states.append((acc, cost))
+            return
+        first = acc[-1] if acc else 0
+        for row in range(first, lanes - need[i]):
+            if acc and row == first:
+                shared = keys & bonds[i]
+                if shared:
+                    grow(i + 1, (*acc, row), shared, cost + _W_JOIN)
+            else:
+                grow(i + 1, (*acc, row), bonds[i], cost)
+
+    try:
+        grow(0, (), frozenset(), 0.0)
+    except _TooManyStates:
+        return None
+    return states
 
 
 def _row_states(net: _Net, column: tuple[int, ...], rows: int) -> _States | None:
@@ -912,15 +1016,19 @@ def _row_states(net: _Net, column: tuple[int, ...], rows: int) -> _States | None
     marker. A column that fits in none of these ways spreads its items evenly, and some of
     its markers then print over each other. Returns ``None`` when the placements are more
     than :data:`_STATE_CAP`.
+
+    A join is not such a share. Two track points that can join (refer to :func:`_joins`)
+    can always be on one row, at the small price of :data:`_W_JOIN`, as in the other form.
     """
     n = len(column)
     marks = [item in net.nodes for item in column]
     ends = [net.ends.get(item, frozenset()) for item in column]
+    can = _joins(net, column)
     steps = 0
 
     def build(share: bool, squeeze: bool) -> _States:
         out: _States = []
-        need = _rows_needed(marks, share, squeeze)
+        need = _rows_needed(marks, can, share, squeeze)
 
         def grow(i: int, acc: tuple[int, ...], cost: float) -> None:
             nonlocal steps
@@ -942,11 +1050,13 @@ def _row_states(net: _Net, column: tuple[int, ...], rows: int) -> _States | None
                 step = row - first if acc else 9
                 price = 0.0
                 if step == 0:
-                    if not share or (marks[i] and marks[i - 1]):
-                        continue
                     if i > 1 and acc[-2] == row:
                         continue  # never three on one row
-                    if marks[i] or marks[i - 1]:
+                    if can[i]:
+                        price = _W_JOIN
+                    elif not share or (marks[i] and marks[i - 1]):
+                        continue
+                    elif marks[i] or marks[i - 1]:
                         price = _W_OVER
                     else:
                         price = _W_FORK if ends[i] & ends[i - 1] else _W_MERGE
@@ -969,34 +1079,39 @@ def _row_states(net: _Net, column: tuple[int, ...], rows: int) -> _States | None
     return states
 
 
-def _rows_needed(marks: list[bool], share: bool, squeeze: bool) -> list[int]:
+def _rows_needed(marks: list[bool], can: list[bool], share: bool, squeeze: bool) -> list[int]:
     """The least number of rows below each item of a column that the items after it need.
 
     Two markers need a row between them, unless ``squeeze`` lets them be on rows that are
-    next to each other. Each other item needs one row, unless ``share`` lets it be on the
-    row of the item before it, and one row never holds more than two items.
+    next to each other. Each other item needs one row, unless it can join the item before
+    it (``can``) or ``share`` lets it be on the row of that item. One row never holds more
+    than two items.
     """
     n = len(marks)
     need = [0] * n
     for i in range(n - 2, -1, -1):
         both = marks[i] and marks[i + 1]
-        need[i] = need[i + 1] + ((1 if squeeze else 2) if both else (0 if share else 1))
+        free = share or can[i + 1]
+        need[i] = need[i + 1] + ((1 if squeeze else 2) if both else (0 if free else 1))
         need[i] = max(need[i], (n - 1 - i) // 2)
     return need
 
 
 def _states(net: _Net, column: tuple[int, ...], size: int, tight: bool) -> _States | None:
     """The placements of one column on ``size`` lanes (or text rows, in the tight form)."""
-    key = (column, size) if tight else (len(column), size)
+    key = (column, size, tight)
     if key not in net.placements:
         net.placements[key] = (
-            _row_states(net, column, size) if tight else _lane_states(len(column), size)
+            _row_states(net, column, size) if tight else _lane_states(net, column, size)
         )
     return net.placements[key]
 
 
 def _row_work(net: _Net, order: _Order, size: int, tight: bool) -> int | None:
-    """The work of the exact row program on ``order``, or ``None`` if a column is too large.
+    """The work of the exact row program on ``order``, or ``None`` if a column does not fit.
+
+    A column does not fit when it has more placements than the program can hold, or when
+    it has no placement on ``size`` lanes.
 
     The work is the number of segment measurements: the placements of a column, times the
     placements of the next column, times the segments between them, for each gap.
@@ -1004,7 +1119,7 @@ def _row_work(net: _Net, order: _Order, size: int, tight: bool) -> int | None:
     counts = []
     for column in order:
         states = _states(net, column, size, tight)
-        if states is None:
+        if not states:
             return None
         counts.append(len(states))
     return sum(a * b * len(gap) for a, b, gap in zip(counts, counts[1:], net.segs, strict=False))
@@ -1160,8 +1275,8 @@ def _refine(
                 if now + delta > count:
                     continue
                 swapped = (*order[c][:at], b, a, *order[c][at + 2 :])
-                if _states(net, swapped, size, tight) is None:
-                    continue  # this order of the column has too many placements
+                if not _states(net, swapped, size, tight):
+                    continue  # this order of the column has too many placements, or none
                 trial = (*order[:c], swapped, *order[c + 1 :])
                 limit = run[0] - 1e-9
                 got = _assign_rows(net, trial, size, tight, limit=limit, base=run, start=c)
@@ -1231,11 +1346,12 @@ def _seat_column(
     marks = [item in net.nodes for item in column]
     ends = [net.ends.get(item, frozenset()) for item in column]
     paired = [a in net.group and net.group[a] == net.group.get(b) for a, b in pairwise(column)]
+    can = _joins(net, column)
     near = 2 if tight else 1
     never = float("inf")
     modes = ((False, False), (True, False), (True, True)) if tight else ((False, True),)
     for share, squeeze in modes:
-        if _rows_needed(marks, share, squeeze)[0] >= size:
+        if _rows_needed(marks, can, share, squeeze)[0] >= size:
             continue  # the column cannot fit in this way
         best = [[never, never, costs[0][row]] for row in range(size)]
         backs: list[list[list[tuple[int, int]]]] = []
@@ -1252,9 +1368,13 @@ def _seat_column(
                         step = row - row0
                         price = 0.0
                         if step == 0:
-                            if not share or both or kind == 0:
-                                continue  # no shared row, and never three on one row
-                            if marks[i] or marks[i - 1]:
+                            if kind == 0:
+                                continue  # never three on one row
+                            if can[i]:
+                                price = _W_JOIN
+                            elif not share or both:
+                                continue  # no shared row
+                            elif marks[i] or marks[i - 1]:
                                 price = _W_OVER
                             else:
                                 price = _W_FORK if ends[i] & ends[i - 1] else _W_MERGE
@@ -1299,50 +1419,85 @@ class _Seat:
     crossings: int
 
 
+def _seat_rows(
+    net: _Net, found: tuple[tuple[int, _Order], ...], size: int, tight: bool
+) -> tuple[list[int], int]:
+    """The lane of each item on ``size`` lanes, and the crossings: ``(lanes, crossings)``.
+
+    Each order with the fewest crossings gets its rows, and the order with the lowest row
+    cost wins. Thus, among the pictures that are equally clean, the layout takes the one
+    with the most level lines. A graph that is too large for the exact row program gets
+    its rows from sweeps instead.
+    """
+    fewest, first = found[0]
+    work = _row_work(net, first, size, tight)
+    if work is None or work > _ROW_WORK:
+        return _sweep_rows(net, first, size, tight), fewest
+    best: tuple[_RowRun, _Order, int] | None = None
+    for count, order in found:
+        if count > fewest:
+            break
+        order_work = _row_work(net, order, size, tight)
+        if order_work is None or order_work > _ROW_WORK:
+            continue
+        limit = best[0][0] if best is not None else None
+        run = _assign_rows(net, order, size, tight, limit=limit)
+        if run is not None and (best is None or run[0] < best[0][0]):
+            best = (run, order, count)
+    assert best is not None  # the first order passed the same test above
+    run, order, count = best
+    swaps = sum(len(column) - 1 for column in order[1:-1])
+    if work * swaps <= _REFINE_WORK:
+        order, run = _refine(net, order, run, count, size, tight)
+        count = _crossings(net, order)
+    lane = _lanes(net, order, size, tight, run)
+    # Joins can leave a lane with nothing on it. Then the same order is seated again on
+    # the lanes in use, so that the two ends are at the centre of the real picture.
+    while not tight and len(set(lane)) < size:
+        size = len(set(lane))
+        again = _assign_rows(net, order, size, tight)
+        if again is None:
+            break
+        lane = _lanes(net, order, size, tight, again)
+    return lane, count
+
+
+def _bends(net: _Net, lane: list[int]) -> int:
+    """The lanes of vertical travel on the path with the highest priority."""
+    return sum(abs(lane[a] - lane[b]) for gap in net.segs for a, b, w in gap if w == _W_BEST)
+
+
 @lru_cache(maxsize=96)
 def _seated(
     seqs: tuple[tuple[str, ...], ...], priorities: tuple[int, ...], max_rows: int, lane_pitch: int
 ) -> _Seat:
     """Order the graph and give each item a lane, inside a budget of ``max_rows`` rows.
 
-    While the row budget holds the lanes with a label row between them, each line has a
-    lane of its own (``lane_pitch`` rows apart, or two rows when that is too tall). A
-    budget that is too short for that changes to the tight form: the items go on text rows
-    directly, one row apart.
-
-    Each order with the fewest crossings gets its rows, and the order with the lowest row
-    cost wins. Thus, among the pictures that are equally clean, the layout takes the one
-    with the most level lines.
+    While the row budget holds the lanes with a label row between them, the lanes are
+    ``lane_pitch`` rows apart, or two rows when that is too tall. A column can have more
+    items than the budget has such lanes. Then the lanes keep their label rows if joins
+    let each column fit, and if that does not bend the path with the highest priority
+    more than a budget with no limit does. If not, the rows change to the tight form: the
+    items go on text rows directly, one row apart.
     """
     net, found = _ordered(seqs, priorities)
-    lanes = max(len(column) for column in net.cols)
-    if lanes == 1 or (lanes - 1) * 2 + _PAD_ROWS <= max_rows:
-        tight, size = False, lanes
-        gap = lane_pitch if (lanes - 1) * lane_pitch + _PAD_ROWS <= max_rows else 2
+    tallest = max(len(column) for column in net.cols)
+    # The lanes that the budget holds with a label row between them.
+    fit = max(1, (max_rows - _PAD_ROWS) // 2 + 1)
+    if tallest <= fit or tallest == 1:
+        tight = False
+        lane, count = _seat_rows(net, found, tallest, False)
     else:
-        tight, size, gap = True, max(2, max_rows - _PAD_ROWS + 1), 1
-    fewest, first = found[0]
-    work = _row_work(net, first, size, tight)
-    if work is None or work > _ROW_WORK:
-        count, lane = fewest, _sweep_rows(net, first, size, tight)
-    else:
-        best: tuple[_RowRun, _Order, int] | None = None
-        for count, order in found:
-            if count > fewest:
-                break
-            order_work = _row_work(net, order, size, tight)
-            if order_work is None or order_work > _ROW_WORK:
-                continue
-            limit = best[0][0] if best is not None else None
-            run = _assign_rows(net, order, size, tight, limit=limit)
-            if run is not None and (best is None or run[0] < best[0][0]):
-                best = (run, order, count)
-        assert best is not None  # the first order passed the same test above
-        run, order, count = best
-        swaps = sum(len(column) - 1 for column in order[1:-1])
-        if work * swaps <= _REFINE_WORK:
-            order, run = _refine(net, order, run, count, size, tight)
-            count = _crossings(net, order)
-        lane = _lanes(net, order, size, tight, run)
-    low = min(lane)
-    return _Seat(net, tuple(row - low for row in lane), max(lane) - low + 1, gap, count)
+        tight = True
+        if _row_work(net, found[0][1], fit, False) is not None:
+            lane, count = _seat_rows(net, found, fit, False)
+            tight = _bends(net, lane) > _bends(net, _seat_rows(net, found, tallest, False)[0])
+        if tight:
+            lane, count = _seat_rows(net, found, max(2, max_rows - _PAD_ROWS + 1), True)
+    if tight:
+        low = min(lane)
+        return _Seat(net, tuple(row - low for row in lane), max(lane) - low + 1, 1, count)
+    dense = {row: at for at, row in enumerate(sorted(set(lane)))}
+    lanes = len(dense)
+    gap = lane_pitch if (lanes - 1) * lane_pitch + _PAD_ROWS <= max_rows else 2
+    return _Seat(net, tuple(dense[row] for row in lane), lanes, gap, count)

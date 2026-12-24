@@ -109,6 +109,12 @@ version.
   a straight line across the middle, but the path with the best evidence still bends least.
   On the route graphs of one real mesh, approximately three crossings in four are gone.
 
+  The lines are also more level, and a graph needs fewer rows. Where a repeater can be in
+  more than one position from left to right, MeshTerm puts it where its path bends least
+  and where the repeaters spread evenly across the graph. Two lines that leave the same
+  repeater, or that arrive at the same repeater, draw as one line near that repeater, and
+  they divide farther along.
+
   A graph on a small screen keeps the same order and puts its lines nearer to each other,
   so it also fits the two handhelds. Only on the smallest screens can a line still touch a
   repeater that it passes. And the graph still does not move when you select another route:

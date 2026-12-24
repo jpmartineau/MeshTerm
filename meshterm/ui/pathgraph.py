@@ -27,7 +27,10 @@ that geometry: the lines, the markers, the labels, and the colours. In detail:
 * **Track points**: a line that crosses a column in which its route visits no node does
   not go through the markers of that column. It holds a place of its own there (a *track
   point*), and it bends around them. Thus a line through a marker always means that the
-  route goes through that node, and a route that skips a relay looks like a skip.
+  route goes through that node, and a route that skips a relay looks like a skip. Two long
+  lines that leave one node, or that arrive at one node, can share a track point next to
+  that node (a *join*). They then draw as one line from the node to the shared place, and
+  they divide there.
 * **Level seating**: the line enters and leaves each node on a *level tangent*. Thus a
   relay that is off the lane of its neighbours looks like a gentle rise and settle, never a
   pointed peak or valley. Between two nodes on different lanes, the shift leaves the first
