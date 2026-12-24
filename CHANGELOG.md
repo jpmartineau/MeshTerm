@@ -97,6 +97,24 @@ version.
 
 ### Fixed
 
+- **A node named with a symbol no longer pushes a name off the route graph.** The route
+  graph, the map and the fan of the mesh walk draw on a grid of fixed cells, and each of
+  them gives one cell to each letter of a name. A name arrives over the radio, and anybody
+  can put anything in one, so these drawings first take out every character that does not
+  fit a single cell. That test asked the wrong question. It used the Unicode table of East
+  Asian width, which calls a sign such as `☣` or `✌` narrow, while your terminal draws it
+  from its emoji font and gives it two cells. One such sign in one name made the whole row
+  one cell wider than the drawing had room for, and the frame around it wrapped the last
+  name of the row onto the next line, at the far left, far away from the node it belongs
+  to. On a node whose route graph ran from `🐀River Rat ☣` on the left to our own node on
+  the right, our name came out under the contact rather than under our star.
+
+  The drawings now measure a name exactly as the part of MeshTerm that paints it does, so
+  the two can no longer disagree. A sign that your terminal would draw in two cells is
+  taken out of the drawing, the same as an emoji always was, and the names that are left
+  stay where the markers they name are. Nothing changes in a list, in a chat or on the
+  node page, where a name keeps every character it came with.
+
 - **A radio on the SPI bus no longer drops its connection again and again.** On a machine
   that drives the radio itself, such as M5Stack's Cardputer Zero or a uConsole, MeshTerm
   starts a small node beside the app and talks to it over a local socket. The client

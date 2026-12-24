@@ -20,6 +20,8 @@ import unicodedata
 from dataclasses import dataclass
 from itertools import pairwise
 
+from rich.cells import cell_len
+
 from ..platforms import Platform, on_platform
 from .marks import RGB, parse_hex  # noqa: F401 - exported again for importers
 
@@ -43,19 +45,28 @@ def _bind(platform: Platform) -> None:
 def single_cell(text: str) -> str:
     """Reduce ``text`` to characters that render in exactly one fixed-width cell.
 
-    The map is a fixed-width grid. The terminal draws it with its own font. The layout
-    assumes that each character of a label is one column wide. Three types of character break
-    this assumption:
+    The canvas is a fixed-width grid, and it gives one cell to each character of a label.
+    A character that the terminal draws in two cells, or in none, moves all the text after
+    it. The row then measures one cell more than the canvas reserved for it, and the frame
+    that holds the canvas wraps the last label of the row onto the next row, at the left.
+    A typical monospace font is also least likely to have such a character, so it shows as
+    tofu. When this function removes it, the labels stay legible in the Latin, Cyrillic, and
+    Greek ranges that fonts reliably have. A label that keeps nothing (a node name of only
+    emoji) becomes empty, and the canvas does not draw it.
 
-    - Control codes and format codes.
-    - Combining marks, which stack onto the previous cell.
-    - East-Asian wide and fullwidth glyphs, and emoji. These take two columns, so they move
-      the rest of the row out of alignment.
+    The width comes from the one width authority of the app
+    (:mod:`~meshterm.ui.tui.emoji_width`, which patches ``cell_len`` of Rich with the
+    reserve-two rule). Thus the canvas measures a label exactly as the renderer that draws
+    its rows measures it, and the answer follows the platform: a console that folds each
+    emoji away before it is drawn keeps the stock table. The rule was the East Asian width
+    of :mod:`unicodedata` before. That table calls ``U+2623`` narrow, while a terminal draws
+    it from an emoji font in two cells, so a node named ``River Rat`` with that sign made
+    its route graph one cell too wide and wrapped our own name to the row below (JP,
+    2026-12-24).
 
-    A typical monospace font is also least likely to have these characters, so they show as
-    tofu. When the function removes them, the labels stay legible in the Latin, Cyrillic, and
-    Greek ranges that fonts reliably have. A label that has only such characters (for example
-    a node name of only emoji) becomes empty, and the canvas does not draw it.
+    Control codes and format codes go first. They are text that must not get to the
+    terminal at all, and a width says nothing about that. All the rest is one question:
+    does this character take exactly one cell?
     """
     out: list[str] = []
     for ch in text:
@@ -64,9 +75,7 @@ def single_cell(text: str) -> str:
             continue
         if unicodedata.category(ch)[0] == "C":  # control, format, surrogate, unassigned
             continue
-        if unicodedata.combining(ch):
-            continue
-        if unicodedata.east_asian_width(ch) in ("W", "F"):
+        if cell_len(ch) != 1:  # two cells (wide, fullwidth, emoji) or none (a mark)
             continue
         out.append(ch)
     return "".join(out).strip()

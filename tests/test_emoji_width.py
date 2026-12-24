@@ -404,3 +404,58 @@ def test_cluster_control_lays_each_glyph_into_a_single_screen_cell(installed) ->
     assert "".join(row[x].char for x in range(9, 13)) == "|end"
     # Nothing was lost: the row still spells the source exactly.
     assert "".join(row[x].char for x in range(40)).rstrip() == text
+
+
+def test_a_canvas_label_keeps_only_what_measures_one_cell(installed) -> None:  # noqa: ANN001
+    """:func:`~meshterm.ui.mapcanvas.single_cell` asks the one width authority, not Unicode.
+
+    A canvas gives one cell to each character of a label, so a character that the terminal
+    draws in two cells makes the row one cell wider than the canvas reserved. The East
+    Asian width of :mod:`unicodedata` is the wrong question to ask about it: it calls the
+    biohazard sign narrow, while the reserve-two rule gives that sign two cells, because a
+    terminal draws it from its emoji font. A node of the mesh of JP is named with that
+    sign, and its route graph wrapped our own name to the row below (2026-12-24).
+    """
+    import unicodedata
+
+    from meshterm.ui.mapcanvas import single_cell
+
+    sign = "☣"  # ☣ the biohazard sign: a text-default emoji
+    assert unicodedata.east_asian_width(sign) == "N"  # the old rule kept it
+    assert cells.cell_len(sign) == 2  # the one authority of the app reserves two
+    assert single_cell(f"River Rat {sign}") == "River Rat"
+    # What stays measures exactly what it costs, which is the whole contract of the function.
+    for text in ("River Rat ☣", f"Bob {_FAMILY} x", "Bouee Maritime", f"{_SUN}{_VS16} hot"):
+        kept = single_cell(text)
+        assert cells.cell_len(kept) == len(kept), text
+
+
+def test_a_route_graph_row_never_outgrows_its_width(installed) -> None:  # noqa: ANN001
+    """A label with a text-default emoji leaves each graph row inside the width it was given.
+
+    This is the whole fault that the user sees. A row one cell too wide does not overflow
+    the terminal: the frame that holds the canvas wraps its last label onto the next row,
+    at the left, far from the marker that the label names. Thus the width of every row is
+    the thing to assert, and not where one label is.
+    """
+    from meshterm.platforms import REGULAR, set_platform
+    from meshterm.ui.pathgraph import DST_NODE, SRC_NODE, PathLayer, render_path_graph
+    from tests.conftest import plain
+
+    set_platform(REGULAR)
+    labels = {SRC_NODE: "\U0001f400River Rat ☣", DST_NODE: "Johnputer"}
+    layers = [
+        PathLayer(("da", "44", "3d"), (255, 255, 255), 2, 1),
+        PathLayer(("da", "cc", "3d"), (120, 120, 120), 1, 0),
+    ]
+    for width in (53, 72, 100, 136, 140):
+        lines = render_path_graph(
+            layers,
+            width,
+            glyph_of=lambda node: ("★" if node in (SRC_NODE, DST_NODE) else "▲", "you"),
+            label_of=lambda node: labels.get(node, node),
+            label_rgb_of=lambda node: (200, 200, 200),
+        )
+        for i, line in enumerate(lines):
+            drawn = cells.cell_len(plain(line))
+            assert drawn <= width, f"width {width}, row {i} is {drawn} cells"
