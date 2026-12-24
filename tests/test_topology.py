@@ -1395,3 +1395,56 @@ def test_the_copies_of_one_chain_count_together_and_the_newest_wins() -> None:
     assert routes[0].copies == 2
     assert routes[0].when == now
     assert routes[0].snr == 9.0
+
+
+# -- a routed packet: the route that is left, not the route that was walked --------------------
+
+
+def test_a_routed_packet_makes_no_link_to_our_node() -> None:
+    """Its path goes the other way: the hops ahead of it, not the relays behind it.
+
+    Each relay of a direct route takes its own hop off the front and retransmits, so the
+    node that transmitted the packet to us is in no field of it. Reading that path as a
+    flood path made the hop **furthest** from us our own neighbour, and gave that invented
+    link the real SNR of the reception.
+    """
+    packet = PacketPath(utcnow(), None, 11.0, ["3d63c6429436", "f2c24f54551e"], routed=True)
+    topo = _topo(packet_paths=[packet])
+    assert topo.link(US, "f2c24f54551e") is None  # the far end of the route is not ours
+    assert topo.link(US, "3d63c6429436") is None  # and neither is the next hop
+    # What the sender does claim is the chain between its own hops, with no reading on it.
+    link = topo.link("3d63c6429436", "f2c24f54551e")
+    assert link is not None
+    assert link.sources == {"route"}
+    assert link.snrs == []  # the measurement is of a transmitter that is in no part of it
+
+
+def test_a_zero_hop_packet_still_links_its_sender_to_our_node() -> None:
+    """A routed packet with an empty path is a zero-hop send, and we heard it ourselves.
+
+    ``path_len`` of zero is how the firmware spells a direct transmission with no relays.
+    That is the strongest adjacency evidence there is, so it keeps the reading.
+    """
+    packet = PacketPath(utcnow(), "f2c24f54551e", 7.5, [], routed=True)
+    topo = _topo(packet_paths=[packet])
+    link = topo.link(US, "f2c24f54551e")
+    assert link is not None
+    assert link.snrs == [7.5]
+
+
+def test_a_flood_packet_is_unchanged_by_the_routed_rule() -> None:
+    """A flood appends each relay as it goes, so its path is where the packet has been."""
+    packet = PacketPath(utcnow(), "f2c24f54551e", 7.5, ["3d63c6429436"], routed=False)
+    topo = _topo(packet_paths=[packet])
+    assert topo.link("f2c24f54551e", "3d63c6429436") is not None  # origin → its first relay
+    last = topo.link(US, "3d63c6429436")
+    assert last is not None and last.snrs == [7.5]  # we heard that relay ourselves
+
+
+def test_history_with_no_route_type_is_read_as_a_flood() -> None:
+    """Rows from before MeshTerm kept the route type keep the reading that they always had."""
+    packet = PacketPath(utcnow(), "f2c24f54551e", 7.5, ["3d63c6429436"])
+    assert packet.routed is None
+    topo = _topo(packet_paths=[packet])
+    last = topo.link(US, "3d63c6429436")
+    assert last is not None and last.snrs == [7.5]

@@ -1528,8 +1528,24 @@ def build_topology(
       known, and always with our node at the end (we heard the last relay). The measured
       SNR is for that last link only. A flooded packet whose originator is known also
       keeps its chain **whole**, beside the links that it gave
-      (:meth:`MeshTopology.add_heard`). A direct-routed packet does not: its path is the
-      part of its route that was left, and no node walked that.
+      (:meth:`MeshTopology.add_heard`).
+    * **routed packets**: a direct-routed packet that still carries hops is read another
+      way, and gives much less. A flood **appends** each relay to its path, so the path is
+      where the packet has been. A routed packet is the opposite: each relay takes its own
+      hop off the **front** and retransmits (``removeSelfFromPath`` in the firmware), so
+      the path is the route that the packet has still to go through. Our node is not at the
+      end of it, and the relay that transmitted it to us has already taken itself off, so
+      no field of the packet names it. Only the chain **between the remaining hops** is
+      evidence here, and it is second-hand: the sender wrote that route, in the same way
+      that a contact route is written, and it goes in under that source. It gets no SNR,
+      because the measurement is of a transmitter that is in no part of the chain. Before
+      this, each such packet made a link from the hop **furthest** from our node to our
+      node, and gave that invented link the real reading.
+
+      A routed packet with an **empty** path is not this case and keeps the reading above.
+      ``path_len`` of zero is how the firmware spells a zero-hop send
+      (``Mesh::sendZeroHop``), so we heard the transmitter itself, with nothing between.
+      That is the strongest adjacency evidence that the mesh gives.
     * **neighbour reports**: links that a remote repeater reported about itself when we
       read its neighbour table: one two-node walk for each entry, with the SNR as the
       repeater measured it. This is the only evidence here that does not come from our
@@ -1568,6 +1584,14 @@ def build_topology(
         topo.add_walk([us, *route, contact_id], when=contact.last_seen, source="route")
 
     for packet in packet_paths:
+        if packet.routed and packet.hops:
+            # The route that this packet still has to go through, not where it has been.
+            # Refer to the module header above: no endpoint of it is ours, and the node
+            # that transmitted it took itself off the front before it did.
+            topo.add_walk(
+                [topo.canonical(hop) for hop in packet.hops], when=packet.when, source="route"
+            )
+            continue
         nodes = []
         origin = topo.canonical(packet.origin) if packet.origin else None
         if origin:
