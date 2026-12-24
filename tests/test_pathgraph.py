@@ -959,3 +959,41 @@ def test_the_highlight_lights_a_relay_reached_by_a_short_hash() -> None:
     )
     assert _sgr(OFF_ROUTE) not in body, "the one relay drawn is on the selected route"
     assert _sgr(GREEN) in body
+
+
+def test_the_name_of_an_endpoint_never_cuts_a_leg_that_arrives_at_it() -> None:
+    """Two routes that come together at our node leave no clear row beside its marker.
+
+    Each route ends at our node, so the rows directly above and below it hold the legs
+    that converge there. A long name does not fit between them and the edge of the
+    canvas, and it was drawn over the last cells of the lower leg, which then stopped
+    under the name as a line that goes nowhere. The name moves one row further out
+    instead, where it is still the only name at that end.
+    """
+    common = ("96", "da", "f2", "e5", "cc")
+    layers = [
+        PathLayer(hops=(*common, "3d"), color=WHITE, priority=2, emphasis=1),
+        PathLayer(hops=(*common, "27"), color=GREY, priority=1, emphasis=0),
+    ]
+    names = {SRC_NODE: "River Rat", DST_NODE: "Johnputer"}
+
+    def drawn(with_name: bool) -> list[str]:
+        lines = render_path_graph(
+            layers,
+            113,
+            max_rows=10,
+            glyph_of=_glyph,
+            label_of=lambda node: (
+                None if (node == DST_NODE and not with_name) else names.get(node) or node[:2]
+            ),
+            label_rgb_of=lambda _node: WHITE,
+            allow_duplicate_nodes=True,
+        )
+        return [_ANSI.sub("", line) for line in lines]
+
+    with_name, without = drawn(True), drawn(False)
+    assert "Johnputer" in "\n".join(with_name)  # the name is drawn in full
+    # Not one cell that the graph drew is lost to it.
+    for named, bare in zip(with_name, without, strict=True):
+        taken = [i for i, cell in enumerate(bare) if cell != " " and named[i] != cell]
+        assert taken == []

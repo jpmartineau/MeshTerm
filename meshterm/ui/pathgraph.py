@@ -1450,6 +1450,17 @@ def _place_labels(
     A centred label that goes past the edge places nothing, and then the marker has no
     label, with no warning. When the two stacked rows are blocked, the label goes next to
     its marker instead. A name is shortened only when it is wider than the full canvas.
+
+    **An endpoint searches two rows further out**, and only an endpoint. Each route ends
+    at our node and starts at the other end, so the rows directly above and below an
+    endpoint marker are exactly the cells in which the graph lanes converge on it. A name
+    as long as ``Johnputer`` does not fit between those legs and the edge of the canvas,
+    and the overprint below then drew it over the last cells of a leg: the lower route
+    stopped under the name, as a line that goes nowhere. One row further out the name
+    stands clear, and it is still the only name at that end of the graph, so it can name
+    no other marker. A relay keeps the two near rows: its label is one hash byte among
+    many, in a band of other relays, and two rows from its marker it would name the wrong
+    one.
     """
     endpoints = [n for n in (DST_NODE, SRC_NODE) if n in pos]
     relays = sorted(
@@ -1471,13 +1482,17 @@ def _place_labels(
         half = len(label) // 2
         cx = min(max(x >> 1, half), max(half, width - (len(label) - half)))
         anchor_x = cx * 2
-        rows_out = (y - 4, y + 4) if y <= mid_y else (y + 4, y - 4)
+        near = (y - 4, y + 4) if y <= mid_y else (y + 4, y - 4)
+        far = (y - 8, y + 8) if y <= mid_y else (y + 8, y - 8)
+        rows_out = (*near, *far) if node in (SRC_NODE, DST_NODE) else near
         if any(
             canvas.place_label(anchor_x, sy, label, rgb, bold=True, avoid_dots=True)
             for sy in rows_out
         ):
             continue
-        if any(canvas.place_label(anchor_x, sy, label, rgb, bold=True) for sy in rows_out):
+        # Nothing is clear. Then the name goes back to a near row and draws over the lines:
+        # a label two rows out that overprints names nothing that the reader can find.
+        if any(canvas.place_label(anchor_x, sy, label, rgb, bold=True) for sy in near):
             continue
         # The two rows are blocked: put the label next to the marker (away from the drawn lines
         # if possible, else over them), instead of no label.
