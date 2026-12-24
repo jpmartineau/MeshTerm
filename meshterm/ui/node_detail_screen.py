@@ -15,7 +15,8 @@ screen is the node itself, in full:
 
   * **Info**: the vitals of the node as labelled rows. These are its key with the routing
     hash lit, when it was first and last heard, how many of its packets the device
-    overheard, its reception SNR and last RSSI, and where it is. For a repeater, they are
+    overheard, its reception SNR and last RSSI, the relays that carried its packets to us
+    (``via``, refer to :func:`_via_text`), and where it is. For a repeater, they are
     also the regions for which it was last heard to relay floods, whether it also relays
     unscoped floods, and when it said so (refer to :func:`regions_value`). The key is on
     one lane, and it is never wrapped. A full public key is longer than the row on each
@@ -66,11 +67,15 @@ screen is the node itself, in full:
     under faint ``…`` marks at the edges, so that the user can read it to the end. A
     long row that is not selected gets an ellipsis.
 
-    One row is of a different kind, and it says so: ``as heard``, with the age of the
-    arrival. It is a chain that a packet from this node really walked, copied from the
+    Some rows are of a different kind, and they say so: ``as heard``, with the age of the
+    arrival. Each is a chain that a packet from this node really walked, copied from the
     relay path of what the device overheard, and not a route that a ranking proposed. So
-    it is the one row that no filter removes and no hop limit shortens. Each other row is
-    an answer to "how do we reach this node". This row is a record of one arrival.
+    these are the rows that no filter removes and no hop limit shortens. Each other row is
+    an answer to "how do we reach this node". These are a record of arrivals. The first is
+    the newest arrival, and each one after it leaves the node through a relay that no
+    earlier row names (refer to
+    :meth:`~meshterm.services.topology.MeshTopology.scenarios`). Where even those rows
+    cannot name each relay, the ``via`` row of the Info tab does.
 
     Of the ranked routes, only good ones are drawn. MeshTerm removes stale evidence and
     outliers that are much weaker. Thus the list has the routes that the user can trust,
@@ -107,7 +112,7 @@ import asyncio
 import math
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from itertools import pairwise
@@ -178,6 +183,7 @@ from .widgets import (
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..context import AppContext
     from ..core.contact_store import RememberedContact
+    from ..services.topology import HeardRelay
 
 #: Whether the route graph has a caption ("node → you, as heard  ·  white = selected route"),
 #: and whether it can keep the empty canvas row that its top space leaves. The PicoCalc has
@@ -248,6 +254,13 @@ _PATH_STALE_DAYS = 28.0
 #: it is the answer to "how do we reach it", not one of the alternatives that MeshTerm
 #: compares.
 _PATH_OUTLIER_RATIO = 0.25
+
+#: How many relays the ``via`` row of the Info tab names (refer to :func:`_via_text`). The
+#: row answers "which repeater brings this node in", and the busiest few answer it. A node
+#: on a dense mesh is heard through a dozen relays, and a row of a dozen names on a block of
+#: one-line vitals buries the rows under it. Three names keep the row to about two lines
+#: on each platform. What is left is counted, never dropped in silence.
+_VIA_RELAYS = 3
 
 #: The cells that the labelled info rows keep for their label lane. Thus the value blocks
 #: align, and a wrapped value hangs under itself, not under the label (the hanging-indent
@@ -1924,6 +1937,17 @@ async def open_node_detail(
         signal = _signal_row(hn)
         if signal is not None:
             info_rows.append(("signal", signal))
+        # The relays that really carried the packets of this node to us. The Routes tab
+        # ranks routes and has room for a few, so a relay that carries this node in every
+        # day can be absent from each row there. This row names it (refer to
+        # :func:`_via_text`).
+        via = (
+            _via_text(topo.heard_relays(canonical_target), resolve, prefix_bytes)
+            if canonical_target
+            else Text()
+        )
+        if via.plain:
+            info_rows.append(("via", via))
         clock_offset = _clock_offset(
             ctx,
             node_id,
@@ -2982,6 +3006,41 @@ def _signal_row(hn) -> Text | None:  # noqa: ANN001 - Optional[HeardNode]
             text.append("  ·  ", style="muted")
         text.append(f"RSSI {hn.last_rssi:.0f} dBm", style="muted")
     return text if text.plain else None
+
+
+def _via_text(relays: Sequence[HeardRelay], resolve, prefix_bytes: int) -> Text:  # noqa: ANN001
+    """The ``via`` value: the relays that carried the packets of this node to us.
+
+    The busiest relay comes first, with the packets that arrived through it. The row says
+    what no list of routes can: a node can be heard on tens of chains that all leave it
+    through one repeater, so a list of five routes never names each relay (refer to
+    :meth:`~meshterm.services.topology.MeshTopology.heard_relays`).
+
+    A relay keeps the hue of its name, as it does on each other surface. A relay that no
+    contact names is drawn as its key prefix, in the grey of an unidentified node.
+
+    Args:
+        relays: The relays, busiest first.
+        resolve: Gives the name of a node id, or ``None``.
+        prefix_bytes: How many bytes of a key a hash shows, for a relay with no name.
+
+    Returns:
+        The value, or an empty text when the node was only ever heard direct.
+    """
+    text = Text()
+    for relay in relays[:_VIA_RELAYS]:
+        if text.plain:
+            text.append("  ·  ", style="muted")
+        name = resolve(relay.node)
+        text.append(
+            name or relay.node[: prefix_bytes * 2] or relay.node,
+            style=name_style(name or "", relay.node if name else None),
+        )
+        text.append(f" {relay.copies}×", style="muted")
+    left = len(relays) - _VIA_RELAYS
+    if left > 0:
+        text.append(f"  ·  +{left} more", style="muted")
+    return text
 
 
 def _clock_offset(ctx, node_id: str, name: str | None, key_of):  # noqa: ANN001, ANN202

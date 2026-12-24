@@ -41,6 +41,7 @@ from meshterm.ui.node_detail_screen import (
 )
 from meshterm.ui.pathgraph import DST_NODE, SRC_NODE
 from meshterm.ui.pathline import CRACK_HEAD, CRACK_TAIL, SELF_GLYPH, PathHop, PathLine
+from meshterm.ui.theme import name_style
 from meshterm.ui.tui.screen import CANCEL, ListWindow
 from meshterm.ui.widgets import highlighted_hash, route_graph_style, tab_strip
 from tests.conftest import plain as _plain  # the only helper that strips and joins the screen text
@@ -1803,3 +1804,34 @@ def test_routes_view_lists_the_chain_on_which_the_node_was_really_heard() -> Non
     assert "as heard now" in heard[0].context.plain
     # Drawn inbound: the contact on the left, our node on the right.
     assert heard[0].draw == tuple(long_hops)
+
+
+def test_the_via_row_names_the_relays_that_carried_the_node_in() -> None:
+    """The row answers "which repeater brings this node in", which no list of routes can.
+
+    The busiest relay comes first, with the packets that arrived through it. A relay that
+    no contact names is drawn as its key prefix. Only the busiest few are named, and the
+    rest are counted rather than dropped in silence.
+    """
+    from meshterm.services.topology import HeardRelay
+    from meshterm.ui.node_detail_screen import _via_text
+
+    names = {"3d63c6429436": "Hub", "f2c24f54551e": "Far"}
+    relays = [
+        HeardRelay(node="3d63c6429436", copies=294),
+        HeardRelay(node="f2c24f54551e", copies=14),
+        HeardRelay(node="27d4396a2967", copies=10),
+        HeardRelay(node="aaaaaaaaaaaa", copies=2),
+    ]
+    text = _via_text(relays, names.get, 3)
+    assert text.plain == "Hub 294×  ·  Far 14×  ·  27d439 10×  ·  +1 more"
+    styles = {span.style for span in text.spans}
+    assert name_style("Hub", "3d63c6429436") in styles  # a named relay keeps its own hue
+    assert "node.unknown" in styles  # and a hash standing in as a name does not get one
+
+
+def test_the_via_row_says_nothing_for_a_node_that_was_only_heard_direct() -> None:
+    """Nothing stood between us, so the page leaves the row off instead of drawing an empty one."""
+    from meshterm.ui.node_detail_screen import _via_text
+
+    assert _via_text([], lambda node: None, 3).plain == ""

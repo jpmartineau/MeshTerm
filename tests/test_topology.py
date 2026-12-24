@@ -23,7 +23,13 @@ from meshterm.persistence.repository import (
     TracedPath,
 )
 from meshterm.services.path_probe import ProbeCandidate, probe_paths
-from meshterm.services.topology import build_topology, collapse_width, render_custom_spec
+from meshterm.services.topology import (
+    _MAX_SCENARIOS,
+    MeshTopology,
+    build_topology,
+    collapse_width,
+    render_custom_spec,
+)
 from meshterm.services.trace_runner import make_node_resolver
 from meshterm.ui.path_composer import AUTO_SPEC, FetchNeighbours, PathComposerScreen
 from meshterm.ui.pathline import CURSOR_GLYPH, SELF_GLYPH
@@ -1355,7 +1361,12 @@ def test_the_ranked_families_keep_a_chain_that_they_can_reach_themselves() -> No
 
 
 def test_only_the_newest_unranked_chain_is_pinned() -> None:
-    """One row states what happened last. The older long chains stay under the hop limit."""
+    """One row states what happened last.
+
+    The two chains leave the node through the same relay, so the older one adds nothing
+    that the newer row does not already say. It is also longer than the hop limit, which
+    only the pinned row is free of.
+    """
     now = utcnow()
     old = [*_LONG, "3d63c6429436"]
     new = [*_LONG, "27d4396a2967"]
@@ -1448,3 +1459,85 @@ def test_history_with_no_route_type_is_read_as_a_flood() -> None:
     topo = _topo(packet_paths=[packet])
     last = topo.link(US, "3d63c6429436")
     assert last is not None and last.snrs == [7.5]
+
+
+# -- one row per relay beside the target ------------------------------------------------------
+
+
+#: Relay ids for a mesh dense enough that the ranked family cannot reach each chain. The
+#: ranking offers five routes, so a node heard on more chains than that has chains that
+#: only the heard family can state.
+_MID = [f"{n:02x}" * 6 for n in range(0xA0, 0xB0)]
+
+
+def _busy_node() -> MeshTopology:
+    """A node heard on seven chains out through the hub, and one old weak chain through the leaf.
+
+    This is the shape of a real busy node. Each strong chain leaves it through the same
+    neighbour, and the one chain through another neighbour is older and weaker than all of
+    them. A ranking by score never reaches that chain.
+    """
+    now = utcnow()
+    packets = [
+        _flood(
+            "c0ffeec0ffee",
+            ["3d63c6429436", _MID[i], _MID[i + 1]],
+            when=now - timedelta(minutes=i + copy),
+            snr=9.0,
+        )
+        for i in range(7)
+        for copy in range(6)
+    ]
+    packets.append(
+        _flood(
+            "c0ffeec0ffee",
+            ["27d4396a2967", _MID[8], _MID[9]],
+            when=now - timedelta(hours=6),
+            snr=-8.0,
+        )
+    )
+    return _topo(packet_paths=packets, contacts=[REPEATER, FAR, LEAF, _CHAIN])
+
+
+def test_a_chain_through_another_relay_beside_the_node_gets_a_row_of_its_own() -> None:
+    """The relay beside the node is the fact that no other row of the page carries.
+
+    A reader who watched a message arrive through one repeater asks the page which
+    repeaters bring this node in. Seven chains out through the hub say one thing, not
+    seven, and the eighth chain says the thing that no other row says. A ranking by score
+    never reaches it, because it is the oldest and weakest chain of the eight.
+    """
+    heard = [s for s in _busy_node().scenarios("c0ffeec0ffee") if s.source == "heard"]
+    # The hops run outward from our node, so the relay beside the node is the last of them.
+    relays = [s.hops[-1] for s in heard]
+    assert relays == ["3d63c6429436", "27d4396a2967"]
+
+
+def test_the_heard_rows_are_added_to_the_ranked_routes_not_put_in_their_place() -> None:
+    """A record of what the mesh did costs the reader no route that the evidence proposes."""
+    scenarios = _busy_node().scenarios("c0ffeec0ffee")
+    ranked = [s for s in scenarios if s.source != "heard"]
+    assert len(ranked) == _MAX_SCENARIOS - 1  # the slot that the pinned row always took
+
+
+def test_the_relays_that_carried_a_node_in_are_tallied() -> None:
+    """The ``via`` row of the node page: each relay beside the node, the busiest first."""
+    now = utcnow()
+    packets = [
+        _flood("c0ffeec0ffee", ["3d63c6429436"], when=now - timedelta(minutes=9)),
+        _flood("c0ffeec0ffee", ["3d63c6429436", "f2c24f54551e"], when=now - timedelta(minutes=3)),
+        _flood("c0ffeec0ffee", ["27d4396a2967"], when=now),
+    ]
+    topo = _topo(packet_paths=packets, contacts=[REPEATER, FAR, LEAF, _CHAIN])
+    relays = topo.heard_relays("c0ffeec0ffee")
+    assert [(r.node, r.copies) for r in relays] == [
+        ("3d63c6429436", 2),
+        ("27d4396a2967", 1),
+    ]
+    assert relays[0].when == now - timedelta(minutes=3)  # the newest of its two arrivals
+
+
+def test_a_node_heard_only_direct_has_no_relays_to_name() -> None:
+    """Nothing stood between us, so the ``via`` row says nothing and is left off the page."""
+    topo = _topo(packet_paths=[_flood("c0ffeec0ffee", [])], contacts=[REPEATER, _CHAIN])
+    assert topo.heard_relays("c0ffeec0ffee") == []

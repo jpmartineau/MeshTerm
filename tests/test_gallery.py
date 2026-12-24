@@ -500,6 +500,21 @@ def _node_detail_stranger(cols: int, rows: int) -> Screen:
     )
 
 
+def _node_detail_via() -> Text:
+    """The ``via`` value of the node page: the relays that carried this node to us."""
+    from meshterm.services.topology import HeardRelay
+    from meshterm.ui.node_detail_screen import _via_text
+
+    names = {"3d63c6429436": "Hilltop-Relay", "f2c24f54551e": "Valley-Repeater"}
+    relays = [
+        HeardRelay(node="3d63c6429436", copies=294),
+        HeardRelay(node="f2c24f54551e", copies=14),
+        HeardRelay(node="27d4396a2967", copies=10),
+        HeardRelay(node="aaaaaaaaaaaa", copies=2),
+    ]
+    return _via_text(relays, names.get, 3)
+
+
 def _node_detail(cols: int, rows: int, *, with_minimap: bool = False) -> Screen:
     minimap = None
     if with_minimap:
@@ -521,6 +536,9 @@ def _node_detail(cols: int, rows: int, *, with_minimap: bool = False) -> Screen:
             ("key", highlighted_hash(_HUB_KEY, 1)),
             ("heard", Text("5m ago")),
             ("packets", Text("42")),
+            # The relays that really carried this node in, the busiest first. It is the one
+            # row of the block that wraps, so the specimen shows the hanging value lane.
+            ("via", _node_detail_via()),
         ],
         tabs=[_Tab("Info", "info"), _Tab("Routes", "routes")],
         minimap=minimap,

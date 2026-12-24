@@ -74,6 +74,13 @@ _HOP_PENALTY = 0.35
 _MAX_SCENARIOS = 5
 _MAX_SCENARIO_HOPS = 5
 
+#: How many chains that our node really heard a scenario list can hold (refer to
+#: :meth:`MeshTopology.scenarios`). A busy node is heard on tens of chains that all leave
+#: it through the same repeater, so the rows must say different things. Each row after the
+#: first names a relay beside the target that no earlier row names, and this limit stops
+#: the block from pushing the ranked routes off a short screen.
+_HEARD_SCENARIOS = 3
+
 #: How close two outbound routes must score to be a tie, as a fraction of the higher score.
 #: In a tie, the outbound path that the user put first wins (refer to
 #: :meth:`MeshTopology.outbound_scenarios`). A strength is a noisy estimate, so a small
@@ -374,6 +381,22 @@ class HeardRoute:
 
 
 @dataclass(slots=True)
+class HeardRelay:
+    """One relay that really carried the packets of another node to our node.
+
+    Attributes:
+        node: The canonical id of the relay, the node that stood beside the origin on a
+            chain that reached us.
+        copies: How many stored packets of that origin came in through it.
+        when: When the last of them arrived.
+    """
+
+    node: str
+    copies: int = 0
+    when: datetime | None = None
+
+
+@dataclass(slots=True)
 class PathScenario:
     """One candidate outbound route to a target, ready for a trace.
 
@@ -663,6 +686,43 @@ class MeshTopology:
         return sorted(
             folded.values(),
             key=lambda r: (r.when is not None, r.when or self._now, r.copies),
+            reverse=True,
+        )
+
+    def heard_relays(self, origin: str) -> list[HeardRelay]:
+        """The relays beside ``origin`` that really carried its packets to us, busiest first.
+
+        One entry for each node that stood next to ``origin`` on a chain that reached us,
+        with the packets that came in that way and when the last one did. This is the
+        answer to "which repeater brings this node in", and it is the one answer that a
+        list of routes cannot give: a node can be heard on tens of chains that all leave
+        it through the same repeater, so no list of five routes names each relay.
+
+        The chains are the folded ones (refer to :meth:`heard_routes`), so a relay that
+        the graph later widened from a short hash counts once.
+
+        Args:
+            origin: The canonical id of the node that sent the packets.
+
+        Returns:
+            The relays, the busiest first, then the most recent. A node that we only ever
+            heard direct has none.
+        """
+        tally: dict[str, HeardRelay] = {}
+        for route in self.heard_routes(origin):
+            if not route.hops:
+                continue
+            relay = route.hops[-1]
+            entry = tally.get(relay)
+            if entry is None:
+                tally[relay] = HeardRelay(node=relay, copies=route.copies, when=route.when)
+                continue
+            entry.copies += route.copies
+            if route.when is not None and (entry.when is None or route.when > entry.when):
+                entry.when = route.when
+        return sorted(
+            tally.values(),
+            key=lambda r: (r.copies, r.when is not None, r.when or self._now),
             reverse=True,
         )
 
@@ -1080,8 +1140,13 @@ class MeshTopology:
            route do we take now" for having carried one packet. What this family adds is
            the chain that no ranking would propose. The newest such chain is **pinned**,
            whatever its score and however many hops it has, because
-           :data:`_MAX_SCENARIO_HOPS` bounds a search that this family does not do. The
-           older chains compete with the ranked routes, under the same cap as they have.
+           :data:`_MAX_SCENARIO_HOPS` bounds a search that this family does not do. Each
+           chain after it must leave the target through a relay that no earlier row names,
+           and :data:`_HEARD_SCENARIOS` bounds how many such chains there are. A busy node
+           is heard on tens of chains that all leave it through the same repeater, and they
+           say one thing, not ten. The relay that no other row names is the fact that the
+           reader can read nowhere else. These rows are added to the ranked routes, never
+           put in their place.
 
         Each scenario stores only an outbound leg. The return is always those hops in
         mirror order, so there is nothing to rank there. But :meth:`PathScenario.spec`
@@ -1150,27 +1215,42 @@ class MeshTopology:
         # better answer to it for having carried one packet. What this family adds is the
         # chain that no ranking would ever propose. The newest such chain is pinned and
         # keeps no hop cap, because _MAX_SCENARIO_HOPS bounds the search of the family
-        # above, and this family does no search. The older ones compete under that cap.
+        # above, and this family does no search. Each chain after it must name a relay
+        # beside the target that no earlier row names, under that cap.
         heard: list[PathScenario] = []
+        relays: set[str] = set()
         for route in self.heard_routes(target):
             pin = not heard
+            relay = route.hops[-1] if route.hops else ""
+            # A chain that leaves the target through a relay that a row already names adds
+            # nothing. The newest chain is the exception: it is the row that says what the
+            # mesh did last, whichever relay carried it.
+            if not pin and relay in relays:
+                continue
             before = len(out)
             add("heard path", route.hops, "heard", capped=not pin, heard_at=route.when)
-            if pin and len(out) > before:
-                heard = [out.pop()]
+            relays.add(relay)
+            if len(out) > before:
+                heard.append(out.pop())
+            if len(heard) >= _HEARD_SCENARIOS:
+                break
 
         # Rank the observed evidence, but keep the device route pinned at the top. It is
         # the reference point for the comparison of each alternative. The outbound routes
         # go in front of a device route that starts on a path the user did not name. The
-        # newest heard route follows them: it is the one row that states what happened,
-        # and each row under it states what the evidence can support.
+        # heard block follows them: those rows state what happened, and each row under
+        # them states what the evidence can support.
         rest = sorted(out, key=lambda s: (-s.score, len(s.hops)))
         starts_outbound = bool(device) and any(
             device[0].hops[: len(path)] == path for path in outbound
         )
         head = device + first if (starts_outbound or not first) else first + device
+        # The heard rows after the first are added to the ranked routes, never put in
+        # their place. A record of what the mesh did does not cost the reader a route that
+        # the evidence proposes.
+        extra = max(len(heard) - 1, 0)
         head = head + heard
-        return (head + rest)[: max(_MAX_SCENARIOS, len(head))]
+        return (head + rest)[: max(_MAX_SCENARIOS, len(head) - extra) + extra]
 
     def outbound_scenarios(
         self,
