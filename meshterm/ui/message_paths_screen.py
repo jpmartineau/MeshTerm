@@ -619,8 +619,8 @@ class MessagePathsScreen(Screen):
         """Draw each different path from the origin to our node, the selected path white over grey.
 
         The shared route-graph widget does the layout: a flow of paths from left to right
-        that go apart and come together, with each route on its own graph lane and each
-        relay drawn one time. This method only maps each different path to a
+        that go apart and come together, with each relay drawn one time and the routes in
+        the order that crosses least. This method only maps each different path to a
         :class:`~meshterm.ui.pathgraph.PathLayer` (the selected path white on top, the
         other paths grey below it). Then it gives the widget the shared route-graph
         callbacks (:func:`~meshterm.ui.widgets.route_graph_style`). These callbacks name
@@ -628,17 +628,17 @@ class MessagePathsScreen(Screen):
         relay with the first byte of its hash in the hue of the node.
 
         The order in which the paths were first heard sets the layout rank (the first path
-        heard is always the spine). The Routes tab of the node detail sets the rank by the
-        order of the evidence in the same way. Thus the shape of the graph does not move
-        while ↑ and ↓ move through the arrivals. Only the emphasis (which graph lane is
-        white and on top) follows the selection.
+        heard is always the strongest, so it bends least). The Routes tab of the node
+        detail sets the rank by the order of the evidence in the same way. Thus the shape
+        of the graph does not move while ↑ and ↓ move through the arrivals. Only the
+        emphasis (which path is white and on top) follows the selection.
 
         Args:
             width: The width of the canvas in cells.
             max_rows: The maximum number of rows for the graph. This is what the budget of
                 the dialog leaves after the quote, the captions of the graph, and the
                 minimum lines of the list. A graph with more graph lanes than that
-                compresses the pitch of its graph lanes to fit.
+                puts its graph lanes nearer to each other to fit.
         """
         selected = self._arrivals[self._index].hops
         paths = self._paths()

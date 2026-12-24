@@ -95,6 +95,25 @@ version.
   on a name is unchanged, and so is the chip that is nothing but the star, which is your own
   end of a route.
 
+- **A route graph now draws its paths with far fewer crossings.** A route graph shows each
+  path between two nodes as a line through the repeaters that carried it. MeshTerm draws
+  one on the Routes tab of the node page, on Message paths, in the packet viewer, and on a
+  record of the trophy case. On a node with many routes, the lines crossed each other again
+  and again, and a line often ran through a repeater that its path did not use. A path was
+  then hard to follow from one end to the other.
+
+  MeshTerm now looks for the order of the paths, from top to bottom, that makes the lines
+  cross least. A repeater is free to sit higher, lower, more to the left, or more to the
+  right when that gives the lines room. A line that passes a repeater of another path goes
+  around it, and it holds a place of its own beside that repeater to do so. No path must be
+  a straight line across the middle, but the path with the best evidence still bends least.
+  On the route graphs of one real mesh, approximately three crossings in four are gone.
+
+  A graph on a small screen keeps the same order and puts its lines nearer to each other,
+  so it also fits the two handhelds. Only on the smallest screens can a line still touch a
+  repeater that it passes. And the graph still does not move when you select another route:
+  only the colours change.
+
 ### Fixed
 
 - **A node named with a symbol no longer pushes a name off the route graph.** The route

@@ -250,7 +250,9 @@ and in quoted text.
 | column | A vertical part of a table | |
 | lane | An aligned column in the rows of a list (`Lane`) | |
 | F-key lane | The row of F-key chips at the bottom of a handheld screen | |
-| graph lane | The horizontal track of one route in the route graph. In `pathgraph.py`, which has only this meaning, "lane" alone is permitted | |
+| graph lane | One horizontal line of places in the route graph. Each marker and each track point is on a graph lane. In `pathgraph.py` and `pathlayout.py`, which have only this meaning, "lane" alone is permitted | |
+| graph column | The markers and the track points at one horizontal position of the route graph. In `pathgraph.py` and `pathlayout.py`, "column" alone is permitted | |
+| track point | A place that a long line of the route graph holds in a graph column that it crosses but where its route visits no node. The line bends around the markers of that column through it | waypoint |
 | marker | The glyph of a node on the map or on the route graph | |
 | raster | The rendered picture of the map, before MeshTerm draws it in the frame | frame (for this) |
 | legend | The list of node types and their glyphs under a graph or a map | key (for this) |

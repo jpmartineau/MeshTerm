@@ -189,7 +189,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 #: and whether it can keep the empty canvas row that its top space leaves. The PicoCalc has
 #: neither (JP, 2026-08-09), and both rows go to the graph instead. The caption explains a
 #: picture that the white line and the ``you`` star already make clear. The end padding of
-#: the renderer (:data:`~meshterm.ui.pathgraph._GRAPH_END_DOTS`, two cells) keeps a full
+#: the renderer (:data:`~meshterm.ui.pathlayout.GRAPH_END_DOTS`, two cells) keeps a full
 #: cell of empty space above the label of the top graph lane, and nothing ever draws into it.
 #: This value follows the same signal for economy of rows as the space of the tab strip
 #: (:func:`~meshterm.ui.widgets.tab_air`). It is bound at platform-switch time, like each
@@ -267,7 +267,7 @@ _VIA_RELAYS = 3
 #: rule of the whole app). The size is the widest label of the block ("packets").
 _LABEL_LANE = 9
 
-#: The edge colour of the selected route (white, the spine) over the grey of the
+#: The edge colour of the selected route (white) over the grey of the
 #: alternatives, and the grey of the label of a node that is on no part of the selected
 #: route. One grey is used for both. Thus the line of a relay that is not on the route, and
 #: its name, show the same dim "not this route".
@@ -426,7 +426,7 @@ class _Cluster:
 class _RoutesView:
     """The selectable routes of the Routes tab and the shared draw callbacks, or a note.
 
-    The routes are drawn as one graph (the spine with the best evidence, and the
+    The routes are drawn as one graph (the route with the best evidence, and the
     alternatives). The live selection of the screen sets which route is white, and which
     nodes keep the hue of their name and do not become grey. Thus the layers and the label
     colours are composed for each render, and they are not stored here.
@@ -1204,7 +1204,7 @@ class NodeDetailScreen(Screen):
         if self._stage_memo is not None and self._stage_memo[0] == stage_key:
             return self._stage_memo[1]
         # The order of the evidence sets the priority (route 0, the route with the best
-        # evidence, is always the spine). Thus the shape of the graph never moves when the
+        # evidence, is always the strongest). Thus the shape of the graph never moves when the
         # selection changes. Only the emphasis follows the selection: which route is white
         # and on top, and which nodes keep their hue.
         layers = [

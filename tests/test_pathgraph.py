@@ -7,24 +7,14 @@ The widget is the braille renderer for routes that diverge and converge.
 from __future__ import annotations
 
 import re
-from itertools import pairwise
-
-import pytest
 
 from meshterm.ui.pathgraph import (
-    _GRAPH_PAD_DOTS,
-    _LANE_PITCH_ROWS,
     _OCCURRENCE_SEP,
     DST_NODE,
     SRC_NODE,
     PathLayer,
-    _assign_lanes,
-    _balanced_x,
     _base_node,
-    _bypass_vias,
     _coalesce_prefixes,
-    _collapse,
-    _layout_lanes,
     _route,
     _split_revisits,
     render_path_graph,
@@ -33,6 +23,7 @@ from meshterm.ui.pathgraph import (
 from meshterm.ui.pathgraph import (
     _OFF_ROUTE as OFF_ROUTE,
 )
+from meshterm.ui.pathlayout import LANE_PITCH_ROWS
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -94,24 +85,24 @@ def test_emphasis_moves_the_highlight_not_the_layout() -> None:
     does not change.
     """
 
-    # A fan of two routes. The spine (priority) is fixed to route 0. Only the emphasis is
-    # different between the two renders. If emphasis changed the geometry (as a higher
-    # priority does), route 1 would take the centre lane when it becomes the highlight,
-    # and the markers would move.
+    # A fan of two routes. The priority is fixed, with route 0 the strongest. Only the
+    # emphasis is different between the two renders. If emphasis changed the geometry (as a
+    # higher priority does), route 1 would become the level line when it becomes the
+    # highlight, and the markers would move.
     def fan(emph: int):
         return [
             PathLayer(("aa",), WHITE if emph == 0 else GREY, 2, emphasis=1 if emph == 0 else 0),
             PathLayer(("bb",), WHITE if emph == 1 else GREY, 1, emphasis=1 if emph == 1 else 0),
         ]
 
-    lit_spine = _render(fan(0))
+    lit_best = _render(fan(0))
     lit_alt = _render(fan(1))
     # The geometry is the same. If you remove the colour, the two renders are the same picture.
-    assert _ANSI.sub("", "\n".join(lit_spine)) == _ANSI.sub("", "\n".join(lit_alt))
+    assert _ANSI.sub("", "\n".join(lit_best)) == _ANSI.sub("", "\n".join(lit_alt))
     # But the colouring changed: each render still lights one route white, and the renders
     # are different.
-    assert _sgr(WHITE) in "\n".join(lit_spine) and _sgr(WHITE) in "\n".join(lit_alt)
-    assert lit_spine != lit_alt
+    assert _sgr(WHITE) in "\n".join(lit_best) and _sgr(WHITE) in "\n".join(lit_alt)
+    assert lit_best != lit_alt
 
 
 def test_bidir_clusters_finds_knots_not_pairs() -> None:
@@ -133,16 +124,16 @@ def test_bidir_clusters_finds_knots_not_pairs() -> None:
     assert SRC_NODE not in groups[0] and DST_NODE not in groups[0]
 
 
-def test_emphasis_wins_a_shared_edge_over_a_higher_priority_spine() -> None:
-    """On a shared edge, emphasis beats a higher-priority spine.
+def test_emphasis_wins_a_shared_edge_over_a_higher_priority_route() -> None:
+    """On a shared edge, emphasis beats a route with a higher priority.
 
     A highlighted alternative paints its whole run, with the edge that it shares. It does
-    not stop at the edge where the spine would own the colour.
+    not stop at the edge where the stronger route would own the colour.
     """
     # Both routes leave SRC through the same first relay (aa), so they share the SRC-aa edge.
-    # The spine (priority 2, grey) would win that shared edge by priority. But the emphasised
-    # alternative (priority 1, white) must win it by draw rank, so that its highlight has no
-    # break.
+    # The stronger route (priority 2, grey) would win that shared edge by priority. But the
+    # emphasised alternative (priority 1, white) must win it by draw rank, so that its
+    # highlight has no break.
     layers = [
         PathLayer(("aa", "bb"), GREY, 2),
         PathLayer(("aa", "cc"), WHITE, 1, emphasis=1),
@@ -202,58 +193,39 @@ def test_revisited_hops_names_only_within_path_repeats() -> None:
     assert revisited_hops(()) == ()
 
 
-def test_revisited_path_folds_into_a_cycle_that_piles_its_relays() -> None:
-    """A folded revisit makes a cycle that the balanced rank cannot settle.
+def test_a_folded_revisit_draws_its_loop_with_one_marker_for_each_hop() -> None:
+    """A folded revisit makes a cycle, and the graph still seats each hop one time.
 
-    This test shows why the flag exists.
-
-    ``c1`` two times closes a loop over ``8e``/``da``/``ee``. The longest-path relaxation
-    ranks that cyclic edge set and never reaches a fixed point. Thus the members of the loop
-    are almost at the same place (one column of piled markers), and the relays outside the
-    loop are pressed against the two ends. This test pins the broken behaviour that the flag
-    avoids.
-
-    The thresholds are loose because the folded numbers are not stable. The relaxation
-    iterates an edge **set**. On an acyclic graph, it reaches the same fixed point in any
-    order. On this cycle, it stops where the sweep budget ended. Thus the column of the pile
-    changes with the hash seed of the interpreter. This is the jump from paint to paint that
-    the node order of first appearance exists to prevent. Each seed agrees on the shape that
-    the test asserts. If the revisit is split, the fixed point returns (refer to
-    :func:`test_allow_duplicate_nodes_keeps_x_strictly_rising_along_the_walk`).
+    ``c1`` two times closes a loop over ``8e``/``da``/``ee``. With no split, the layout
+    turns one edge of the loop around, so each hop keeps one marker in a column of its own
+    kind (no pile of markers in one place). The picture cannot show the order of the walk
+    there, and that is why the flag exists.
     """
     hops = ("7f", "c1", "8e", "da", "ee", "c1", "27")
-    seq = (SRC_NODE, *hops, DST_NODE)
-    ordered = list(dict.fromkeys(seq))
-    x = _balanced_x(ordered, set(pairwise(seq)))
-    # If the eight nodes were evenly spread, they would be 1/7 apart, and the four members of
-    # the loop would span three of those gaps. When the revisit is folded, the whole loop
-    # fits in one gap.
-    loop = [x[node] for node in ("c1", "8e", "da", "ee")]
-    assert max(loop) - min(loop) < 1 / 7
-    assert x["7f"] < 0.15 and x["27"] > 0.85  # its neighbours are pressed against the ends
+    plain = _ANSI.sub("", "\n".join(_render([PathLayer(hops, WHITE, 3)])))
+    for hop in set(hops):
+        assert plain.count(hop) == 1
+    assert plain.count("●") == len(set(hops))  # six markers, and none printed over another
 
 
-def test_allow_duplicate_nodes_keeps_x_strictly_rising_along_the_walk() -> None:
-    """If the revisit is split, the rank gets the fixed point again.
+def test_allow_duplicate_nodes_draws_the_walk_as_one_level_line() -> None:
+    """If the revisit is split, the walk has no cycle, and it draws straight across.
 
-    The ordering invariant of the widget also returns.
-
-    ``_balanced_x`` promises that the fraction rises strictly along each path, so edges
-    always run from left to right. A folded revisit breaks this promise. The cycle stops the
-    relaxation before it converges, and it can give a node a lower rank than the hop before
-    it. A split restores the promise. It also makes the layout the same from paint to paint.
+    Each visit has its own marker, and all the markers are on one row: a walk alone has
+    nothing to go around.
     """
     hops = ("7f", "c1", "8e", "da", "ee", "c1", "27")
-    [layer] = _split_revisits([PathLayer(hops, WHITE, 3)])
-    seq = (SRC_NODE, *layer.hops, DST_NODE)
-    ordered = list(dict.fromkeys(seq))
-    x = _balanced_x(ordered, set(pairwise(seq)))
-    walked = [x[node] for node in seq]
-    assert walked == sorted(walked) and len(set(walked)) == len(walked)
-    assert x[SRC_NODE] == 0.0 and x[DST_NODE] == 1.0
-    # A single walk with nothing else to balance against spreads exactly evenly from end to end.
-    gaps = [b - a for a, b in pairwise(walked)]
-    assert max(gaps) - min(gaps) < 1e-9
+    lines = render_path_graph(
+        [PathLayer(hops, WHITE, 3)],
+        60,
+        glyph_of=_glyph,
+        label_of=lambda _node: None,
+        label_rgb_of=lambda _node: WHITE,
+        allow_duplicate_nodes=True,
+    )
+    (row,) = _marker_rows(lines, "●")
+    assert _marker_rows(lines, "★") == [row]
+    assert _ANSI.sub("", lines[row]).count("●") == len(hops)  # seven markers for seven visits
 
 
 def test_allow_duplicate_nodes_spreads_a_revisited_path_evenly() -> None:
@@ -362,47 +334,81 @@ def _marker_rows(lines, glyph):  # noqa: ANN001, ANN202
     return sorted({i for i, ln in enumerate(plain) if glyph in ln})
 
 
-def test_even_lane_count_centres_the_endpoints() -> None:
-    """If the number of lanes is even, the endpoints are exactly midway between them.
+def _shapes(node: str) -> tuple[str, str]:
+    """A marker for each node that a test can find again: its own letter."""
+    if node in (SRC_NODE, DST_NODE):
+        return ("★", "#123456")
+    return (node[0].upper(), "#654321")
 
-    The endpoints are the origin and the destination.
 
-    Two separate routes with one relay each make two lanes: an upper lane and a lower lane.
-    The endpoints are on neither lane. The layout opens an extra padding row between the two
-    central lanes, so that the endpoints are on the exact centre row. They are not fixed to
-    the upper lane (where the discrete lane of the best path would put them), and they are
-    not one row away from the centre.
+def _render_shapes(layers, max_rows: int = 15):  # noqa: ANN001, ANN202
+    return render_path_graph(
+        layers,
+        60,
+        glyph_of=_shapes,
+        label_of=lambda _node: None,  # markers only, so no label row interferes
+        label_rgb_of=lambda _node: WHITE,
+        max_rows=max_rows,
+    )
+
+
+def test_two_routes_draw_on_two_lanes_a_full_pitch_apart() -> None:
+    """Two separate routes make two lanes, and the endpoints are on the lane of the best route.
+
+    The route with the highest priority bends least. Here it does not bend: the origin, its
+    relay, and our node share one row. The other route leaves that row and comes back.
     """
+    layers = [PathLayer(("aa",), WHITE, 4), PathLayer(("bb",), GREY, 2)]
+    lines = _render_shapes(layers)
+    (star,) = _marker_rows(lines, "★")  # the two endpoints share one row
+    (best,) = _marker_rows(lines, "A")
+    (other,) = _marker_rows(lines, "B")
+    assert star == best
+    assert abs(other - best) == LANE_PITCH_ROWS
+
+
+def test_three_routes_draw_on_three_lanes_with_equal_spacing() -> None:
+    """Three separate routes make three lanes, the same distance apart."""
     layers = [
-        PathLayer(("aa",), WHITE, 4),  # best -> upper lane
-        PathLayer(("bb",), GREY, 2),  # -> lower lane
+        PathLayer(("mm",), WHITE, 4),
+        PathLayer(("aa",), GREY, 2),
+        PathLayer(("bb",), GREY, 1),
     ]
-    lines = _render(layers, label_of=lambda _n: None)  # markers only, so no label rows interfere
-    (star,) = _marker_rows(lines, "★")  # both endpoints share the one centre row
-    top, bottom = _marker_rows(lines, "●")  # the two relays are on their own lanes
-    assert top < star < bottom  # centred between the lanes, not fixed to either
-    assert star - top == bottom - star  # exact integer centring, because of the extra pad row
-
-
-def test_odd_lane_count_seats_endpoints_on_the_straight_middle_lane() -> None:
-    """If the number of lanes is odd, the endpoints have a real middle lane.
-
-    The spine is straight.
-
-    Three separate routes with one relay each make three lanes with equal spacing. The relay
-    of the best path owns the centre lane. The origin and the destination share that centre
-    row (no bend, no extra pad row), and the row is midway between the two outer lanes.
-    """
-    layers = [
-        PathLayer(("mm",), WHITE, 4),  # best -> centre lane
-        PathLayer(("aa",), GREY, 2),  # -> a flanking lane
-        PathLayer(("bb",), GREY, 1),  # -> the other flanking lane
-    ]
-    lines = _render(layers, label_of=lambda _n: None)
+    lines = _render_shapes(layers)
     (star,) = _marker_rows(lines, "★")
-    top, mid, bottom = _marker_rows(lines, "●")  # three relays, one per lane
-    assert star == mid  # the endpoints are on the centre lane, the same row as the best relay
-    assert mid - top == bottom - mid  # equal lane spacing: no extra gap for an odd count
+    (best,) = _marker_rows(lines, "M")
+    rows = sorted([best, *_marker_rows(lines, "A"), *_marker_rows(lines, "B")])
+    assert star == best  # the best route is the level line through the endpoints
+    assert rows[1] - rows[0] == rows[2] - rows[1] == LANE_PITCH_ROWS
+
+
+def test_a_short_canvas_still_gives_each_relay_of_a_column_its_own_row() -> None:
+    """Five routes in eight rows: the lanes go on rows that are next to each other."""
+    layers = [PathLayer((name,), GREY, 5 - i) for i, name in enumerate("abcde")]
+    lines = _render_shapes(layers, max_rows=8)
+    assert len(lines) == 8
+    rows = [row for letter in "ABCDE" for row in _marker_rows(lines, letter)]
+    assert len(rows) == 5 and len(set(rows)) == 5
+
+
+def test_a_route_that_skips_a_relay_goes_around_its_marker() -> None:
+    """A shorter route next to ``aa → bb → cc`` that skips ``bb`` goes around the marker.
+
+    The shortcut crosses the column of ``bb`` on a row of its own. Thus the picture has a
+    line in that column on a second row, and the shortcut does not look like a walk
+    through ``bb``.
+    """
+    layers = [
+        PathLayer(("aa", "bb", "cc"), GREY, 4),
+        PathLayer(("aa", "cc"), GREY, 2),
+    ]
+    plain = [_ANSI.sub("", line) for line in _render_shapes(layers)]
+    (skipped,) = [i for i, line in enumerate(plain) if "B" in line]
+    column = plain[skipped].index("B")
+    around = [
+        i for i, line in enumerate(plain) if i != skipped and line[column : column + 1].strip()
+    ]
+    assert len(around) == 1  # one line passes the column of bb, on its own row
 
 
 def test_every_label_shows_on_a_busy_graph() -> None:
@@ -427,241 +433,12 @@ def test_every_label_shows_on_a_busy_graph() -> None:
         assert name in plain, f"{name} was dropped from the graph"
 
 
-def _packed_lanes(layers, width=60, max_rows=15):  # noqa: ANN001
-    """Run the lane pipeline through layout and compression, as ``render_path_graph`` does.
-
-    Returns ``(signed, columns, route_lanes)``. These are the packed signed lane of each
-    relay (``0`` on the best spine, ``<0`` above, ``>0`` below), the cell column of each
-    relay, and the number of lanes that the assignment for each path used before the
-    packing. Thus a test can assert that the packing made the lanes fewer. ``max_rows`` is
-    the budget against which the layout weighs detours. The default is large, the same as
-    the default of the renderer. Pass a small value to force the fold fallback.
-    """
-    drawn = _collapse(_coalesce_prefixes(layers))
-    seqs = [(SRC_NODE, *layer.hops, DST_NODE) for layer in drawn]
-    ordered: list[str] = []
-    seen: set[str] = set()
-    edges: set[tuple[str, str]] = set()
-    for seq in seqs:
-        for node in seq:
-            if node not in seen:
-                seen.add(node)
-                ordered.append(node)
-        edges.update(pairwise(seq))
-    xfrac = _balanced_x(ordered, edges)
-    best = max(range(len(drawn)), key=lambda j: drawn[j].priority)
-    owner: dict[str, int] = {}
-    for i in sorted(range(len(drawn)), key=lambda j: -drawn[j].priority):
-        for node in seqs[i]:
-            owner.setdefault(node, i)
-    route_lanes = max(_assign_lanes(drawn, seqs, owner, best).values()) + 1
-    span = width * 2 - 2 * _GRAPH_PAD_DOTS
-    col_of = lambda node: (_GRAPH_PAD_DOTS + round(xfrac[node] * span)) >> 1  # noqa: E731
-    signed = _layout_lanes(drawn, seqs, ordered, owner, best, col_of, max_rows, _LANE_PITCH_ROWS)
-    columns = {node: col_of(node) for node in signed}
-    return signed, columns, route_lanes
-
-
-def _lane_count(signed) -> int:  # noqa: ANN001
-    """The number of different rows that the packed lanes span (with the spine)."""
-    return max(signed.values()) - min(signed.values()) + 1
-
-
-def test_detour_nests_outside_its_sibling_when_rows_allow() -> None:
-    """A route that is a sibling with one more relay makes an arc outside the lane of the sibling.
-
-    ``cc`` adds a relay before ``bb``, and its sibling also converges through ``bb``. If
-    there are rows to spare, the detour nests. ``cc`` takes the lane just outside the lane of
-    ``bb`` on the same flank. Thus the straight run SRC → bb of the sibling does not go over
-    the marker of ``cc``, and the detour shows as the wider arc through ``cc`` that it is.
-    This is the real Lakeside shape: CDN-FENDALL1 → UpperSalaberry.
-    """
-    layers = [
-        PathLayer(("xx",), WHITE, 3),  # best spine: SRC -> xx -> DST
-        PathLayer(("bb",), GREY, 2),  # sibling:    SRC -> bb -> DST
-        PathLayer(("cc", "bb"), GREY, 2),  # detour:     SRC -> cc -> bb -> DST
-    ]
-    signed, _columns, _route_lanes = _packed_lanes(layers)
-    assert signed["xx"] == 0  # the best route holds the spine
-    assert abs(signed["bb"]) == 1  # the sibling takes the first flank row
-    assert signed["cc"] == 2 * signed["bb"]  # cc one lane outside bb, same flank
-    assert _lane_count(signed) == 3
-
-
-def test_detour_folds_onto_its_siblings_lane_when_rows_are_tight() -> None:
-    """The layout gives up the nested lane only when the rows are not enough for it.
-
-    Here ``cc`` uses the lane of ``bb``. The same Lakeside shape, with a row budget that is
-    too short for the nested third lane, falls back to the picture with one lane. ``cc``
-    changes to the lane of ``bb``, as a waypoint through which the branch dips. The band
-    stays two lanes tall. This is the last resort, not the default.
-    """
-    layers = [
-        PathLayer(("xx",), WHITE, 3),
-        PathLayer(("bb",), GREY, 2),
-        PathLayer(("cc", "bb"), GREY, 2),
-    ]
-    signed, _columns, _route_lanes = _packed_lanes(layers, max_rows=8)
-    assert signed["cc"] == signed["bb"]  # folded: cc is on the lane of bb
-    assert _lane_count(signed) == 2
-
-
-def test_disjoint_routes_are_never_folded() -> None:
-    """Routes that share no convergence relay each keep their own lane. A fold is targeted."""
-    layers = [
-        PathLayer(("xx",), WHITE, 3),
-        PathLayer(("aa",), GREY, 2),
-        PathLayer(("bb",), GREY, 2),
-    ]
-    signed, _columns, _route_lanes = _packed_lanes(layers, max_rows=8)
-    assert _lane_count(signed) == 3  # also at a tight budget, separate routes do not merge
-    assert signed["aa"] == -signed["bb"]  # one flank each, balanced around the spine
-
-
-def test_two_detours_sharing_a_column_nest_at_distinct_depths() -> None:
-    """Two siblings that add a relay at the same column stack outward, and never use one cell.
-
-    ``cc`` and ``dd`` are each one hop from the origin and feed the same ``bb``, so they
-    share a column. If there is room to spare, they nest in different rows outside the lane
-    of ``bb`` on its flank. Markers never overprint.
-    """
-    layers = [
-        PathLayer(("xx",), WHITE, 3),
-        PathLayer(("bb",), GREY, 2),
-        PathLayer(("cc", "bb"), GREY, 2),
-        PathLayer(("dd", "bb"), GREY, 1),
-    ]
-    signed, columns, _route_lanes = _packed_lanes(layers)
-    assert columns["cc"] == columns["dd"]  # the two added relays do share a column
-    assert signed["cc"] != signed["dd"]  # so they hold different rows, with no overprint
-    for n in ("cc", "dd"):
-        assert signed[n] * signed["bb"] > 0 and abs(signed[n]) > abs(signed["bb"])
-
-
-def test_two_detours_sharing_a_column_do_not_overprint_when_folded() -> None:
-    """With a tight budget, the fold still does not stack two markers in one cell.
-
-    If both ``cc`` and ``dd`` fold onto the lane of ``bb``, they overprint their shared
-    column. Thus a maximum of one folds. The other keeps a row of its own, and the two stay on
-    different lanes.
-    """
-    layers = [
-        PathLayer(("xx",), WHITE, 3),
-        PathLayer(("bb",), GREY, 2),
-        PathLayer(("cc", "bb"), GREY, 2),
-        PathLayer(("dd", "bb"), GREY, 1),
-    ]
-    signed, columns, _route_lanes = _packed_lanes(layers, max_rows=8)
-    assert columns["cc"] == columns["dd"]
-    assert signed["cc"] != signed["dd"]  # never stacked into one cell, with any budget
-    assert _lane_count(signed) == 3
-
-
-def test_routes_pack_onto_shared_flanks_when_their_columns_differ() -> None:
-    """Routes that diverge at different columns share a flank lane, so the band packs tight.
-
-    There are four routes: a best spine with three relays, and three alternatives. Each
-    alternative swaps a different relay of the spine (a different column). If each route has
-    a lane of full width, the picture is four lanes deep. But at no column are there more
-    than two nodes. Thus the packing puts the routes on the spine and one row above and one
-    row below: three lanes, not four. This is the SUTTON-680M shape (five routes, a maximum
-    of two nodes in each column) drawn small.
-    """
-    layers = [
-        PathLayer(("aa", "bb", "cc"), WHITE, 4),  # spine
-        PathLayer(("xx", "bb", "cc"), GREY, 2),  # swaps the first relay  (col of aa)
-        PathLayer(("aa", "yy", "cc"), GREY, 2),  # swaps the middle relay (col of bb)
-        PathLayer(("aa", "bb", "zz"), GREY, 2),  # swaps the last relay   (col of cc)
-    ]
-    signed, columns, route_lanes = _packed_lanes(layers)
-    assert route_lanes == 4  # one lane for each route before the packing
-    assert _lane_count(signed) == 3  # packed to the spine and one flank on each side
-    assert signed["aa"] == signed["bb"] == signed["cc"] == 0  # best is on the straight spine
-    assert all(signed[n] != 0 for n in ("xx", "yy", "zz"))  # alternatives leave the spine
-    # Two alternatives on one flank must be in different columns (no overprint).
-    for lane in {signed["xx"], signed["yy"], signed["zz"]}:
-        on_lane = [n for n in ("xx", "yy", "zz") if signed[n] == lane]
-        assert len({columns[n] for n in on_lane}) == len(on_lane)
-
-
-def test_routes_stacking_in_one_column_keep_separate_lanes() -> None:
-    """The packing does not put routes that share a column on one row.
-
-    Three alternatives all diverge through the same column after the origin, so three nodes
-    are stacked there. The packing cannot reduce this, because the column needs a different
-    row for each node. Thus the spine and the three stacked alternatives keep their own
-    lanes. This is the real minimum.
-    """
-    layers = [
-        PathLayer(("aa", "zz"), WHITE, 4),  # spine relay aa, then shared zz near us
-        PathLayer(("bb", "zz"), GREY, 3),  # bb shares the column of aa
-        PathLayer(("cc", "zz"), GREY, 2),  # cc shares the column of aa
-        PathLayer(("dd", "zz"), GREY, 1),  # dd shares the column of aa
-    ]
-    signed, columns, _route_lanes = _packed_lanes(layers)
-    diverging = ("aa", "bb", "cc", "dd")
-    assert len({columns[n] for n in diverging}) == 1  # they are all stacked in one column
-    assert len({signed[n] for n in diverging}) == 4  # so each keeps a row of its own
-
-
-def test_balancing_splits_same_column_pairs_across_both_flanks() -> None:
-    """Two routes that share a column split above and below, so their flank is not deep.
-
-    The best spine goes through two relays, ``c1`` and ``c2``. Two alternatives swap ``c1``
-    for a relay of their own (``x1`` and ``y1``, both in the column of ``c1``). Two more
-    swap ``c2`` (``x2`` and ``y2``, both in the column of ``c2``). If only the jog order
-    seats them, each pair is on the same flank. One column is two deep above the spine, and
-    the other column is two deep below it. This is a band of five lanes. If the flanks are
-    balanced, each pair splits across the spine. Thus each column has one node above and one
-    node below, and the band is the spine and one row on each side: three lanes. This is the
-    7bc505 shape drawn tight. The pack with only a straight spine did not give this gain.
-    """
-    layers = [
-        PathLayer(("c1", "c2"), WHITE, 4),  # spine: SRC -> c1 -> c2 -> us
-        PathLayer(("x1", "c2"), GREY, 2),  # swaps c1 -> x1 (x1 in c1's column)
-        PathLayer(("y1", "c2"), GREY, 2),  # swaps c1 -> y1 (shares x1's column)
-        PathLayer(("c1", "x2"), GREY, 2),  # swaps c2 -> x2 (x2 in c2's column)
-        PathLayer(("c1", "y2"), GREY, 2),  # swaps c2 -> y2 (shares x2's column)
-    ]
-    signed, columns, route_lanes = _packed_lanes(layers)
-    assert route_lanes == 5  # five lanes of full width before the packing
-    assert _lane_count(signed) == 3  # balanced to the spine and one flank on each side
-    assert signed["c1"] == signed["c2"] == 0  # spine relays stay on the straight centre
-    for a, b in (("x1", "y1"), ("x2", "y2")):
-        assert columns[a] == columns[b]  # each pair does share a column
-        assert signed[a] == -signed[b]  # so the balancer seats one above and one below
-
-
-def test_balancing_never_draws_a_taller_band_than_the_jog_order() -> None:
-    """A column that has three stacked nodes does not get more height for symmetry.
-
-    ``ee``, ``ff``, and ``gg`` are all in one column (three parallel detours from ``bf``).
-    Thus one flank is two deep, with any colouring. If the opposite flank is filled to match
-    it, the picture is centred but needs one more row. The balancer does not do this. It
-    never draws a band that is taller than the band that the jog order gives. Thus the stack
-    of three packs as two up and one down (four lanes), not two up and two down (five). This
-    is the c5ba shape. The ceiling protects it.
-    """
-    layers = [
-        PathLayer(("bf", "tt"), WHITE, 4),  # spine: SRC -> bf -> tt -> us
-        PathLayer(("bf", "ee", "dd"), GREY, 2),  # ee in the mid column, on to dd
-        PathLayer(("bf", "ee", "ww"), GREY, 2),  # reuses ee, on to ww
-        PathLayer(("bf", "ff", "dd"), GREY, 2),  # ff shares ee's column, rejoins dd
-        PathLayer(("bf", "gg", "ww"), GREY, 2),  # gg shares ee's column, rejoins ww
-    ]
-    signed, columns, _route_lanes = _packed_lanes(layers)
-    mid = ("ee", "ff", "gg")
-    assert len({columns[n] for n in mid}) == 1  # the three detours do stack in one column
-    assert len({signed[n] for n in mid}) == 3  # each holds a different row, the real minimum
-    assert _lane_count(signed) == 4  # spine, two up and one down, not extended to a symmetric five
-
-
 def test_edge_pinned_relay_labels_are_not_dropped() -> None:
-    """A relay that the balanced rank puts near the edge of the canvas still shows its whole name.
+    """A relay in a column near the edge of the canvas still shows its whole name.
 
-    A long chain on ``cc`` pushes its balanced rank hard against the origin. It also pushes
-    the shared ``bb`` hard against us. Thus both are near an edge, where a centred long label
-    goes over the edge of the canvas. These anchors must slide inward, as the anchor of an
+    A long chain after ``cc`` puts it in the column next to the origin. It also puts the
+    shared ``bb`` in the column next to us. Thus both are near an edge, where a centred long
+    label goes over the edge of the canvas. These anchors must slide inward, as the anchor of an
     endpoint does. They must not place nothing and leave the marker with no label and no
     warning.
     """
@@ -677,109 +454,21 @@ def test_edge_pinned_relay_labels_are_not_dropped() -> None:
         assert name in plain, f"{name} was dropped near a canvas edge"
 
 
-def _vias_for(layers, width=60, max_rows=15):  # noqa: ANN001
-    """Run the pipeline before the render through the bypass pass, as ``render_path_graph`` does.
-
-    Returns ``(vias, signed)``. ``vias`` is the bypass via map, with an unordered edge pair as
-    the key. Each entry is ``[(skipped node, via signed lane), …]``. ``signed`` is the packed
-    signed lane of each relay. Thus a test can assert where a via is, in relation to the
-    seated nodes.
-    """
-    drawn = _collapse(_coalesce_prefixes(layers))
-    seqs = [(SRC_NODE, *layer.hops, DST_NODE) for layer in drawn]
-    ordered: list[str] = []
-    seen: set[str] = set()
-    edges: set[tuple[str, str]] = set()
-    for seq in seqs:
-        for node in seq:
-            if node not in seen:
-                seen.add(node)
-                ordered.append(node)
-        edges.update(pairwise(seq))
-    xfrac = _balanced_x(ordered, edges)
-    best = max(range(len(drawn)), key=lambda j: drawn[j].priority)
-    owner: dict[str, int] = {}
-    for i in sorted(range(len(drawn)), key=lambda j: -drawn[j].priority):
-        for node in seqs[i]:
-            owner.setdefault(node, i)
-    span = width * 2 - 2 * _GRAPH_PAD_DOTS
-    col_of = lambda node: (_GRAPH_PAD_DOTS + round(xfrac[node] * span)) >> 1  # noqa: E731
-    signed = _layout_lanes(drawn, seqs, ordered, owner, best, col_of, max_rows, _LANE_PITCH_ROWS)
-    bidir = {frozenset((u, v)) for (u, v) in edges if (v, u) in edges}
-    vias = _bypass_vias(seqs, bidir, signed, col_of, max_rows, _LANE_PITCH_ROWS)
-    return vias, signed
-
-
-def test_subset_route_bypasses_the_relay_it_skips() -> None:
-    """For routes ABCD and ACD, the skip edge arcs around the relay that it skips.
-
-    The arc goes through a free flank lane.
-
-    The spine goes SRC → c1 → c2 → us, with a balanced flank on each side. Thus the endpoints
-    are on the lane of the spine, and the edge SRC → c2 of the subset route is a level run
-    straight through the marker of ``c1``. This is the Furthur → Hilltop-Repeater shape. There
-    the selected route lit the run of the spine through C14903, which the route never uses.
-    The edge must bend around ``c1`` through a virtual waypoint in its column. It must use the
-    flank that ``x1`` does not occupy, because ``x1`` shares the column of ``c1`` and its
-    lane there is taken.
-    """
-    layers = [
-        PathLayer(("c1", "c2"), WHITE, 4),  # spine: SRC -> c1 -> c2 -> us
-        PathLayer(("x1", "c2"), GREY, 3),  # swaps c1 (x1 shares the column of c1, one flank)
-        PathLayer(("c1", "y2"), GREY, 2),  # swaps c2 (the other flank, so the spine stays centred)
-        PathLayer(("c2",), GREY, 1),  # the subset: skips c1, uses c2
-    ]
-    vias, signed = _vias_for(layers)
-    [(skipped, lane)] = vias[frozenset((SRC_NODE, "c2"))]
-    assert skipped == "c1"  # the bypass protects only the relay that the route skips
-    assert lane == -signed["x1"]  # x1 holds one flank there, so the via takes the other
-
-
-def test_bypass_opens_a_lane_when_the_rows_afford_it() -> None:
-    """If there is no flank to use, the bypass opens one. The band grows and the arc uses it."""
-    layers = [
-        PathLayer(("aa", "bb", "cc"), WHITE, 4),  # the whole graph on one straight lane
-        PathLayer(("aa", "cc"), GREY, 2),  # the shortcut that skips bb
-    ]
-    vias, _signed = _vias_for(layers)
-    [(skipped, lane)] = vias[frozenset(("aa", "cc"))]
-    assert skipped == "bb"
-    assert lane == -1  # a new lane next to the spine, above it when the choice is equal
-    # The render does open it: the endpoints leave the row of the relays for the band centre.
-    lines = _render(layers, label_of=lambda _n: None)
-    (star,) = _marker_rows(lines, "★")
-    (relay_row,) = _marker_rows(lines, "●")  # all three relays are still level on the spine
-    assert star < relay_row  # the endpoints are between the opened bypass lane and the spine
-
-
-def test_bypass_gives_up_when_the_rows_cannot_afford_a_lane() -> None:
-    """If there is no free lane and no spare height, the level pass-over stays.
-
-    The band does not grow.
-    """
-    layers = [
-        PathLayer(("aa", "bb", "cc"), WHITE, 4),
-        PathLayer(("aa", "cc"), GREY, 2),
-    ]
-    vias, _signed = _vias_for(layers, max_rows=5)  # too short for a second lane at full pitch
-    assert vias == {}
-
-
-def test_route_threads_bypass_vias_level_at_each_peak() -> None:
-    """A bent edge leaves level, is level at its peak on its via, and arrives level.
+def test_route_goes_level_through_each_track_point() -> None:
+    """A long edge leaves level, is level at its track point, and arrives level.
 
     It has no corners.
     """
     pts = _route("u", "v", {"u": (0, 9), "v": (80, 9)}, bidir=False, vias=[(40, 1)])
     assert pts[0] == (0, 9) and pts[-1] == (80, 9)  # the markers are still the anchors of the ends
-    assert (40, 1) in pts  # the via is an anchor that the edge does go through
+    assert (40, 1) in pts  # the track point is an anchor that the edge does go through
     near_peak = [y for x, y in pts if 36 <= x <= 44]
     assert near_peak and all(y <= 2.0 for y in near_peak)  # level over the skipped marker
     assert pts[0][1] == pts[1][1] and pts[-1][1] == pts[-2][1]  # level at both ends
 
 
-def test_bypass_render_keeps_every_label() -> None:
-    """The arcs that a bypass adds never push a name off the canvas."""
+def test_a_route_around_a_relay_keeps_every_label() -> None:
+    """The lines that go around a skipped relay never push a name off the canvas."""
     names = {"c1": "C14903", "c2": "Cartier", "x1": "Poly", "y2": "Upper"}
     layers = [
         PathLayer(("c1", "c2"), GREY, 4),
@@ -826,31 +515,6 @@ def test_route_orients_left_to_right() -> None:
 def test_route_bidirectional_is_a_single_straight_segment() -> None:
     """A two-way pair is the only straight (almost vertical) edge. It is never a trapezium."""
     assert _route("u", "v", {"u": (20, 1), "v": (24, 30)}, bidir=True) == [(20, 1), (24, 30)]
-
-
-def test_bidir_pair_does_not_jam_a_sibling_relay_against_the_origin() -> None:
-    """The 2-cycle of a pair in both directions must not raise the rank and push another relay left.
-
-    ``aa`` and ``bb`` are walked in both directions (the pair that draws vertical). ``cc`` is
-    a plain relay one hop from the origin that feeds ``bb``. If the rank uses the raw edge
-    set, the cycle drives ``cc`` toward ``0``. If the pair is collapsed, ``cc`` stays at its
-    natural place, one third of the way across. The pair shares one x (they draw as one
-    vertical line).
-    """
-    layers = [
-        PathLayer(("bb",), WHITE, 3),
-        PathLayer(("aa", "bb"), GREY, 2),
-        PathLayer(("bb", "aa"), GREY, 2),  # the reverse, which makes aa<->bb a 2-cycle
-        PathLayer(("cc", "bb"), GREY, 1),
-    ]
-    seqs = [(SRC_NODE, *layer.hops, DST_NODE) for layer in layers]
-    ordered = list(dict.fromkeys(n for seq in seqs for n in seq))
-    edges = {pair for seq in seqs for pair in pairwise(seq)}
-    x = _balanced_x(ordered, edges)
-    assert x[SRC_NODE] == 0.0 and x[DST_NODE] == 1.0
-    assert x["cc"] == pytest.approx(1 / 3)  # its natural place, not pushed toward 0
-    assert x["aa"] == x["bb"]  # the pair shares one x, so it draws as one vertical line
-    assert x["cc"] < x["aa"]  # and it is still left of the pair that it feeds
 
 
 def test_labels_ellipsize_only_when_wider_than_the_canvas() -> None:
