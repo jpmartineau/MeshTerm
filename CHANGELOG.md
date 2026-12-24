@@ -73,6 +73,21 @@ version.
   the sign keeps the amber it has everywhere else in the app, on the dark fill of the chip,
   so it reads as the yellow-on-dark warning sign you know. Picking the message turns the
   words white and leaves the sign as it is.
+- **A node that never said what kind it is now shows a ring in the lists.** A node states
+  its kind in an advert: a companion, a repeater, a room server, or a sensor. A node you
+  only overheard has never said, and a node you kept from a sweep may not have said since.
+  Every list drew those as the filled dot of a companion, which is a claim nothing made. On
+  one test radio that was 68 nodes out of 107. The Contacts list, the Hash widths page,
+  Clock drift, the sweep, the watchtower, and the header of a node page now show the grey
+  `○` of an unidentified node there. It is the same answer the command line already
+  printed for the same row.
+
+  The drawings keep the dot. On a route graph, on the fan of the mesh walk, on the map, and
+  on the area plot of a record, a node is one cell with its name in a label beside it, and
+  the ring already means a node the drawing cannot name at all. A node whose name is on the
+  screen must not take the mark that says it has none, so a missing kind leaves the plain
+  `●` there.
+
 - **A name chip that opens on a mark sits a little tighter.** Our own star, the padlock of
   a locked contact, and the stamp of an archived one all stand in front of the name on the
   chip. Each of those marks carries space of its own, so the pad in front of it read as a

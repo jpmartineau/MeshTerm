@@ -500,7 +500,15 @@ the colophon, and the live `{version}` placeholders are in
   2026-10-14; they were pink, violet, white, orange): the shape is the type. Each keeps its
   own `type.*` style so one can regain a colour in one place. `○` keeps `node.unknown`
   grey, which says "unidentified". On the map a crowd in one cell no longer glows — a white
-  marker has nowhere brighter to go, and JP chose to drop the signal.
+  marker has nowhere brighter to go, and JP chose to drop the signal. **An absent type
+  resolves by surface, and never by one table lookup** (JP, 2026-12-23): a **list**
+  (`widgets.node_glyph` — Contacts, Hash widths, Clock drift, the sweep, the watchtower, the
+  node page header, the packet viewer's `from` row) spends its mark column on the type
+  alone, since the name has a column of its own, so a type no advert reported is the `○`
+  the CLI also prints; a **drawing** (`widgets.graph_glyph` — the route graph everywhere it
+  is drawn, the mesh walk's fan, the map, a record's area plot) gives one cell to the whole
+  node and has already spent the `○` on *this one has no name*, so a node it just named
+  keeps the plain `●`. One ring per surface, one meaning each.
 - **Our `★` is white, everywhere** (JP, 2026-10-14): map, routes, lists, legends, chat.
   `marks.SELF_MARK` carries the theme name `you` — the white of our name — so the console
   picks its own white, and a raster resolves it through `mark_rgb`. It was the map's

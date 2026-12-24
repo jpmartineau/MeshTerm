@@ -297,6 +297,44 @@ def test_route_graph_source_label_takes_its_resolved_keys_hue() -> None:
     assert rgb_unknown(SRC_NODE) == (162, 162, 162)  # an origin that cannot be resolved stays muted
 
 
+def test_a_drawing_keeps_the_dot_where_a_list_rings_for_a_missing_type() -> None:
+    """A node with no reported type: the plain ● in a drawing, the ○ ring in a list.
+
+    The two cells answer different questions. In a list the name has a column of its own,
+    so the mark says only what kind of node it is, and the ring is honest where no advert
+    said. A drawing has one cell for the node, and it already spends the ring on a node it
+    cannot place at all. So the ring there would deny the name beside it (JP, 2026-12-23).
+    """
+    from meshterm.ui.marks import NODE_MARK, REPEATER_MARK, UNKNOWN_MARK
+    from meshterm.ui.widgets import NODE_TYPE_REPEATER, graph_glyph, node_glyph
+
+    assert node_glyph(None) == UNKNOWN_MARK
+    assert graph_glyph(None) == (NODE_MARK[0], "type.node")
+    # A type this build does not know is a type it cannot draw, and it reads the same way.
+    assert node_glyph(99) == UNKNOWN_MARK
+    assert graph_glyph(99) == (NODE_MARK[0], "type.node")
+    # A reported type is its own mark on both, so only the fallback differs.
+    for resolver in (node_glyph, graph_glyph):
+        assert resolver(NODE_TYPE_REPEATER) == (REPEATER_MARK[0], "type.repeater")
+
+
+def test_the_route_graph_rings_a_relay_it_cannot_name_and_only_that_one() -> None:
+    """On the graph the ring means "no name for this hop", never "no type for it"."""
+    from meshterm.ui.marks import NODE_MARK, REPEATER_MARK, UNKNOWN_MARK
+    from meshterm.ui.widgets import NODE_TYPE_REPEATER, route_graph_style
+
+    names = {"a1": "Alice", "3d": "Hub"}
+    glyph_of, _, _ = route_graph_style(
+        resolve=lambda h: names.get(h, h),
+        self_name="us",
+        source="Alice",
+        type_of=lambda h: NODE_TYPE_REPEATER if h == "3d" else None,
+    )
+    assert glyph_of("3d") == (REPEATER_MARK[0], "type.repeater")  # an advert said repeater
+    assert glyph_of("a1") == (NODE_MARK[0], "type.node")  # named, no type: still a node
+    assert glyph_of("ff") == UNKNOWN_MARK  # no name: the ring, and the only ring
+
+
 def test_revisit_note_names_the_repeats_and_refuses_to_guess_why() -> None:
     """The one line for a graph that draws a node twice: both readings, and neither is chosen."""
     note = revisit_note(["aa"], _resolve)

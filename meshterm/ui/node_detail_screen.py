@@ -158,6 +158,7 @@ from .widgets import (
     age_seconds,
     format_ago,
     format_offset,
+    graph_glyph,
     highlighted_hash,
     narrow_hash_mark,
     node_glyph,
@@ -3213,7 +3214,7 @@ def _cluster_presentation(members: tuple[str, ...], type_of) -> _Cluster:  # noq
     types = {type_of(m) for m in members}
     only = next(iter(types)) if len(types) == 1 else None
     if only is not None:
-        glyph, color = node_glyph(only)
+        glyph, color = graph_glyph(only)
         kind = NODE_TYPE_LABELS.get(only, "node")
     else:
         glyph, color = PLAIN_NODE_GLYPH
@@ -3423,7 +3424,7 @@ def _routes_view(
         cluster = clusters.get(node)
         return (cluster.glyph, cluster.color) if cluster is not None else base_glyph_of(node)
 
-    glyph_of = _with_target_glyph(cluster_glyph_of, node_glyph(type_of(canonical_target)))
+    glyph_of = _with_target_glyph(cluster_glyph_of, graph_glyph(type_of(canonical_target)))
     return _RoutesView(
         routes=routes,
         glyph_of=glyph_of,

@@ -1224,7 +1224,7 @@ def route_graph_style(
         if type_of is not None:
             node_type = type_of(node)
             if node_type is not None:
-                return node_glyph(node_type)
+                return graph_glyph(node_type)
         named = resolve(node)
         return NODE_MARK if named and named != node else UNKNOWN_MARK
 
@@ -1444,22 +1444,26 @@ NODE_GLYPHS: dict[int, tuple[str, str]] = {
     NODE_TYPE_SENSOR: ("◉", "type.sensor"),
     NODE_TYPE_CHAT: (NODE_MARK[0], "type.node"),
 }
-#: The ``●`` of a plain node, for the two places that mean *a node* and not *this node's
-#: type*: the word ``node`` in the legend of the mesh walk, and a cluster of mixed types on
-#: the route graph. It is not a fallback. A node whose type MeshTerm cannot say takes the
-#: ``○`` of :func:`node_glyph`, so use that wherever the type may be absent.
+#: The ``●`` that means *a node*, and not *this node's type*: the word ``node`` in the
+#: legend of the mesh walk, and a cluster of mixed types on the route graph. It is also
+#: what a drawing falls back to for a node whose type nothing reported (refer to
+#: :func:`graph_glyph`). A **list** falls back to the ``○`` of :func:`node_glyph` instead.
 PLAIN_NODE_GLYPH: tuple[str, str] = (NODE_MARK[0], "type.node")
 
 
 def node_glyph(node_type: int | None) -> tuple[str, str]:
-    """The mark and style of a node type, and ``○`` grey for a type MeshTerm cannot say.
+    """The mark and style of a node type in a **list**, and ``○`` grey for a missing type.
 
     A missing type is not a companion. The device reports the type in an advert, so a node
     that MeshTerm only overheard, or that it holds from a sweep with no advert since, has
-    no type at all, and ``●`` would state one that nothing reported. ``○`` with
-    ``node.unknown`` is the app's word for an unidentified node, on every surface and on
-    both platforms, and the CLI prints ``unknown`` for the same row. Before 2026-12-22 the
-    fallback here was the ``●``, so the two faces of one row disagreed.
+    no type at all, and ``●`` would state one that nothing reported. In a list the name
+    has a column of its own, so the mark column answers only "what kind", and ``○`` with
+    ``node.unknown`` is the honest answer. The CLI prints ``unknown`` for the same row.
+    Before 2026-12-22 the fallback here was the ``●``, so the two faces of one row
+    disagreed.
+
+    A **drawing** is the other case, and it calls :func:`graph_glyph` instead. There the
+    ring already means a node that the drawing cannot place at all.
 
     An integer outside the table takes the same ``○``: a type that this build does not know
     is a type it cannot draw.
@@ -1473,6 +1477,32 @@ def node_glyph(node_type: int | None) -> tuple[str, str]:
     return NODE_GLYPHS.get(node_type, UNKNOWN_MARK)  # type: ignore[arg-type]
 
 
+def graph_glyph(node_type: int | None) -> tuple[str, str]:
+    """The mark of a node in a **drawing**, and the plain ``●`` for a type nothing reported.
+
+    A drawing puts one cell on the node and its name in a label beside it, so that cell
+    carries two answers at the same time: whether MeshTerm can place the node at all, and
+    what kind of node it is. A drawing already spends the ``○`` on the first answer. The
+    route graph draws the ring for a relay that it cannot name, the fan of the mesh walk
+    draws it for a node that is no contact, and the map draws it the same way. So a node
+    that the drawing **can** name must not take that same ring. It keeps the plain
+    ``●``, and a type mark (``▲`` ``■`` ``◉``) says the type where an advert gave one.
+
+    A **list** is the other case, and it calls :func:`node_glyph`. There the name has a
+    column of its own, the mark column answers only "what kind", and the ``○`` of an
+    absent type is the honest answer. Between 2026-12-22 and 2026-12-23 the drawings
+    called :func:`node_glyph` too, and a node that the drawing had just named came out as
+    the grey ring of a node it had never identified (JP, 2026-12-23).
+
+    Args:
+        node_type: The node type of MeshCore, or ``None`` where it is not known.
+
+    Returns:
+        The ``(glyph, style)`` pair, as :data:`NODE_GLYPHS` holds them.
+    """
+    return NODE_GLYPHS.get(node_type, PLAIN_NODE_GLYPH)  # type: ignore[arg-type]
+
+
 def node_marker(node_type: int | None) -> tuple[str, RGB]:
     """The glyph and colour from the map palette for a node type, as a ``(glyph, rgb)`` pair.
 
@@ -1482,11 +1512,11 @@ def node_marker(node_type: int | None) -> tuple[str, RGB]:
     its nodes with the same glyphs and hues that the map and the list of nodes use. Both
     read the same ``type.*`` entry of the theme (here through
     :func:`~meshterm.ui.theme.mark_rgb`). Thus the raster and the row agree on the colour
-    that the palette of the platform can show. A type that MeshTerm cannot say takes the
-    grey ``○`` of :func:`node_glyph`, so the raster never states a type that no advert
-    reported.
+    that the palette of the platform can show. A raster is a drawing, so a type that no
+    advert reported leaves the plain ``●`` of :func:`graph_glyph`. The grey ``○`` of a
+    list would say here that MeshTerm cannot place the node, which the pin itself denies.
     """
-    glyph, style = node_glyph(node_type)
+    glyph, style = graph_glyph(node_type)
     return glyph, mark_rgb(style)
 
 

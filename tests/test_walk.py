@@ -822,9 +822,12 @@ def test_walk_marks_wear_their_node_type_colour_not_the_key_hue() -> None:
     hub, alice = topo.canonical(Hub.public_key), topo.canonical(ALICE.public_key)
 
     assert screen._glyph(hub) == (REPEATER_MARK[0], "type.repeater")
-    # Alice is a contact of the fixture with no node type, so the walk draws the ring of an
-    # unidentified node. The ● is for a node that told us it is a companion.
-    assert screen._glyph(alice) == UNKNOWN_MARK
+    # Alice is a contact of the fixture with no node type. A fan is a drawing, and its
+    # ring already means a node that is no contact at all, so a contact keeps the plain
+    # ● (JP, 2026-12-23). A list spends its mark column on the type alone and rings
+    # there instead (meshterm.ui.widgets.graph_glyph against node_glyph).
+    assert screen._glyph(alice) == (NODE_MARK[0], "type.node")
+    assert screen._glyph("ff" * 16) == UNKNOWN_MARK  # no contact: the ring
     assert screen._marker_rgb(hub) == mark_rgb("type.repeater")
     assert screen._marker_rgb(topo.self_id) == mark_rgb(SELF_MARK[1])
     # Identity has its own lane and keeps it: the name has the hue of the key.

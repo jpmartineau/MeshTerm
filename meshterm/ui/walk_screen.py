@@ -88,8 +88,8 @@ from .widgets import (
     NODE_GLYPHS,
     PLAIN_NODE_GLYPH,
     format_age,
+    graph_glyph,
     highlighted_hash,
-    node_glyph,
     short_frame,
 )
 
@@ -1501,7 +1501,10 @@ class WalkScreen(Screen):
         contact = self._contacts.get(node)
         if contact is None:
             return UNKNOWN_MARK
-        return node_glyph(contact.node_type)
+        # The ring above is the word of this drawing for a node that it cannot place. So a
+        # contact keeps the plain ● where no advert gave a type, and never that same ring
+        # (widgets.graph_glyph, against the node_glyph that a list calls).
+        return graph_glyph(contact.node_type)
 
     def _label(self, node: str) -> str:
         """The display name: our own name for our node, a contact name, or a short hash."""
