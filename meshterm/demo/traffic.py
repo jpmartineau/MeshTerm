@@ -421,12 +421,13 @@ def adverts(start_s: float, end_s: float, rng: random.Random) -> Iterator[Heard]
                 snr = link_snr(origin, SELF)
                 if snr is not None and rng.random() >= loss_chance(snr):
                     copy = Copy((), reading(snr, rng), 0.3)
-                    body = {"route_typename": "FLOOD", **advert_body(origin)}
-                    # The local advert of a repeater declares the same hash width as each
-                    # other packet of that node: the width is a setting of the node, and
-                    # one node cannot send two widths (refer to
-                    # :mod:`~meshterm.services.hash_widths`).
-                    yield _packet(origin, moment, copy, body, rng, width=path_width(origin))
+                    body = {"route_typename": "DIRECT", **advert_body(origin)}
+                    # The local advert of a repeater is a zero-hop packet, as the firmware
+                    # sends it: a direct packet whose whole path byte is 0. Thus it reads
+                    # as 1 byte whatever width the node routes on, and the recorder keeps
+                    # no width for it. The flood adverts of the node carry its real width
+                    # (refer to :mod:`~meshterm.services.hash_widths`).
+                    yield _packet(origin, moment, copy, body, rng)
                     yield Heard(moment + 0.3, observation=_advert_report(origin, copy, rng))
             moment += period
 

@@ -12,7 +12,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -291,6 +291,30 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _forget_zero_hop_widths(conn: sqlite3.Connection) -> None:
+    """Set ``observations.hash_size`` to NULL on each zero-hop packet.
+
+    MeshCore sends a zero-hop packet (a local advert, for example) as a direct packet with
+    a path byte of 0 (``Mesh::sendZeroHop``). The two top bits of that byte are the width,
+    so the packet reads as 1 byte, also from a node that routes on 3. A flood that we heard
+    direct is not affected: ``Mesh::sendFlood`` writes the width with a count of 0. Thus a
+    direct packet with no hop and a width of 1 tells nothing about its sender. A direct
+    packet with a wider value is not a zero-hop packet, and it keeps its width.
+
+    The two route names are the direct route types of the library
+    (:data:`~meshterm.core.frames.ROUTED_TYPES`). They are written out here, because a
+    migration is a record of one day and must not change when a constant does.
+
+    Args:
+        conn: The open database.
+    """
+    conn.execute(
+        "UPDATE observations SET hash_size = NULL "
+        "WHERE hash_size = 1 AND route IN ('DIRECT', 'TC_DIRECT') "
+        "AND (path IS NULL OR path = '')"
+    )
+
+
 def _recover_hash_sizes(conn: sqlite3.Connection) -> None:
     """Fill ``observations.hash_size`` from the relay paths that MeshTerm already stored.
 
@@ -537,6 +561,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # and keeps NULL: its header was the only place the width was, and nothing stored
         # it. This step runs one time, and the rows that it fills never need it again.
         _recover_hash_sizes(conn)
+    if stored is not None and int(stored["value"]) < 27:
+        # v26 -> v27: forget the width of each zero-hop packet. Versions 25 and 26 stored
+        # the 1 byte that the path byte of such a packet always reads as, so each node
+        # whose newest advert was a zero-hop advert showed as narrow on a mesh of two or
+        # three bytes. This step runs one time.
+        _forget_zero_hop_widths(conn)
     if stored is not None and int(stored["value"]) < 20:
         # v19 -> v20: no secret of any kind in the run log. The parameters and summaries
         # of the runs held channel secrets (in each chat run, inside its Conversation),

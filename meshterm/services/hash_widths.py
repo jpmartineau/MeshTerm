@@ -4,8 +4,14 @@
 Every MeshCore packet header declares a **path-hash width**: the number of bytes of a
 public key that the relays of the mesh address each other by. It is the top two bits of
 the path byte of the header, so it holds the widths 1 to 4. The node that starts a packet
-writes the field from its own ``path_hash_mode`` setting. Thus a packet says what its
+writes the field from its own ``path_hash_mode`` setting. Thus a flood says what its
 sender uses, and it says it whether the packet went through relays or came to us direct.
+
+A **zero-hop** packet is the exception, and a local advert is one. The firmware sends it
+as a direct packet and sets its whole path byte to 0 (``Mesh::sendZeroHop``), so its top
+two bits read as 1 byte whatever the sender uses. Such a packet declares no width, and the
+recorder stores none for it (refer to
+:meth:`~meshterm.persistence.repository.Repository.record_observation`).
 
 The width must agree across a mesh. One byte gives 256 values for all the nodes in radio
 range of each other, so two nodes in one area share a hash often, and then a relay cannot

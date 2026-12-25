@@ -60,15 +60,19 @@ class HashWidthsTool(Tool):
         from ..ui.surface import TuiUi
 
         rows, ours = await width_rows(ctx)
+        # Our own node is a row of the page and not of the table (refer to _facts). Thus
+        # the count of nodes, and the answer to "is there something to report", leave it
+        # out: a table with no rows is nothing to report, also when our radio gave its width.
+        heard = sum(1 for row in rows if not row.you)
         narrow = sum(1 for row in rows if ours and not row.you and row.width < ours)
-        summary = {"nodes": len(rows), "ours": ours, "narrower": narrow}
+        summary = {"nodes": heard, "ours": ours, "narrower": narrow}
         if isinstance(ctx.ui, TuiUi):
             await _open_page(ctx, rows, ours)
             return ToolResult(summary=summary)
         return ToolResult(
             summary=summary,
             report=(_facts(rows, ours), _listing(rows, ours)),
-            exit_code=exitcodes.OK if rows else exitcodes.NO_RESULT,
+            exit_code=exitcodes.OK if heard else exitcodes.NO_RESULT,
         )
 
     def register_cli(self, app: typer.Typer) -> None:
@@ -238,7 +242,10 @@ def _listing(rows: list[WidthRow], ours: int) -> Listing:
     from ..ui.report import Column, Lane, Listing
 
     def order(row: WidthRow) -> tuple:
-        return (row.width, not row.you, row.label.casefold())
+        # A node with no name sorts after each named node of its width, and its key orders
+        # that block, as on the page (refer to :func:`~meshterm.ui.contactlist._ordered`).
+        # Its id is not a name, so it must not sort among the names.
+        return (row.width, not row.name, (row.name or "").casefold(), row.node_id)
 
     table = []
     for row in sorted((r for r in rows if not r.you), key=order):

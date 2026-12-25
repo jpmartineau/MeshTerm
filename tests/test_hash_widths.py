@@ -703,3 +703,168 @@ def test_our_own_row_opens_our_node_page_and_never_closes_the_list() -> None:
     # No row of a page built from real data resolves None, which the caller cannot tell
     # from a cancel. A row that still does leaves the page standing (refer to _open_page).
     assert all(row.value is not None for row in choices)
+
+
+def _heard(node: str, width: int, route: str, path_len: int, when: datetime = LATE) -> Observation:
+    """One stored advert of ``node``, with the route type and the hop count of its header."""
+    return Observation(
+        node=node,
+        kind="packet",
+        observed_at=when,
+        path="",
+        raw={
+            "payload_typename": "ADVERT",
+            "route_typename": route,
+            "path_len": path_len,
+            "path_hash_size": width,
+        },
+    )
+
+
+def test_a_zero_hop_advert_declares_no_width(repo: Repository) -> None:
+    """A zero-hop packet has a path byte of 0, so it reads as 1 byte from any sender.
+
+    MeshCore's ``Mesh::sendZeroHop`` sends a direct packet with the whole path byte at 0,
+    and ``Mesh::sendFlood`` writes the width with a count of 0. Thus only the zero-hop 1 is
+    unknown. When MeshTerm stored it, a neighbour on 3 bytes whose newest advert was local
+    showed as narrow.
+    """
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _heard("aa11bb22cc33", 1, "DIRECT", 0))
+    repo.record_observation(run, _heard("bb22cc33dd44", 1, "TC_DIRECT", 0))
+    repo.record_observation(run, _heard("cc33dd44ee55", 1, "FLOOD", 0))  # a flood heard direct
+    repo.record_observation(run, _heard("dd44ee55ff66", 3, "DIRECT", 0))  # not a zero-hop byte
+
+    assert repo.node_hash_sizes() == {"cc33dd44ee55": 1, "dd44ee55ff66": 3}
+
+
+def test_a_zero_hop_advert_leaves_the_older_width_standing(repo: Repository) -> None:
+    """The newest advert with a width wins, so a later local advert hides nothing."""
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _heard("aa11bb22cc33", 3, "FLOOD", 2, EARLY))
+    repo.record_observation(run, _heard("aa11bb22cc33", 1, "DIRECT", 0, LATE))
+
+    assert from_repo(repo, ours=3).narrow("aa11bb22cc33") is False
+    assert repo.node_hash_sizes() == {"aa11bb22cc33": 3}
+
+
+def test_the_upgrade_forgets_the_width_of_each_stored_zero_hop_packet(tmp_path: Path) -> None:
+    """Versions 25 and 26 stored the 1 of a zero-hop packet. Version 27 clears it, one time."""
+    import sqlite3
+
+    repo = Repository(tmp_path / "old.db")
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _heard("aa11bb22cc33", 1, "FLOOD", 0))
+    repo.record_observation(run, _heard("bb22cc33dd44", 1, "FLOOD", 0))
+    with sqlite3.connect(tmp_path / "old.db") as conn:
+        # As version 26 stored them: a local advert at 1 byte, and a flood heard direct.
+        conn.execute("UPDATE observations SET route = 'DIRECT' WHERE node = 'aa11bb22cc33'")
+        conn.execute("UPDATE schema_meta SET value = '26' WHERE key = 'version'")
+    repo.close()
+
+    for _ in range(2):  # a second start finds nothing more to do
+        repo = Repository(tmp_path / "old.db")
+        try:
+            assert repo.node_hash_sizes() == {"bb22cc33dd44": 1}
+        finally:
+            repo.close()
+
+
+def test_the_cli_sorts_a_node_with_no_name_after_the_named_nodes() -> None:
+    """The id of a node that nothing names is not a name, so it never sorts among them.
+
+    The page draws such a row as ``unknown`` and puts it last in its section. The CLI must
+    give the same order, and an id that starts with a digit once sorted before each name.
+    """
+    from meshterm.tools.hashwidths import _listing
+    from meshterm.ui.hashwidths_screen import WidthRow
+
+    rows = [
+        WidthRow(width=1, name=None, key="0a" * 6, node_id="0a" * 6),
+        _width_row("Zoe", 1),
+        _width_row("anne", 1),
+        _width_row("Bob", 3),
+    ]
+    names = [r["node"].name for r in _listing(rows, 3).rows]
+
+    assert names == ["anne", "Zoe", None, "Bob"]
+
+
+class _WidthDevState:
+    """The three device reads of :func:`~meshterm.tools.hashwidths.width_rows`."""
+
+    def __init__(self, contacts, ours: int, self_key: str) -> None:
+        self._contacts, self._ours, self._self_key = contacts, ours, self_key
+
+    async def contacts(self):  # noqa: ANN201 - the shape of DeviceState
+        return self._contacts
+
+    async def routing_prefix_bytes(self) -> int:
+        if not self._ours:
+            raise RuntimeError("no device")
+        return self._ours
+
+    async def self_info(self) -> dict:
+        return {"public_key": self._self_key, "name": "Alex Base"} if self._self_key else {}
+
+
+async def test_the_rows_put_our_own_node_at_the_width_of_the_radio(repo: Repository) -> None:
+    """Our adverts say what we used when we sent them, so the radio gives our row.
+
+    A node that the device holds gets its contact record, and a node that only the log
+    names gets a record made from the log, so that Enter opens a node page for each row.
+    """
+    from types import SimpleNamespace
+
+    from meshterm.core.models import Contact
+    from meshterm.tools.hashwidths import width_rows
+
+    ours_key = "ab" * 32
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _advert(ours_key[:12], 1, EARLY))  # sent before a change
+    repo.record_observation(run, _advert("cd" * 6, 3, LATE))
+    repo.record_observation(run, _advert("ef" * 6, 1, LATE))
+    hers = Contact(name="Mathilde", public_key="cd" * 32, key_prefix="cd" * 6)
+    ctx = SimpleNamespace(repo=repo, devstate=_WidthDevState([hers], 3, ours_key))
+
+    rows, ours = await width_rows(ctx)
+    by_id = {row.node_id: row for row in rows}
+
+    assert ours == 3
+    assert by_id["ab" * 6].you and by_id["ab" * 6].width == 3
+    assert by_id["cd" * 6].contact is hers
+    assert by_id["ef" * 6].contact is not None and by_id["ef" * 6].name is None
+    assert len(rows) == 3
+
+    # Before the device answers, nothing gives our width, so our node is not a row.
+    ctx = SimpleNamespace(repo=repo, devstate=_WidthDevState([], 0, ""))
+    rows, ours = await width_rows(ctx)
+    assert ours == 0
+    assert not any(row.you for row in rows)
+
+
+async def test_the_cli_has_nothing_to_report_when_only_our_own_width_is_known(
+    repo: Repository,
+) -> None:
+    """Our own node is not a row of the table, so it is not something to report.
+
+    With a radio connected and no stored advert, the table is empty. The exit status once
+    counted our own node and said that the command found something.
+    """
+    from types import SimpleNamespace
+
+    from meshterm.core import exitcodes
+    from meshterm.tools.hashwidths import HashWidthsTool
+
+    ctx = SimpleNamespace(repo=repo, ui=None, devstate=_WidthDevState([], 3, "ab" * 32))
+    result = await HashWidthsTool().run(ctx, {})
+
+    assert result.summary == {"nodes": 0, "ours": 3, "narrower": 0}
+    assert result.exit_code == exitcodes.NO_RESULT
+
+    run = repo.start_run("monitor", {})
+    repo.record_observation(run, _advert("cd" * 6, 1, LATE))
+    result = await HashWidthsTool().run(ctx, {})
+
+    assert result.summary == {"nodes": 1, "ours": 3, "narrower": 1}
+    assert result.exit_code == exitcodes.OK

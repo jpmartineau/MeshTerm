@@ -1214,6 +1214,13 @@ class Repository:
         hash_size = _as_int_or_none(raw.get("path_hash_size")) if obs.kind == "packet" else None
         if hash_size is not None and not 1 <= hash_size <= 4:
             hash_size = None  # a 2-bit field says nothing else, and a wild value is noise
+        if hash_size == 1 and route in ROUTED_TYPES and not raw.get("path_len"):
+            # A zero-hop packet declares no width. MeshCore's ``Mesh::sendZeroHop`` sets
+            # the whole path byte to 0, so its two top bits read as 1 byte whatever the
+            # setting of the sender. A flood that we heard direct is different, because
+            # ``Mesh::sendFlood`` writes the width with a count of 0. Thus the 1 of a
+            # zero-hop packet is unknown, not narrow (refer to the v27 migration).
+            hash_size = None
         sent_at = None
         if typename == "ADVERT":
             stamp = _as_int_or_none(raw.get("adv_timestamp"))
