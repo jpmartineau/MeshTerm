@@ -71,6 +71,17 @@ each path starts at one and ends at the other. The price at a relay moves lines 
 height that the graph has, and it never adds a graph lane. A third line in one join can
 add a graph lane.
 
+**Wide fans.** A relay with four lines or more on one side is the hardest fork to read, and
+the price of a crowded line does not remove it: the relay has only three directions. Two of
+those lines become one line when each has a track point next to the relay, because the two
+track points can then join. Thus, after the slides, the layout looks for each such fan. It
+moves the marker at the end of a line one column away from the relay, or it moves the relay
+one column away from the fan. A marker that moves pushes the markers in its way, and the
+graph gets one more column when it has no room. The layout keeps such a move only when it
+adds no crossing and no graph lane, and when the path with the highest priority bends no
+more (refer to :func:`_narrowed`). The fan of four is then a fork of two or three lines,
+and one of those lines divides in two a column later.
+
 **Empty space.** A large empty space between two lines is hard to read, because the eye
 must go far to follow them. Thus the empty graph lanes between two neighbours of a column
 have a price in step 4, and a long edge pays little more than a short edge to change its
@@ -107,7 +118,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import combinations, pairwise, permutations
 from math import ceil
 
@@ -707,6 +718,7 @@ class _Net:
         self.solved: dict[tuple, tuple[int, ...]] = {}
         self.placements: dict[tuple, list[tuple[tuple[int, ...], float]] | None] = {}
         self.roomy: tuple[list[int], int, float | None] | None = None
+        self.one_way: dict[tuple[int, bool], tuple[float, list[int], int] | None] = {}
 
 
 # ----------------------------------------------------------------------------------- order
@@ -1031,11 +1043,12 @@ def _slid(
     moves the marker along lines that the graph already has. The function ranks each such
     slide by a quick measure of the columns (refer to ``measure`` below). It tries the
     slides that make the measure smaller, the best slide first, and it keeps a slide when
-    these three conditions are true:
+    these four conditions are true:
 
     - The orders, moved to the new columns, have no more crossings than before (refer to
       :func:`_moved_orders`).
     - The graph is not taller than before.
+    - No relay gets a fourth line on one side (refer to :func:`_wide_fans`).
     - The price of the rows is not higher than before by more than one crowded line
       (:data:`_W_FAN`). The measure counts a benefit that the rows do not price, so a
       slide can cost that much.
@@ -1044,6 +1057,9 @@ def _slid(
     that it keeps makes the measure smaller, so the loop always ends. The two endpoints
     and the members of a two-way group do not slide. A graph that is too large for the
     exact row program has no row price, so it keeps its columns.
+
+    Last, the function makes narrower each fan of four lines or more that the graph still
+    has (refer to :func:`_narrowed`). That step can add a column to the graph.
     """
     links: dict[str, set[str]] = {n: set() for n in nodes}
     for seq in seqs:
@@ -1113,20 +1129,41 @@ def _slid(
             length,
         )
 
+    def room(n: str) -> range:
+        """The columns in which ``n`` can be: between its neighbours on the two sides."""
+        was = col[n]
+        lo = max((col[o] + 1 for o in links[n] if col[o] < was), default=1)
+        hi = min((col[o] - 1 for o in links[n] if col[o] > was), default=last - 1)
+        return range(max(lo, 1), min(hi, last - 1) + 1)
+
+    def tried(n: str, to: int):  # noqa: ANN202
+        """The graph with ``n`` in column ``to``: its net, orders, columns, wide lines, price.
+
+        Returns ``None`` when the slide adds a crossing or a lane, or has no row price.
+        """
+        trial_col = {**col, n: to}
+        trial = _Net(nodes, seqs, best, trial_col, last, rep)
+        moved = _moved_orders(net, trial, found, n, col[n], to, links[n], col)
+        if moved[0][0] > found[0][0]:
+            return None
+        trial_lane, _count, trial_price = _roomy(trial, tuple(moved))
+        if trial_price is None or len(set(trial_lane)) > height:
+            return None
+        return trial, moved, trial_col, _wide(trial, trial_lane), trial_price
+
     for _ in range(2 * len(nodes)):
         lane, _count, price = _roomy(net, tuple(found))
         if price is None:
-            break
+            return net, found
         height = len(set(lane))
+        wide = _wide(net, lane)
         now = measure()
         moves = []
         for n in nodes:
             if n in fixed:
                 continue
             was = col[n]
-            lo = max((col[o] + 1 for o in links[n] if col[o] < was), default=1)
-            hi = min((col[o] - 1 for o in links[n] if col[o] > was), default=last - 1)
-            for to in range(max(lo, 1), min(hi, last - 1) + 1):
+            for to in room(n):
                 if to == was:
                     continue
                 col[n] = to
@@ -1136,22 +1173,208 @@ def _slid(
                     moves.append((got, n, to))
         moves.sort()
         for _got, n, to in moves:
-            trial_col = {**col, n: to}
-            trial = _Net(nodes, seqs, best, trial_col, last, rep)
-            moved = _moved_orders(net, trial, found, n, col[n], to, links[n], col)
-            if moved[0][0] > found[0][0]:
-                continue
-            trial_lane, _count, trial_price = _roomy(trial, tuple(moved))
-            if (
-                trial_price is not None
-                and trial_price <= price + _W_FAN
-                and len(set(trial_lane)) <= height
-            ):
-                net, found, col = trial, moved, trial_col
+            trial = tried(n, to)
+            if trial is not None and trial[3] <= wide and trial[4] <= price + _W_FAN:
+                net, found, col = trial[:3]
                 break
         else:
             break
-    return net, found
+
+    return _narrowed(net, found, col, last, links, fixed, partial(_Net, nodes, seqs, best, rep=rep))
+
+
+#: A graph in the search for its columns: the net, its orders, the column of each node, and
+#: the last column.
+_Columns = tuple[_Net, list[tuple[int, _Order]], dict[str, int], int]
+
+
+def _narrowed(
+    net: _Net,
+    found: list[tuple[int, _Order]],
+    col: dict[str, int],
+    last: int,
+    links: dict[str, set[str]],
+    fixed: set[str],
+    build: Callable[[dict[str, int], int], _Net],
+) -> tuple[_Net, list[tuple[int, _Order]]]:
+    """Make each fan of four lines or more at a relay narrower, where the columns permit it.
+
+    Two lines of a fan become one line when the two are track points next to each other,
+    because track points next to their common node can share a place. Thus, for each fan,
+    the function makes these plans:
+
+    - For each two lines that are next to each other in the fan, each line that ends on a
+      marker gets a track point: the marker moves one column away from the relay.
+    - The relay moves one column away from the fan, so that all its lines get a track
+      point.
+
+    A marker that moves pushes the markers in its way, and the graph gets one more column
+    when it has no room (refer to :func:`_pushed`). A plan passes when it adds no crossing
+    and no lane, when the path with the highest priority does not bend more, and when the
+    graph has fewer lines past the third. The plans that add no column come first, because
+    a new column makes each other column narrower. Among those, the function takes the plan
+    with the fewest lines past the third, and then with the lowest row cost.
+
+    One row program on the lanes that the graph has ranks the plans. The rows with no row
+    budget then decide if the best plan passes (refer to :func:`_roomy`), because those are
+    the rows that the layout starts from. The function starts again from the new columns
+    until no plan passes. Each plan that it keeps removes a line, so the loop always ends.
+    """
+    state: _Columns = (net, found, col, last)
+    while True:
+        net, found, col, last = state
+        lane, _count, price = _roomy(net, tuple(found))
+        fans = _wide_fans(net, lane) if price is not None else []
+        if not fans:
+            break
+        limits = (len(set(lane)), _bends(net, lane), _wide(net, lane))
+        plans: list[list[tuple[str, int]]] = []
+        for item, way, ends, _extra in fans:
+            lines: dict[int, list[int]] = {}
+            for end in ends:
+                lines.setdefault(lane[end], []).append(end)
+            for a, b in pairwise(sorted(lines)):
+                plans.append([(net.nodes[e], way) for e in lines[a] + lines[b] if e in net.nodes])
+            plans.append([(net.nodes[item], -way)])
+        # Two plans can give the same columns. Then the first plan stands for the two.
+        trials: dict[tuple[tuple[str, int], ...], _Columns] = {}
+        for plan in plans:
+            trial: _Columns | None = state
+            for node, step in plan:
+                trial = trial and _pushed(trial, node, step, links, fixed, build)
+            if trial is not None and trial is not state:
+                trials.setdefault(tuple(sorted(trial[2].items())), trial)
+        kept = None
+        for wider in (False, True):
+            ranked = []
+            for trial in trials.values():
+                if (trial[3] > last) != wider:
+                    continue
+                got = _one_way_rows(trial[0], tuple(trial[1]), limits[0], fans=True)
+                if got is not None and _narrower(trial[0], got[1], limits):
+                    ranked.append((_wide(trial[0], got[1]), got[0], len(ranked), trial))
+            ranked.sort(key=lambda plan: plan[:3])
+            for _lines, _cost, _at, trial in ranked:
+                rows, _count, cost = _roomy(trial[0], tuple(trial[1]))
+                if cost is not None and _narrower(trial[0], rows, limits):
+                    kept = trial
+                    break
+            if kept is not None:
+                break
+        if kept is None:
+            break
+        state = kept
+    return state[0], state[1]
+
+
+def _narrower(net: _Net, lane: list[int], limits: tuple[int, int, int]) -> bool:
+    """Whether a seated graph passes ``limits``: the lanes, the bends, and the wide lines.
+
+    The graph can have as many lanes as the first limit, and its path with the highest
+    priority can bend as much as the second limit. It must have fewer lines past the third
+    than the last limit (refer to :func:`_wide`).
+    """
+    lanes, bends, wide = limits
+    return len(set(lane)) <= lanes and _bends(net, lane) <= bends and _wide(net, lane) < wide
+
+
+def _pushed(
+    state: _Columns,
+    node: str,
+    way: int,
+    links: dict[str, set[str]],
+    fixed: set[str],
+    build: Callable[[dict[str, int], int], _Net],
+) -> _Columns | None:
+    """``state`` with ``node`` one column to the left (``way`` -1) or to the right (1).
+
+    A neighbour that is in that column moves one column the same way first, and so does
+    each neighbour that is in its way. A marker cannot go into the column of an endpoint.
+    Thus, when the column is that of an endpoint, the graph gets one more column first
+    (refer to :func:`_widened`). Returns ``None`` when a marker that must move is in a
+    two-way group, or when a move adds a crossing.
+    """
+    if node in fixed:
+        return None
+    for other in sorted(links[node]):
+        if other not in (SRC_NODE, DST_NODE) and state[2][other] == state[2][node] + way:
+            pushed = _pushed(state, other, way, links, fixed, build)
+            if pushed is None:
+                return None
+            state = pushed
+    if not 0 < state[2][node] + way < state[3]:
+        state = _widened(state, 1 if way < 0 else state[3], build)
+    net, found, col, last = state
+    to = col[node] + way
+    trial_col = {**col, node: to}
+    trial = build(trial_col, last)
+    moved = _moved_orders(net, trial, found, node, col[node], to, links[node], col)
+    if moved[0][0] > found[0][0]:
+        return None
+    return trial, moved, trial_col, last
+
+
+def _widened(state: _Columns, cut: int, build: Callable[[dict[str, int], int], _Net]) -> _Columns:
+    """``state`` with one more column: each node in column ``cut`` or after it moves right.
+
+    The new column ``cut`` holds one track point for each segment that went into the old
+    column ``cut``. Those track points take the order of the items at the right end of their
+    segments, and then of the items at the left end. Thus each order keeps its crossings.
+    """
+    net, found, col, last = state
+    trial_col = {node: c + (c >= cut) for node, c in col.items()}
+    trial = build(trial_col, last + 1)
+    index = {thing: item for item, thing in enumerate(trial.things)}
+
+    def edge(a: int, b: int) -> frozenset[str]:
+        """The edge of the segment from item ``a`` to item ``b``."""
+        if b in net.ends:
+            return net.ends[b]
+        if a in net.ends:
+            return net.ends[a]
+        return frozenset((net.nodes[a], net.nodes[b]))
+
+    def moved(order: _Order) -> _Order:
+        left = {item: at for at, item in enumerate(order[cut - 1])}
+        right = {item: at for at, item in enumerate(order[cut])}
+        gap = sorted(net.segs[cut - 1], key=lambda seg: (right[seg[1]], left[seg[0]]))
+        columns = []
+        for c, column in enumerate(order):
+            if c == cut:
+                columns.append(tuple(index[(edge(a, b), cut)] for a, b, _w in gap))
+            columns.append(
+                tuple(
+                    index[thing if isinstance(thing, str) or c < cut else (thing[0], c + 1)]
+                    for thing in (net.things[item] for item in column)
+                )
+            )
+        return tuple(columns)
+
+    return trial, [(count, moved(order)) for count, order in found], trial_col, last + 1
+
+
+def _wide_fans(net: _Net, lane: list[int]) -> list[tuple[int, int, tuple[int, ...], int]]:
+    """The fans of four lines or more at the relays of a seated graph.
+
+    A fan is the lines that leave a marker to one side. Lines that end in one place are
+    one line. Each fan is ``(marker, side, items at the far ends, lines past the third)``,
+    and the side is -1 for the left and 1 for the right. The two endpoints have no fan:
+    each path starts at one and ends at the other, so their lines are the paths themselves.
+    """
+    fans = []
+    for item, node in net.nodes.items():
+        if node in (SRC_NODE, DST_NODE):
+            continue
+        for way, ends in ((-1, net.left[item]), (1, net.right[item])):
+            lines = len({lane[end] for end in ends})
+            if lines > 3:
+                fans.append((item, way, tuple(ends), lines - 3))
+    return fans
+
+
+def _wide(net: _Net, lane: list[int]) -> int:
+    """The lines past the third in the fans of a seated graph (refer to :func:`_wide_fans`)."""
+    return sum(extra for _item, _way, _ends, extra in _wide_fans(net, lane))
 
 
 def _moved_orders(
@@ -1169,7 +1392,8 @@ def _moved_orders(
     Each marker and each track point that the two nets have in common keeps its place in
     its column. The marker of ``node`` takes the place of the track points of its own
     edges in column ``to``, and the new track points of its other edges take the place
-    that it leaves.
+    that it leaves. A marker with no edge on the side to which it moves has no track point
+    in column ``to``. It keeps the place that it had in its column.
     """
     step = 1 if to > was else -1
     # The edges that get shorter are on the side to which the node moves.
@@ -1183,7 +1407,7 @@ def _moved_orders(
 
         def line(c: int) -> float:
             """The mean place in column ``c`` of the lines that get shorter."""
-            if c == was:
+            if c == was or not short:
                 return rank[node]
             places = [rank[(frozenset((node, o)), c)] for o in short]
             return sum(places) / len(places)
@@ -1898,13 +2122,17 @@ def _one_way_rows(
     first, because they are the answer when that path does not turn back in them. If it
     does, the function takes the better of the two directions. ``fans`` says whether the
     crowded lines of a relay have a price (refer to :func:`_assign_rows`). Returns ``None``
-    when ``size`` lanes permit no such rows.
+    when ``size`` lanes permit no such rows. The net keeps each result, because the search
+    for the columns asks for the same rows two times (refer to :func:`_narrowed`).
     """
-    free = _exact_rows(net, found, size, False, fans=fans)
-    if free is None or not _turns(net, free[1]):
-        return free
-    ways = [got for way in (1, -1) if (got := _exact_rows(net, found, size, False, way, fans))]
-    return min(ways, key=lambda got: got[0], default=None)
+    key = (size, fans)
+    if key not in net.one_way:
+        rows = _exact_rows(net, found, size, False, fans=fans)
+        if rows is not None and _turns(net, rows[1]):
+            ways = (_exact_rows(net, found, size, False, way, fans) for way in (1, -1))
+            rows = min((got for got in ways if got), key=lambda got: got[0], default=None)
+        net.one_way[key] = rows
+    return net.one_way[key]
 
 
 def _turns(net: _Net, lane: list[int]) -> bool:

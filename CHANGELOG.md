@@ -127,6 +127,12 @@ version.
   simpler. And two lines no longer go far from each other around a large empty space: they
   come together earlier, or they divide later.
 
+  A repeater with four lines on one side was the hardest place to read. MeshTerm now draws
+  two of those lines as one line near the repeater, and the two divide one position
+  farther along. To make room for that, a repeater can push its neighbours one position
+  along, and a graph can get one more position from left to right. The graph gets no new
+  crossing and no new row for it.
+
   A graph on a small screen keeps the same order and puts its lines nearer to each other,
   so it also fits the two handhelds. Only on the smallest screens can a line still touch a
   repeater that it passes. And the graph still does not move when you select another route:

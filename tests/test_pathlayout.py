@@ -8,6 +8,7 @@ tests use the geometry directly, without the drawing.
 from __future__ import annotations
 
 import random
+from functools import partial
 from itertools import pairwise, permutations, product
 
 import pytest
@@ -55,6 +56,15 @@ from meshterm.ui.pathlayout import (
 )
 from meshterm.ui.pathlayout import (
     _turns as turns,
+)
+from meshterm.ui.pathlayout import (
+    _wide as wide,
+)
+from meshterm.ui.pathlayout import (
+    _wide_fans as wide_fans,
+)
+from meshterm.ui.pathlayout import (
+    _widened as widened,
 )
 
 
@@ -411,6 +421,53 @@ _LATE_FAN = [
     ("hub", "bb", "side"),
 ]
 
+#: A fan with the shape of a real graph from the node page. Four lines arrive at ``gate``:
+#: from ``cc``, from ``hub`` on the strongest walk, from ``aa``, and from ``ee``. ``aa`` can
+#: be in the column next to ``gate``, or one column nearer to ``hub``.
+_MERGE_FAN = [
+    ("hub", "gate"),
+    ("hub", "aa", "gate"),
+    ("hub", "bb", "cc"),
+    ("dd", "ee", "gate"),
+    ("hub", "cc"),
+    ("hub", "cc", "gate"),
+]
+
+#: A fan with the shape of a real graph from the node page. Four lines arrive at ``gate``
+#: here too. Two of them come from ``bb`` and from ``gg``, which are next to each other in
+#: the column before ``gate``, and each of the two has a free column on its other side.
+_PAIR_FAN = [
+    ("hub", "aa", "gate"),
+    ("hub", "bb", "gate"),
+    ("hub", "aa", "cc", "dd"),
+    ("ee", "ff", "cc", "gate"),
+    ("hub", "aa", "dd"),
+    ("hub", "gg", "gate"),
+]
+
+#: A fan with the shape of a real graph from the node page. Four lines leave ``hub``: to
+#: ``aa``, to ``bb``, to ``dd``, and a long line to ``cc``. The three relays are between
+#: ``hub`` and ``gate``, and those two are two columns apart, so no relay has a free column.
+_WIDE_FAN = [
+    ("hub", "aa", "gate"),
+    ("hub", "bb", "gate"),
+    ("hub", "cc"),
+    ("hub", "dd", "gate"),
+    ("hub", "dd", "cc"),
+]
+
+#: A fan with the shape of a real graph from the node page. Four lines arrive at ``gate``,
+#: and each way to make two of them one line costs a graph lane.
+_STAY_FAN = [
+    ("hub", "gate"),
+    ("hub", "aa", "gate"),
+    ("bb", "cc", "dd", "ee", "gate"),
+    ("ff", "hub", "gg"),
+    ("hub", "hh", "gate"),
+    ("hub", "gg"),
+    ("hub", "gg", "gate"),
+]
+
 
 def _seat_at_price(paths, price: float, monkeypatch, max_rows: int = 40):  # noqa: ANN001, ANN202
     """The seat of ``paths`` with ``price`` as the price of the height (0 is no price)."""
@@ -602,6 +659,138 @@ def test_a_relay_does_not_send_two_lines_to_the_same_side(
     seat = _seat_at_price(_LATE_FAN, pathlayout._W_LANE, monkeypatch)
     assert fans(seat.net, list(seat.lane)) == 0
     assert seat.lanes == free.lanes
+
+
+def _wide_and_narrow(paths, monkeypatch):  # noqa: ANN001, ANN202
+    """Two seats of ``paths``: with its fans of four as the slides leave them, and the real seat."""
+    monkeypatch.setattr(pathlayout, "_narrowed", _no_slide)
+    before = _seat_at_price(paths, pathlayout._W_LANE, monkeypatch)
+    return before, _seat_at_price(paths, pathlayout._W_LANE, monkeypatch)
+
+
+def test_a_fan_of_four_loses_a_line_when_a_relay_moves_one_column(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A line of a fan of four joins the strongest walk one column before the relay.
+
+    Four lines arrive at ``gate``. ``aa`` moves one column nearer to ``hub``, so its line
+    to ``gate`` gets a track point next to ``gate``. That track point shares the place of
+    the strongest walk, and three lines arrive at ``gate``. The graph gets no crossing, no
+    lane, and no column, and the strongest walk stays level.
+    """
+    before, after = _wide_and_narrow(_MERGE_FAN, monkeypatch)
+    ((item, side, _ends, extra),) = wide_fans(before.net, list(before.lane))
+    assert (before.net.nodes[item], side, extra) == ("gate", -1, 1)
+    assert wide(after.net, list(after.lane)) == 0
+    assert _node_columns(after)["aa"] == _node_columns(before)["aa"] - 1
+    assert {n: c for n, c in _node_columns(after).items() if n != "aa"} == {
+        n: c for n, c in _node_columns(before).items() if n != "aa"
+    }
+    layout = _layout(_MERGE_FAN, width=137, max_rows=22)
+    assert layout.vias[frozenset(("aa", "gate"))][-1] == layout.vias[frozenset(("hub", "gate"))][-1]
+    assert (after.crossings, after.lanes) == (before.crossings, before.lanes)
+    assert bends(after.net, list(after.lane)) == bends(before.net, list(before.lane)) == 0
+
+
+def test_two_lines_of_a_fan_of_four_join_before_the_relay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two relays move one column, and their two lines arrive at the next relay as one line.
+
+    ``bb`` and ``gg`` are next to each other in the column before ``gate``. Each moves one
+    column nearer to ``hub``. The two lines to ``gate`` then share a track point next to
+    ``gate``, and three lines arrive there.
+    """
+    before, after = _wide_and_narrow(_PAIR_FAN, monkeypatch)
+    assert wide(before.net, list(before.lane)) == 1
+    assert wide(after.net, list(after.lane)) == 0
+    for node in ("bb", "gg"):
+        assert _node_columns(after)[node] == _node_columns(before)[node] - 1
+    layout = _layout(_PAIR_FAN, width=137, max_rows=22)
+    assert layout.vias[frozenset(("bb", "gate"))] == layout.vias[frozenset(("gg", "gate"))]
+    assert (after.crossings, after.lanes) == (before.crossings, before.lanes)
+    assert after.net.last == before.net.last
+
+
+def test_a_graph_gets_a_column_when_a_fan_of_four_has_no_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two relays push ``gate`` one column along, and two lines of the fan become one.
+
+    No relay of the fan has a free column, so the graph gets one more column. ``aa`` and
+    ``dd`` move into it. Their lines from ``hub`` then share a track point next to ``hub``,
+    and they divide one column later. The graph gets no crossing and no lane.
+    """
+    before, after = _wide_and_narrow(_WIDE_FAN, monkeypatch)
+    assert wide(before.net, list(before.lane)) == 1
+    assert wide(after.net, list(after.lane)) == 0
+    assert after.net.last == before.net.last + 1
+    was, now = _node_columns(before), _node_columns(after)
+    assert {node: now[node] - was[node] for node in was if now[node] != was[node]} == {
+        "aa": 1,
+        "dd": 1,
+        "gate": 1,
+        "cc": 1,
+        DST_NODE: 1,
+    }
+    layout = _layout(_WIDE_FAN, width=137, max_rows=22)
+    assert layout.vias[frozenset(("hub", "aa"))] == layout.vias[frozenset(("hub", "dd"))]
+    xs = sorted({x for x, _y in layout.pos.values()})
+    assert len(xs) == after.net.last + 1
+    assert (after.crossings, after.lanes) == (before.crossings, before.lanes)
+
+
+def test_a_fan_of_four_stays_when_each_plan_costs_a_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fan that no plan makes narrower inside the height of the graph keeps its columns."""
+    before, after = _wide_and_narrow(_STAY_FAN, monkeypatch)
+    assert wide(before.net, list(before.lane)) == wide(after.net, list(after.lane)) == 1
+    assert _node_columns(after) == _node_columns(before)
+    assert after.lane == before.lane
+
+
+def test_a_narrower_fan_never_costs_a_crossing_a_lane_or_a_bend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The step that makes a fan of four narrower changes a graph only for the better."""
+    narrowed = 0
+    for seed in range(60):
+        paths = _random_fan(seed, routes=7, pool=7, longest=3)
+        before, after = _wide_and_narrow(paths, monkeypatch)
+        if _node_columns(after) == _node_columns(before):
+            assert after.lane == before.lane
+            continue
+        narrowed += 1
+        assert wide(after.net, list(after.lane)) < wide(before.net, list(before.lane))
+        assert after.crossings <= before.crossings
+        assert after.lanes <= before.lanes
+        assert bends(after.net, list(after.lane)) <= bends(before.net, list(before.lane))
+    assert narrowed  # some fans do get narrower, so the test examined some
+
+
+def test_the_origin_and_our_node_have_no_wide_fan() -> None:
+    """Each path starts at the origin and ends at our node, so their lines are not a fan."""
+    walks = _walks(_JOIN_FAN)
+    seat = seated(walks, tuple(range(len(walks), 0, -1)), 40, LANE_PITCH_ROWS)
+    (origin,) = (item for item, node in seat.net.nodes.items() if node == SRC_NODE)
+    assert len({seat.lane[end] for end in seat.net.right[origin]}) >= 4
+    assert wide_fans(seat.net, list(seat.lane)) == []
+
+
+@pytest.mark.parametrize("paths", [_PAIR_FAN, _TALL_FAN, _WIDE_FAN])
+def test_a_new_column_keeps_the_crossings_of_each_order(paths) -> None:  # noqa: ANN001
+    """A graph that gets a column keeps its orders, and the new column holds track points."""
+    walks = _walks(paths)
+    nodes = list(dict.fromkeys(node for walk in walks for node in walk))
+    rep = pathlayout.merge_bidir_pairs(nodes, {pair for walk in walks for pair in pairwise(walk)})
+    build = partial(pathlayout._Net, nodes, walks, 0, rep=rep)
+    net, found = ordered(walks, tuple(range(len(walks), 0, -1)))
+    col = {node: net.col_of[item] for item, node in net.nodes.items()}
+    for cut in range(1, net.last + 1):
+        wider, orders, wider_col, last = widened((net, list(found), col, net.last), cut, build)
+        assert last == net.last + 1
+        assert wider_col == {node: at + (at >= cut) for node, at in col.items()}
+        assert not any(item in wider.nodes for item in wider.cols[cut])
+        assert len(wider.cols[cut]) == len(net.segs[cut - 1])
+        assert [count for count, _order in orders] == [count for count, _order in found]
+        assert all(crossings(wider, order) == count for count, order in orders)
 
 
 @pytest.mark.parametrize(
