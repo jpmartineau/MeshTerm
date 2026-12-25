@@ -1017,15 +1017,16 @@ class ChatScreen(Screen):
         the ``★`` of our chip (JP, 2026-10-19). Thus the chip shows the state that ^K
         toggles.
 
-        A sender that routes on fewer bytes of a key than our own node does says so in words
-        on the page to the right of the chip: ``(⚠ 1 byte)``
-        (:func:`~meshterm.ui.widgets.narrow_hash_note`, JP, 2026-12-22). The width is a
-        property of the node, not of one message, so it belongs on the header of the group
-        and not on each line under it (refer to
-        :mod:`~meshterm.services.hash_widths`). The note is outside the chip, because the
-        chip is the author and the width is a reading about the author. Thus it has the
-        ``warn`` amber of the mark, and never the hue of the name. ^O opens the page of the
-        author, which says the two widths in full.
+        A sender that routes on fewer bytes of a key than our own node does says so in
+        words (JP, 2026-12-22). The width is a property of the node, not of one message, so
+        it belongs on the header of the group and not on each line under it (refer to
+        :mod:`~meshterm.services.hash_widths`). Where the terminal draws chips, the width
+        is the last field of the chip: ``Name │ ⚠ 1 byte`` (refer to
+        :func:`~meshterm.ui.widgets.author_chip`). Arrow mode draws no chip, so there the
+        note goes on the page after the name: ``(⚠ 1 byte)``
+        (:func:`~meshterm.ui.widgets.narrow_hash_note`). The sign has the ``warn`` amber in
+        both forms, and never the hue of the name. ^O opens the page of the author, which
+        says the two widths in full.
 
         With ``picked``, the selected message is in this group, and the label of the chip
         is white, as the text of that message is (refer to

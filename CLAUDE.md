@@ -464,7 +464,10 @@ the colophon, and the live `{version}` placeholders are in
   the local convention, our radio having to agree with the mesh to hear it at all. Only an
   **advert** names its own originator, so only an advert attributes a width to a node
   (`observations.hash_size`, schema 25; `services/hash_widths.py`, which drops a prefix two
-  nodes of different widths share) — and absent is never narrow. The width is the *node's*,
+  nodes of different widths share) — and absent is never narrow. **A zero-hop packet
+  declares no width**: `Mesh::sendZeroHop` zeroes the whole path byte, so a local advert
+  reads as one byte whatever its sender uses, and the recorder stores NULL for a direct
+  packet with no hop and a width of 1 (schema 27 forgot the ones 25 and 26 kept). The width is the *node's*,
   not the message's, so it is stated once per author rather than each time. **The bare
   `⚠` is only ever a fallback**: a mark that says something is wrong without saying what
   sent the reader to the node page for one number, so each surface with the cells writes
@@ -472,9 +475,9 @@ the colophon, and the live `{version}` placeholders are in
   (`1 byte`, `3 bytes`). **The mark is never drawn in colour**: a font with no `⚠` of its own
   sends the terminal to the emoji font, and an amber icon among the plain marks is wrong, so
   the mark goes out with `marks.TEXT_PRESENTATION` (`U+FE0E`, zero cells, folded away before
-  a handheld's console; JP, 2026-12-22). A chat's group header puts it on the **page to the
-  right of the chip**, in `warn`, never inside it — the chip is the author, the width is a reading about
-  the author. Where the mark *is* in a chip (a field of `chip_fields`), it keeps that same
+  a handheld's console; JP, 2026-12-22). A chat's group header gives it the **last field
+  of the sender chip** (`Name │ ⚠ 1 byte`, `chip_fields` below); arrow mode, with no chip, writes the
+  note on the page after the name, in `warn`. In a chip (a field of `chip_fields`), the mark keeps that same
   `warn` amber on the chip's fill (`pathline._WARN_MARKS`), and a selection does not whiten
   it: a warning sign is yellow on dark wherever a reader meets one (JP, 2026-12-22), and
   the Nerd shape cuts its exclamation out, so the fill gives the dark half of the pair. A contact list puts it **after the name** (`_name_note`), the `(you)`

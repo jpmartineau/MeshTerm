@@ -847,7 +847,7 @@ def narrow_hash_mark() -> str:
 
 
 def chip_fields(*fields: str) -> str:
-    """Join the fields of one chip with the thin chevron, and pad each of them.
+    """Join the fields of one chip with a vertical bar, and pad each of them.
 
     A chip can carry more than a name: the ``★`` of our node or the padlock of a locked
     contact before it, and how many bytes of a key the node routes on after it (JP,
@@ -941,7 +941,7 @@ def author_chip(
 
     **The chip gives each fact a field of its own** (JP, 2026-12-22). A mark before the
     name and a width after it are different kinds of fact about one node, so a terminal
-    that draws chips fences them with the thin chevron: ``🔒 ❯ Olivier.T ❯ ⚠ 1 byte``
+    that draws chips fences them with a vertical bar: ``🔒 │ Olivier.T │ ⚠ 1 byte``
     (refer to :func:`chip_fields`). The width reads in words there, because the field has
     room for them and a bare mark says that something is wrong without saying what.
 
@@ -950,10 +950,10 @@ def author_chip(
     row, in place of fourteen. It is still a field, because a chip speaks one language
     wherever it is drawn, and only the words inside it are shorter.
 
-    Arrow mode writes the plain forms that it always wrote (``🔒 Olivier.T``). The chevron
-    is a glyph of a powerline font, and nothing may emit it where the terminal cannot draw
-    one. There a caller that gave a ``width`` says it in words after the name, so the chip
-    adds no mark of its own and the fact is never stated twice.
+    Arrow mode writes the plain forms that it always wrote (``🔒 Olivier.T``). It draws no
+    chip, so it has no fields to fence. There a caller that gave a ``width`` says it in
+    words after the name, so the chip adds no mark of its own and the fact is never stated
+    twice.
 
     Args:
         name: The name as it must read.
