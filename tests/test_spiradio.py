@@ -872,3 +872,82 @@ def test_the_frame_count_guard_does_nothing_when_the_library_does_not_count() ->
     )
     assert bare.send.__name__ == "send"
     spiradio._disarm_frame_count(None)
+
+
+def test_the_frame_count_guard_keeps_a_real_library_connection_alive() -> None:
+    """Six sends with no answer end a TCP link of the library, but not the loopback of the node.
+
+    The stand-ins above count as the library does. This test uses the connection class of
+    the library itself, so a change of its rule shows here first.
+    """
+    tcp_cx = pytest.importorskip("meshcore.tcp_cx")
+    if not hasattr(tcp_cx, "TCP_DISCONNECT_THRESHOLD"):
+        pytest.skip("this version of the library does not count frames")
+
+    class Transport:
+        def __init__(self) -> None:
+            self.written: list[bytes] = []
+
+        def write(self, data: bytes) -> None:
+            self.written.append(data)
+
+    def sends(disarmed: bool) -> tuple[list[str], int]:
+        connection = tcp_cx.TCPConnection("127.0.0.1", 0)
+        connection.transport = Transport()
+        lost: list[str] = []
+
+        async def on_lost(reason: str) -> None:
+            lost.append(reason)
+
+        connection.set_disconnect_callback(on_lost)
+        if disarmed:
+            spiradio._disarm_frame_count(
+                type("C", (), {"connection_manager": type("M", (), {"connection": connection})()})()
+            )
+
+        async def six() -> None:
+            for _ in range(6):
+                await connection.send(b"x")
+
+        asyncio.run(six())
+        return lost, len(connection.transport.written)
+
+    lost, written = sends(disarmed=False)
+    assert lost == ["tcp_no_response"] * 2, "the library rule that the guard is for"
+    lost, written = sends(disarmed=True)
+    assert lost == []
+    assert written == 6
+
+
+@pytest.mark.asyncio
+async def test_the_device_disarms_the_frame_count_after_it_connects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard is on the client of each connect, and not only in a test of the function."""
+
+    class Connection:
+        def __init__(self) -> None:
+            self._send_count = 0
+            self._receive_count = 0
+
+        async def send(self, data: bytes) -> bool:
+            return True
+
+    connection = Connection()
+
+    class Node:
+        alive = True
+        port = 1
+
+    async def start(*args: object, **kwargs: object) -> object:
+        return Node()
+
+    async def companion(self: spiradio.SpiRadioDevice) -> None:
+        manager = type("M", (), {"connection": connection})()
+        self._mc = type("C", (), {"connection_manager": manager})()
+
+    monkeypatch.setattr(spiradio, "start_node", start)
+    monkeypatch.setattr(spiradio.MeshCoreDevice, "connect", companion)
+    device = spiradio.SpiRadioDevice(SpiWiring(), tmp_path / "state")
+    await device.connect()
+    assert getattr(connection, "_meshterm_level_count", False) is True

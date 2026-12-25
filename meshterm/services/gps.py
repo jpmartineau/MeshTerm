@@ -23,8 +23,9 @@ the service writes almost none of them. Two preferences hold it back:
   noise. Without this floor, a radio that never moves takes a write at each interval
   forever.
 
-The first fix after the service starts is always written, whatever the two preferences
-say. It is the fix that corrects a location that the user typed last week.
+The first fix after the service starts, and the first fix after each connection, is
+always written, whatever the two preferences say. It is the fix that corrects a location
+that the user typed last week.
 
 **The service writes only the location.** It does not touch the clock of the radio
 (:mod:`meshterm.services.clock_sync` does that), and it does not decide whether an advert
@@ -63,6 +64,7 @@ back. A failure goes to the log, never to the screen.
 from __future__ import annotations
 
 import asyncio
+import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -102,6 +104,10 @@ RETRY_S = 60.0
 #: receiver that is still starting up must not read as an absent one.
 QUIET_S = 20.0
 
+#: Whether this system can read a serial receiver at all. The reader needs ``termios``,
+#: which Windows does not have (refer to :meth:`meshterm.core.hostgps.GpsReader.open`).
+SUPPORTED = sys.platform != "win32"
+
 
 class GpsService:
     """Owns the GPS receiver of this computer, and the location writes that it causes.
@@ -125,7 +131,9 @@ class GpsService:
         self._switches: list[tuple[Path, str]] = []
         self._fix: tuple[float, float] | None = None
         self._written: tuple[float, float] | None = None
-        self._written_at = 0.0
+        # The time of the last write or of the last try that failed, ``None`` for no try
+        # since the service started or since the last connection.
+        self._written_at: float | None = None
         self._failed_at = 0.0
         self._opened_at = 0.0
         # The log says one time that a node owns the port, and one time that this machine
@@ -191,13 +199,22 @@ class GpsService:
         """Open or close the receiver as the preference asks, then write a fix that is due."""
         if not self._ctx.preferences.gps_sets_location:
             self._close()
+            # The first fix after the user switches the preference on again is a first
+            # fix, because the user can have typed a location while it was off.
+            self._written, self._written_at = None, None
             return
+        if self._reader is not None and not self._reader.running:
+            # The reader closed itself (a port that failed or hung up). Put the switches
+            # back before the next open, which reads them again. Without this, the next
+            # open keeps the "on" text as the text to restore, and the port stays powered
+            # after MeshTerm stops.
+            self._close()
         if self.running and self._node_owns(self._reader.port):  # type: ignore[union-attr]
             # A node that connected while the port was open must have it back.
             self._give_the_port_back()
             return
         if not self.running:
-            self._open()
+            await self._open()
         if self.running:
             self._report_what_the_port_gave()
             await self._write_if_due()
@@ -216,13 +233,22 @@ class GpsService:
             return GpsSpec(port=named.port, baud=named.baud, switches=named.switches)
         return builtin_receiver()
 
-    def _open(self) -> None:
+    async def _open(self) -> None:
         """Set the switches of the board, then open the port. A failure waits :data:`RETRY_S`.
 
         The function returns with nothing open and nothing switched when there is no
-        receiver, when a software node owns the port, or when a try failed recently.
+        receiver, when a software node owns the port, or when a try failed recently. On
+        Windows it says one time that the feature needs Linux or macOS, because there a
+        port in ``config.toml`` cannot help.
         """
         if time.monotonic() < self._failed_at + RETRY_S:
+            return
+        if not SUPPORTED:
+            if not self._told_absent:
+                self._told_absent = True
+                self._ctx.log.info(
+                    "GPS service: MeshTerm reads a GPS on this computer on Linux and macOS only"
+                )
             return
         spec = self._spec()
         if spec is None:
@@ -242,8 +268,8 @@ class GpsService:
             self._switches = set_switches(spec.switches)
             if self._switches:
                 # The supply of the port must be stable before its UART sends a byte. The
-                # pass is in a task of its own, so this wait holds up nothing that draws.
-                time.sleep(POWER_SETTLE_S)
+                # wait gives the event loop back, so it holds up nothing that draws.
+                await asyncio.sleep(POWER_SETTLE_S)
             reader = GpsReader(spec.port, spec.baud, self._take)
             reader.open()
         except HostGpsError as exc:
@@ -346,19 +372,29 @@ class GpsService:
         The method returns at once, and does nothing for each device that has no node of
         MeshTerm's own, which is each companion over USB, Bluetooth, or TCP.
 
+        Each connection also makes the next fix a first fix again. The radio that connected
+        can be another radio, which holds a location that somebody typed, and the fix that
+        the last radio took says nothing about it.
+
         Args:
             device: The device whose connection the context completed a moment ago.
         """
+        self._written, self._written_at = None, None
         if not self.running or self._reader is None:
             return
         if owned_by_a_node(self._reader.port, [node_gps_port(device)]):
             self._give_the_port_back()
 
     def _close(self) -> None:
-        """Close the receiver and put the board switches back. Idempotent."""
+        """Close the receiver and put the board switches back. Idempotent.
+
+        The last fix goes too. It came from a receiver that is closed now, and a fix from
+        an hour ago must not be written as the position of the radio after the next open.
+        """
         reader, self._reader = self._reader, None
         if reader is not None:
             reader.close()
+        self._fix = None
         self._unswitch()
 
     def _unswitch(self) -> None:
@@ -377,12 +413,14 @@ class GpsService:
         """Whether ``fix`` is worth a write now: the first one, or far enough and late enough.
 
         The first fix of a run is always worth a write, because what the radio holds is a
-        location that somebody typed, and it can be a continent away.
+        location that somebody typed, and it can be a continent away. But a first fix that
+        the radio refused waits for the interval too, as each other try does.
         """
+        interval = self._ctx.preferences.gps_interval_s
+        if self._written_at is not None and now < self._written_at + interval:
+            return False
         if self._written is None:
             return True
-        if now < self._written_at + self._ctx.preferences.gps_interval_s:
-            return False
         moved_m = haversine_km(*self._written, *fix) * 1000
         return moved_m >= self._ctx.preferences.gps_move_m
 
@@ -411,4 +449,8 @@ class GpsService:
             self._written_at = now
             return
         self._written, self._written_at = fix, now
+        # The session cache holds the self-info of the radio, and the location is part of
+        # it. Without this, the map and Device config show the old location until the
+        # next reconnect.
+        self._ctx.devstate.invalidate_self_info()
         self._ctx.log.info("GPS service: set the location of the radio from a fix")

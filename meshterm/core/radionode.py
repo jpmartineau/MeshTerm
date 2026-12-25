@@ -681,6 +681,11 @@ def _degrees(value: str, hemisphere: str, hemispheres: str, degree_digits: int) 
     """The NMEA ``ddmm.mmmm`` (``dddmm.mmmm`` east–west) and its hemisphere, as signed degrees."""
     if len(hemisphere) != 1 or hemisphere not in hemispheres or len(value) <= degree_digits:
         raise ValueError(value)
+    # Digits and one point only. ``int`` and ``float`` also take a sign, ``_``, and
+    # ``inf``, and a field such as ``-532.1274`` then gave a position in the wrong place.
+    digits = value.replace(".", "", 1)
+    if not (digits.isascii() and digits.isdigit()):
+        raise ValueError(value)
     minutes = float(value[degree_digits:])
     unsigned = int(value[:degree_digits]) + minutes / 60
     if not 0 <= minutes < 60 or unsigned > (90 if degree_digits == 2 else 180):

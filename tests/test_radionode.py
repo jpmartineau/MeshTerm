@@ -532,6 +532,11 @@ def test_a_valid_fix_is_read_from_either_sentence(line: str, fix: tuple) -> None
         _sentence("GNRMC,010203.00,A,4560.0000,N,07342.5219,W,,,051026,,,A,V"),  # 60 minutes
         _sentence("GNRMC,010203.00,A,4532.1274,X,07342.5219,W,,,051026,,,A,V"),  # no hemisphere
         _sentence("GNVTG,,,,,,,,,N"),
+        _sentence("GNRMC,010203.00,A,,N,,W,,,051026,,,A,V"),  # a valid status, no position
+        _sentence("GNRMC,010203.00,A,-532.1274,N,07342.5219,W,,,051026,,,A,V"),  # a sign
+        _sentence("GNRMC,010203.00,A,4532.1274,N,073_42.521,W,,,051026,,,A,V"),  # a _
+        _sentence("GNGGA,010203.00,4532.1274,N,07342.5219,W,0,00,,,M,,M,,"),  # quality 0
+        "$GNRMC,010203.00,A,4532.1274,N,07342.5219,W,,,051026,,,A,V*��",  # not ASCII
         "",
         "garbage",
     ],

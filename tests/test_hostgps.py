@@ -236,10 +236,12 @@ class _FakeDevice:
     def __init__(self, fails: bool = False) -> None:
         """Record nothing yet. With ``fails``, each write raises, as a dead link does."""
         self.coords: list[tuple[float, float]] = []
+        self.tries = 0
         self._fails = fails
 
     async def set_coords(self, lat: float, lon: float) -> None:
         """Take a location, or refuse it."""
+        self.tries += 1
         if self._fails:
             raise RuntimeError("the radio did not answer")
         self.coords.append((lat, lon))
@@ -258,6 +260,7 @@ def _service(tmp_path: Path, device: Any = None, **prefs: Any) -> tuple[GpsServi
         ),
         _device=device,
         is_connected=device is not None,
+        devstate=SimpleNamespace(invalidate_self_info=lambda: None),
     )
     return GpsService(ctx), ctx  # type: ignore[arg-type]
 
@@ -330,7 +333,56 @@ def test_a_radio_that_refuses_is_asked_again_at_the_interval(tmp_path: Path) -> 
     service._take((45.5, -73.6))
     asyncio.run(service._write_if_due())
     assert service._written is None, "nothing was written, so the next fix is still the first"
-    assert service._written_at > 0.0, "but the try was counted, so the next one waits"
+    assert service._written_at is not None, "but the try was counted, so the next one waits"
+    asyncio.run(service._write_if_due())
+    assert device.tries == 1, "a first fix that the radio refused waits for the interval too"
+    service._written_at = 0.0  # the interval has passed
+    asyncio.run(service._write_if_due())
+    assert device.tries == 2
+
+
+def test_a_new_connection_gets_the_first_fix_again(tmp_path: Path) -> None:
+    """The radio that connects can be another radio, which holds a location somebody typed."""
+    device = _FakeDevice()
+    service, ctx = _service(tmp_path, device, gps_interval_s=60, gps_move_m=10)
+    service._take((45.5, -73.6))
+    asyncio.run(service._write_if_due())
+    other = _FakeDevice()
+    ctx._device = other
+    service.on_connected(other)
+    asyncio.run(service._write_if_due())
+    assert other.coords == [(45.5, -73.6)], "no interval and no move holds back a new radio"
+
+
+def test_the_first_fix_after_the_preference_goes_on_again_is_written(tmp_path: Path) -> None:
+    """While the preference was off, the user can have typed a location on Device config."""
+    device = _FakeDevice()
+    service, ctx = _service(tmp_path, device, gps_interval_s=60, gps_move_m=10)
+    service._take((45.5, -73.6))
+    asyncio.run(service._write_if_due())
+    ctx.preferences = Preferences(values={"gps_sets_location": False})
+    asyncio.run(service._pass())
+    service._take((45.5, -73.6))
+    asyncio.run(service._write_if_due())
+    assert device.coords == [(45.5, -73.6)] * 2
+
+
+def test_a_write_drops_the_cached_location_of_the_radio(tmp_path: Path) -> None:
+    """The map and Device config read the self-info cache, which holds the old location."""
+    dropped: list[str] = []
+    service, ctx = _service(tmp_path, _FakeDevice())
+    ctx.devstate = SimpleNamespace(invalidate_self_info=lambda: dropped.append("self-info"))
+    service._take((45.5, -73.6))
+    asyncio.run(service._write_if_due())
+    assert dropped == ["self-info"]
+
+
+def test_a_closed_receiver_leaves_no_fix_to_write(tmp_path: Path) -> None:
+    """A fix from a receiver that is closed now is not the position of the radio later."""
+    service, _ctx = _service(tmp_path, _FakeDevice())
+    service._take((45.5, -73.6))
+    service._close()
+    assert service.fix() is None
 
 
 def test_a_fix_that_is_not_a_position_is_dropped(tmp_path: Path) -> None:
@@ -363,13 +415,16 @@ def test_the_node_of_an_spi_radio_claims_the_receiver_of_its_board(tmp_path: Pat
     assert node_gps_port(None) == ""
 
 
-def test_the_service_leaves_a_port_that_the_connected_node_reads_alone(tmp_path: Path) -> None:
+def test_the_service_leaves_a_port_that_the_connected_node_reads_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """On a Cardputer Zero with a Cap connected, the node of the Cap owns the one UART."""
+    monkeypatch.setattr("meshterm.services.gps.SUPPORTED", True)
     port = tmp_path / "ttyS0"
     port.touch()
     service, ctx = _service(tmp_path, _spi_radio(tmp_path, str(port)))
     ctx.settings.gps = GpsConfig(port=str(port))
-    service._open()
+    asyncio.run(service._open())
     assert service.running is False
     assert service._switches == [], "a port that is not ours gets no switch either"
 
@@ -435,24 +490,117 @@ def test_a_port_that_fails_to_open_puts_the_switches_back(
     power = _switch(tmp_path, "grove_5v_out", "0")
     service, ctx = _service(tmp_path)
     ctx.settings.gps = GpsConfig(port=str(tmp_path / "gone"), switches=("grove_5v_out=1",))
-    monkeypatch.setattr("meshterm.core.hostgps.LEDS", tmp_path)
+    set_here = _switches_under(tmp_path, monkeypatch)
     monkeypatch.setattr("meshterm.services.gps.POWER_SETTLE_S", 0.0)
-    service._open()
+    monkeypatch.setattr("meshterm.services.gps.SUPPORTED", True)
+    asyncio.run(service._open())
+    assert set_here == [("grove_5v_out=1",)], "the switch was set before the port failed"
     assert service.running is False
     assert power.read_text(encoding="ascii") == "0"
     assert service._failed_at > 0.0, "the next try waits, so the log gets one line"
 
 
-def test_a_board_with_no_receiver_asks_for_a_config_table(tmp_path: Path) -> None:
+def _switches_under(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+    """Make the service set its switches under ``root``, and record each set of them.
+
+    The default root of :func:`~meshterm.core.hostgps.set_switches` is bound when the
+    module loads, so a patch of ``hostgps.LEDS`` does not reach it.
+    """
+    calls: list[tuple[str, ...]] = []
+
+    def set_switches(entries: Any) -> list[tuple[Path, str]]:
+        calls.append(tuple(entries))
+        return hostgps.set_switches(entries, root=root)
+
+    monkeypatch.setattr("meshterm.services.gps.set_switches", set_switches)
+    return calls
+
+
+def test_a_receiver_that_closed_itself_gives_the_board_back_as_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A port that hung up is opened again, and the switches still go back to their old text.
+
+    Before, the next open read the switches while they were on, and kept "on" as the text
+    to put back. Thus the port stayed powered after MeshTerm stopped.
+    """
+    power = _switch(tmp_path, "grove_5v_out", "0")
+    _switches_under(tmp_path, monkeypatch)
+    monkeypatch.setattr("meshterm.services.gps.POWER_SETTLE_S", 0.0)
+    monkeypatch.setattr("meshterm.services.gps.SUPPORTED", True)
+    service, ctx = _service(tmp_path)
+    ctx.settings.gps = GpsConfig(port=str(tmp_path / "gone"), switches=("grove_5v_out=1",))
+    service._switches = hostgps.set_switches(["grove_5v_out=1"], root=tmp_path)
+    hung_up = _OpenReader(str(tmp_path / "gone"))
+    hung_up.close()
+    service._reader = hung_up  # type: ignore[assignment]
+    assert power.read_text(encoding="ascii") == "1"
+
+    asyncio.run(service._pass())
+    asyncio.run(service.stop())
+
+    assert power.read_text(encoding="ascii") == "0"
+
+
+def test_the_wait_for_the_power_of_a_port_does_not_stop_the_screen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service runs on the event loop of the screen, so its wait must give the loop back."""
+    _switch(tmp_path, "grove_5v_out", "0")
+    _switches_under(tmp_path, monkeypatch)
+    monkeypatch.setattr("meshterm.services.gps.POWER_SETTLE_S", 0.2)
+    monkeypatch.setattr("meshterm.services.gps.SUPPORTED", True)
+    service, ctx = _service(tmp_path)
+    ctx.settings.gps = GpsConfig(port=str(tmp_path / "gone"), switches=("grove_5v_out=1",))
+    ticks: list[float] = []
+
+    async def both() -> None:
+        async def tick() -> None:
+            await asyncio.sleep(0.05)
+            ticks.append(time.monotonic())
+
+        task = asyncio.ensure_future(tick())
+        await service._open()
+        assert ticks, "the loop ran another task while the port got its power"
+        await task
+
+    asyncio.run(both())
+
+
+def test_a_board_with_no_receiver_asks_for_a_config_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A desktop has no receiver that MeshTerm can find, and the log says what to write."""
+    monkeypatch.setattr("meshterm.services.gps.SUPPORTED", True)
+    monkeypatch.setattr("meshterm.services.gps.builtin_receiver", lambda: None)
     told: list[str] = []
     service, ctx = _service(tmp_path)
     ctx.log.info = lambda message, *args: told.append(message % args if args else message)
-    service._open()
+    asyncio.run(service._open())
     assert service.running is False
     assert any("config.toml" in line for line in told)
-    service._open()
+    asyncio.run(service._open())
     assert len(told) == 1, "each pass finds the same fact, and says it one time"
+
+
+def test_windows_says_one_time_that_it_cannot_read_a_receiver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows has no termios, so a port in config.toml cannot help, and the log says that.
+
+    Before, the log asked for a [gps] table, and a user who wrote one got a warning each
+    minute instead.
+    """
+    monkeypatch.setattr("meshterm.services.gps.SUPPORTED", False)
+    service, ctx = _service(tmp_path)
+    ctx.settings.gps = GpsConfig(port="COM9")
+    lines = _told(service, ctx)
+    asyncio.run(service._open())
+    asyncio.run(service._open())
+    assert service.running is False
+    assert len(lines) == 1
+    assert "Linux and macOS only" in lines[0]
+    assert service._failed_at == 0.0, "nothing was tried, so nothing waits"
 
 
 # --- what an open port gave ----------------------------------------------------------------
@@ -564,3 +712,47 @@ def test_the_port_is_judged_one_time_for_each_open(tmp_path: Path) -> None:
     service._report_what_the_port_gave()
     service._report_what_the_port_gave()
     assert len(lines) == 1
+
+
+# --- the [gps] table of config.toml --------------------------------------------------------
+
+
+def test_a_gps_table_names_the_port_the_speed_and_the_switches() -> None:
+    """Each key of the table reaches the receiver, and each key that is absent is a default."""
+    gps = GpsConfig.from_toml({"port": "/dev/ttyUSB0", "baud": 4800, "switches": ["a=1"]})
+    assert (gps.port, gps.baud, gps.switches) == ("/dev/ttyUSB0", 4800, ("a=1",))
+    assert GpsConfig.from_toml({}) == GpsConfig()
+
+
+@pytest.mark.parametrize(
+    ("table", "expected"),
+    [
+        ({"prt": "/dev/ttyUSB0"}, "unknown"),
+        ({"port": 7}, "is not a str"),
+        ({"baud": True}, "is not a int"),
+        ({"baud": 0}, "is not a line speed"),
+        ({"switches": "a=1"}, "is not a tuple"),
+        ({"switches": ["a"]}, "is not name=brightness"),
+        ({"switches": ["a=on"]}, "is not name=brightness"),
+    ],
+)
+def test_a_gps_table_that_is_wrong_says_what_is_wrong(table: dict, expected: str) -> None:
+    """A misspelled key that MeshTerm ignored would leave no receiver and no reason."""
+    with pytest.raises(ValueError, match=expected):
+        GpsConfig.from_toml(table)
+
+
+def test_a_gps_key_that_is_not_a_table_is_refused_in_words(tmp_path: Path) -> None:
+    """``gps = "/dev/ttyUSB0"`` is a likely mistake, and each letter is not an unknown key."""
+    config = tmp_path / "config.toml"
+    config.write_text('gps = "/dev/ttyUSB0"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match=r"^\[gps\] must be a table"):
+        Settings.load(config)
+
+
+def test_config_toml_gives_its_gps_table_to_the_settings(tmp_path: Path) -> None:
+    """The service reads the receiver from the settings, and nowhere else."""
+    config = tmp_path / "config.toml"
+    config.write_text('[gps]\nport = "/dev/ttyACM0"\nbaud = 115200\n', encoding="utf-8")
+    gps = Settings.load(config).gps
+    assert (gps.port, gps.baud) == ("/dev/ttyACM0", 115200)

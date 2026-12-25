@@ -254,7 +254,7 @@ class GpsConfig:
 
     MeshTerm can read a GPS receiver that is attached to the computer, and write each fix
     to the companion as its location (:mod:`meshterm.services.gps`). This gives a location
-    to a radio that has no receiver of its own. The **Set location from this computer**
+    to a radio that has no receiver of its own. The **Set location from a GPS**
     preference turns it on, because reading hardware and writing to a radio is a choice of
     the owner.
 
@@ -293,6 +293,8 @@ class GpsConfig:
         Raises:
             ValueError: For an unknown key, or for a value of the wrong type.
         """
+        if not isinstance(table, dict):
+            raise ValueError(f"[gps] must be a table, not {table!r}")
         unknown = sorted(set(table) - set(cls.__dataclass_fields__))
         if unknown:
             raise ValueError(f"unknown [gps] key(s): {', '.join(unknown)}")
@@ -488,10 +490,8 @@ class Settings:
                 spi=spi,
             )
 
-        try:
-            gps = GpsConfig.from_toml(data.get("gps") or {})
-        except ValueError as exc:
-            raise ValueError(f"[gps]: {exc}") from exc
+        # Each message of from_toml names the [gps] table already.
+        gps = GpsConfig.from_toml(data.get("gps") or {})
 
         return cls(
             config_dir=config_dir,
