@@ -416,8 +416,10 @@ class ContactStore:
 
         The method takes the newer of the two values for each field, and it never replaces a
         value with nothing: a node that advertised no position keeps the position that the
-        record has. The archive stamp and the return stamp do not change. Hearing a node is
-        not evidence about the contact table of a radio.
+        record has. A reception that is older than the advert time of the record changes
+        nothing, because the radio can hear a newer advert while MeshTerm is not attached.
+        The archive stamp and the return stamp do not change. Hearing a node is not evidence
+        about the contact table of a radio.
 
         Args:
             device_pubkey: The public key of the device itself.
@@ -436,11 +438,20 @@ class ContactStore:
             return []
         changed: list[RememberedContact] = []
         updated = dict(current)
+        now = int(time.time())
         for key, record in current.items():
             if not record.archived:
                 continue
             fresh = heard.get(key[:12])
             if fresh is None:
+                continue
+            when = int(fresh.last_seen.timestamp()) if fresh.last_seen else None
+            stored = record.last_advert
+            if when is not None and stored is not None and when < stored <= now:
+                # The record is newer than what we heard. The radio can hear an advert
+                # while MeshTerm is not attached, so its last read can hold a name that
+                # our history never saw. An older reception must not put an old name back.
+                # An advert time in the future is a wrong clock, and it proves nothing.
                 continue
             fields: dict[str, object] = {}
             if fresh.name and fresh.name != record.name:
@@ -450,7 +461,6 @@ class ContactStore:
             if fresh.lat is not None and fresh.lon is not None:
                 if (fresh.lat, fresh.lon) != (record.lat, record.lon):
                     fields["lat"], fields["lon"] = fresh.lat, fresh.lon
-            when = int(fresh.last_seen.timestamp()) if fresh.last_seen else None
             if when is not None and when > (record.last_advert or 0):
                 fields["last_advert"] = when
             if not fields:

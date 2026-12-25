@@ -117,6 +117,8 @@ class CourierService:
         #: The ids whose recipient MeshTerm could not address, and said so once. A pass
         #: runs every 30 seconds, so the line would otherwise repeat for the whole session.
         self._unaddressable: set[int] = set()
+        #: The ids whose archived recipient the radio refused to take back, said once.
+        self._refused: set[int] = set()
 
     @property
     def active(self) -> bool:
@@ -415,9 +417,14 @@ class CourierService:
         except Exception:
             # Most often a full contact table. The entry stays queued, no try is counted,
             # and the caller sees the refusal (a dialog for *Send now*, the log for a pass).
-            self._ctx.log.warning(
-                "courier: the radio refused to take %s back; the message waits", contact.name
-            )
+            # The line is at WARNING one time for each entry, because a pass runs every 30
+            # seconds and a full table stays full until somebody makes room.
+            if message.ident in self._refused:
+                log = self._ctx.log.debug
+            else:
+                self._refused.add(message.ident)
+                log = self._ctx.log.warning
+            log("courier: the radio refused to take %s back; the message waits", contact.name)
             raise
         # The table of the device changed under the session cache, exactly as it does when
         # the chat screen adds a contact back.

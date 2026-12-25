@@ -393,6 +393,24 @@ async def test_a_refused_write_leaves_the_entry_queued(tmp_path: Path) -> None:
     assert service.in_flight(entry.ident) is False
 
 
+async def test_a_refused_write_is_a_warning_one_time(tmp_path: Path, caplog) -> None:  # noqa: ANN001
+    """A full table stays full, and a pass runs every 30 seconds.
+
+    The first refusal goes to the log at WARNING. The passes after it must not repeat the
+    same line for the whole session.
+    """
+    service = _service(tmp_path, [True], on_device=[], refuses=True)
+    ctx = service._ctx
+    ctx.contact_store.archive(SELF, CONTACT, when=1_700_000_000)
+    entry = ctx.courier_store.queue(NODE, "Hub", "hello")
+
+    with caplog.at_level(logging.WARNING, logger="test.courier"):
+        for _ in range(3):
+            with pytest.raises(RuntimeError):
+                await service._attempt(ctx.courier_store.get(entry.ident))
+    assert sum("refused to take" in r.message for r in caplog.records) == 1
+
+
 async def test_attempt_now_forces_a_send(tmp_path: Path) -> None:
     """The Send now of the screen works with no regard for freshness or schedule."""
     service = _service(tmp_path, [True])

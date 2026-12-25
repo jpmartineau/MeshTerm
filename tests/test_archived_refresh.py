@@ -112,6 +112,29 @@ def test_the_refresh_never_replaces_a_value_with_nothing(tmp_path: Path) -> None
     assert store.archived(_SELF)[0].last_advert == int(_NOW.timestamp())
 
 
+def test_an_older_reception_never_puts_an_old_name_back(tmp_path: Path) -> None:
+    """The radio can hear a newer advert while MeshTerm is not attached.
+
+    The record then holds a name that our history never saw. A reception from before that
+    advert is older evidence, so it must not rename the record to the old name. An advert
+    time in the future is a wrong clock, and it does not stop a real reception.
+    """
+    store = ContactStore(tmp_path / "contacts.json")
+    radio = _contact("Alice New", "aa", last_seen=_NOW, lat=45.5, lon=-73.6)
+    store.archive(_SELF, radio, when=1_700_000_000)
+
+    older = _heard("Alice Old", "aa", last_seen=_THEN, lat=1.0, lon=2.0)
+    assert store.remember_heard(_SELF, older) == []
+    record = store.archived(_SELF)[0]
+    assert record.name == "Alice New"
+    assert (record.lat, record.lon) == (45.5, -73.6)
+
+    future = datetime(2099, 1, 1, tzinfo=timezone.utc)
+    store.archive(_SELF, _contact("Bob", "bb", last_seen=future), when=1_700_000_000)
+    changed = store.remember_heard(_SELF, _heard("Bob II", "bb", last_seen=_NOW))
+    assert [c.name for c in changed] == ["Bob II"]
+
+
 def test_the_refresh_asks_for_nothing_when_there_is_nothing_to_teach(tmp_path: Path) -> None:
     """An unknown device, an empty store, and an empty reception map all change nothing."""
     store = ContactStore(tmp_path / "contacts.json")

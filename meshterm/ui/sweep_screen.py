@@ -912,11 +912,21 @@ async def apply_sweep(
         advance: Called one time for each contact, however the removal went. The menu
             advances its progress bar with it. The scripted face passes nothing.
 
+    With no contact store, or no device key, the function removes nothing. A removal there
+    would be a delete, because nothing could keep the archived record.
+
     Returns:
         The counts (refer to :class:`SweepOutcome`).
     """
     dev_pub = (self_key or "").lower().removeprefix("0x")
     store = ctx.contact_store
+    if store is None or not dev_pub:
+        # With no store, or no device key to keep the stamp under, a removal is a delete
+        # and not an archive: the contact would be gone with nothing to unarchive it from.
+        # Thus nothing is removed, and each contact counts as a failure.
+        ctx.log.warning("archive: no contact store for this device, so nothing was removed")
+        keys = tuple((s.contact.public_key or "").lower().removeprefix("0x") for s in victims)
+        return SweepOutcome(failed=len(keys), failures=keys)
     device = await ctx.device()
     stamp = int(time.time())
     archived = 0
@@ -937,8 +947,7 @@ async def apply_sweep(
         finally:
             if advance is not None:
                 advance()
-        if store is not None and dev_pub:
-            store.archive(dev_pub, contact, when=stamp)
+        store.archive(dev_pub, contact, when=stamp)
         archived += 1
     if archived:
         ctx.devstate.invalidate_contacts()

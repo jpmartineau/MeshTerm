@@ -15,6 +15,7 @@ safety of the service depends:
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -194,6 +195,60 @@ async def test_auto_that_can_free_nothing_says_so_and_leaves_the_table(tmp_path:
     assert report.archived == 0
     assert report.tight
     assert ctx._dev.removed == []
+
+
+async def test_auto_leaves_every_kind_of_protected_contact_alone(tmp_path: Path) -> None:
+    """Each rule that protects a contact holds against ``auto``, and not only the lock.
+
+    The six weakest contacts each carry one rule: a star, a message that waits in the
+    outbox, an admin login, a message that we sent, a message that it sent to us, and a
+    lock. ``auto`` must go past all six and take the next weakest contacts.
+    """
+    ctx = _Ctx(tmp_path, count=18, capacity=20, headroom=10, mode="auto")
+    weakest = ctx._dev.contacts[:6]
+    star, queued, managed, messaged, wrote = (c.public_key[:12] for c in weakest[:5])
+    ctx.watch_store = SimpleNamespace(is_watched=lambda node: node == star)
+    ctx.courier_store = SimpleNamespace(pending=lambda: [SimpleNamespace(node_key=queued)])
+    ctx.admin_store = SimpleNamespace(get=lambda c: c.public_key[:12] == managed)
+    ctx.contact_store.set_locked(_SELF, weakest[5], True)
+    signals = ctx.repo.contact_signals
+
+    def with_messages(nodes):  # noqa: ANN001, ANN202
+        found = signals(nodes)
+        for node, counts in ((messaged, (1, 1)), (wrote, (1, 0))):
+            if node in found:
+                found[node] = replace(found[node], dm_total=counts[0], dm_outbound=counts[1])
+        return found
+
+    ctx.repo.contact_signals = with_messages
+
+    report = await ContactBudget(ctx).measure()
+
+    assert report is not None
+    assert not set(ctx._dev.removed) & {c.name for c in weakest}
+    assert sorted(ctx._dev.removed) == [f"Node{i:02d}" for i in range(6, 14)]
+
+
+async def test_auto_removes_nothing_when_the_device_has_no_key(tmp_path: Path) -> None:
+    """Without a device key the store cannot keep an archived record.
+
+    A removal there would be a delete that nothing can undo. Thus ``auto`` removes nothing,
+    and the report counts each contact that it could not archive.
+    """
+    ctx = _Ctx(tmp_path, count=18, capacity=20, headroom=10, mode="auto")
+
+    async def no_key() -> dict:
+        return {}
+
+    ctx.devstate.self_info = no_key
+
+    report = await ContactBudget(ctx).measure()
+
+    assert report is not None
+    assert ctx._dev.removed == []
+    assert report.archived == 0
+    assert report.failed == 8
+    assert report.tight
 
 
 async def test_the_mode_off_does_not_even_measure(tmp_path: Path) -> None:
