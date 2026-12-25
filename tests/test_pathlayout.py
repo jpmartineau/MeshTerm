@@ -44,6 +44,9 @@ from meshterm.ui.pathlayout import (
 from meshterm.ui.pathlayout import (
     _sweep_rows as sweep_rows,
 )
+from meshterm.ui.pathlayout import (
+    _turns as turns,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -346,6 +349,51 @@ _REAL_FAN = [
 #: A fan in which three long lines leave the origin: to our node, to ``hub``, and to ``cc``.
 _JOIN_FAN = [(), ("hub",), ("aa", "hub"), ("bb", "hub"), ("cc",)]
 
+#: A fan with the shape of a real graph from the node page. Its fullest column holds the
+#: relays ``ii`` and ``ff`` and three long lines, and the lines from ``bb`` and from ``hh``
+#: both go on to ``hub``.
+_TALL_FAN = [
+    ("aa", "bb", "hub", "gate"),
+    ("aa", "cc", "dd", "gate"),
+    ("ee", "cc", "ff", "hub", "gg"),
+    ("aa", "hh", "hub", "gg"),
+    ("cc", "ii", "hub", "gg", "gate"),
+    ("cc", "dd", "gate"),
+    ("cc", "dd", "gg"),
+]
+
+#: A fan of three lanes, also from a real graph. Two long lines leave ``hub``, so joins
+#: permit two lanes, but only if the strongest walk steps off its level line.
+_SMALL_FAN = [
+    ("hub", "gate"),
+    ("hub", "aa", "gate"),
+    ("hub", "bb"),
+    ("hub", "bb", "gate"),
+    ("hub", "gate", "bb"),
+]
+
+#: A fan that fits on three lanes only if its strongest walk goes up and comes back down.
+_BUMP_FAN = [
+    ("aa", "bb", "gate"),
+    ("cc", "dd", "gate"),
+    ("ee", "aa", "bb", "ff"),
+    ("gate",),
+    ("gate", "ff"),
+]
+
+
+def _seat_at_price(paths, price: float, monkeypatch, max_rows: int = 40):  # noqa: ANN001, ANN202
+    """The seat of ``paths`` with ``price`` as the price of the height (0 is no price)."""
+    walks = _walks(paths)
+    monkeypatch.setattr(pathlayout, "_W_LANE", price)
+    ordered.cache_clear()
+    seated.cache_clear()
+    seat = seated(walks, tuple(range(len(walks), 0, -1)), max_rows, LANE_PITCH_ROWS)
+    monkeypatch.undo()
+    ordered.cache_clear()
+    seated.cache_clear()
+    return seat
+
 
 def test_a_node_slides_to_spread_the_markers_over_the_columns() -> None:
     """Two columns share four relays two and two, not three and one.
@@ -377,20 +425,87 @@ def test_a_relay_takes_the_column_and_the_lane_that_make_its_path_level() -> Non
     assert layout.crossings == 0
 
 
-def test_two_lines_from_one_node_join_next_to_that_node() -> None:
-    """Two long lines that leave the origin share one track point in the next column.
+def test_the_lines_from_one_node_join_next_to_that_node() -> None:
+    """Three long lines that leave the origin share one track point in the next column.
 
     A lane for each line needs five lanes in the column of ``aa`` and ``bb``. With the
-    join, the direct line and the line to ``hub`` are one line as far as that column, and
-    the graph needs four lanes.
+    join, the direct line, the line to ``hub``, and the line to ``cc`` are one line as far
+    as that column, and the graph needs three lanes.
     """
     layout = _layout(_JOIN_FAN, width=100, max_rows=22)
     direct = layout.vias[frozenset((SRC_NODE, DST_NODE))]
     (to_hub,) = layout.vias[frozenset((SRC_NODE, "hub"))]
-    assert direct[0] == to_hub  # one place, in the column next to the origin
+    (to_cc,) = layout.vias[frozenset((SRC_NODE, "cc"))]
+    assert direct[0] == to_hub == to_cc  # one place, in the column next to the origin
     assert to_hub[0] == layout.pos["aa"][0]
-    assert layout.rows == 3 * LANE_PITCH_ROWS + 4
+    assert layout.rows == 2 * LANE_PITCH_ROWS + 4
     assert layout.crossings == 0
+
+
+def test_a_tall_graph_joins_two_lines_to_lose_a_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two long lines that arrive at one relay share a place, and the graph loses a lane.
+
+    The fullest column has five items. With a lane for each, the strongest walk is level.
+    The lines from ``bb`` and from ``hh`` both go on to ``hub``, so the layout joins them
+    instead. The graph then needs four lanes, the strongest walk steps one lane, one time,
+    and no line crosses that did not cross before.
+    """
+    roomy = _seat_at_price(_TALL_FAN, 0, monkeypatch)
+    assert roomy.lanes == 5
+    assert bends(roomy.net, list(roomy.lane)) == 0
+    layout = _layout(_TALL_FAN, width=137, max_rows=22)
+    assert layout.vias[frozenset(("bb", "hub"))] == layout.vias[frozenset(("hh", "hub"))]
+    assert len(set(layout.lane.values())) == 4
+    assert layout.rows == 3 * LANE_PITCH_ROWS + 4
+    best = [layout.lane[node] for node in (SRC_NODE, "aa", "bb", "hub", "gate", DST_NODE)]
+    assert sum(abs(b - a) for a, b in pairwise(best)) == 1
+    assert layout.crossings == roomy.crossings
+
+
+def test_a_graph_of_three_lanes_keeps_its_strongest_path_level(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A short graph does not bend its strongest walk to lose a lane.
+
+    Joins permit two lanes here, as a very high price of the height shows. But a lane is
+    worth less in a short graph than in a tall graph, so this graph keeps its three lanes
+    and its level walk.
+    """
+    assert _seat_at_price(_SMALL_FAN, 1000, monkeypatch).lanes == 2
+    layout = _layout(_SMALL_FAN, width=137, max_rows=22)
+    assert len(set(layout.lane.values())) == 3
+    assert len({layout.pos[node][1] for node in (SRC_NODE, "hub", "gate", DST_NODE)}) == 1
+
+
+def test_the_strongest_path_never_turns_back_to_lose_a_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A graph keeps a lane when its strongest walk must go up and come back down without it.
+
+    This fan fits on three lanes only with such a detour. Thus it keeps four lanes and a
+    level walk, however high the price of the height is.
+    """
+    for price in (2, 1000):
+        seat = _seat_at_price(_BUMP_FAN, price, monkeypatch)
+        assert seat.lanes == 4
+        assert bends(seat.net, list(seat.lane)) == 0
+
+
+def test_a_lane_never_costs_a_crossing_or_a_path_that_turns_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The price of the height removes lanes, and it adds no crossing and no detour."""
+    fewer = 0
+    for seed in range(60):
+        paths = _random_fan(seed, routes=5, pool=7, longest=4)
+        roomy = _seat_at_price(paths, 0, monkeypatch)
+        lean = _seat_at_price(paths, pathlayout._W_LANE, monkeypatch)
+        assert lean.lanes <= roomy.lanes
+        assert lean.crossings == roomy.crossings
+        if lean.lanes < roomy.lanes:
+            fewer += 1
+            assert not turns(lean.net, list(lean.lane))
+    assert fewer  # some fans do lose a lane, so the test examined some
 
 
 def _shared_places(seat) -> list[list[int]]:  # noqa: ANN001
@@ -441,16 +556,15 @@ def test_a_short_budget_keeps_its_label_rows_when_joins_let_each_column_fit() ->
 def test_a_short_budget_goes_tight_before_it_bends_the_strongest_path() -> None:
     """Joins that fit a column but bend the strongest path are refused.
 
-    On three lanes, this fan fits only if the walk through ``aa`` and ``bb`` bends. With
-    no limit on the lanes, that walk is level. Thus the layout uses the tight form, where
-    the markers are on text rows directly, and the walk stays level.
+    On three lanes, this fan fits only if the walk through ``aa`` and ``bb`` goes up and
+    comes back down. With no limit on the lanes, that walk is level. Thus the layout uses
+    the tight form, where the markers are on text rows directly, and the walk stays level.
     """
-    paths = [("aa", "bb"), ("aa", "cc", "bb"), ("bb",), ("dd", "bb")]
-    walks = _walks(paths)
-    seat = seated(walks, (4, 3, 2, 1), 9, LANE_PITCH_ROWS)
+    walks = _walks(_BUMP_FAN)
+    seat = seated(walks, (5, 4, 3, 2, 1), 9, LANE_PITCH_ROWS)
     assert seat.gap == 1  # the tight form
-    layout = _layout(paths, width=76, max_rows=9)
-    best = (SRC_NODE, "aa", "bb", DST_NODE)
+    layout = _layout(_BUMP_FAN, width=76, max_rows=9)
+    best = (SRC_NODE, "aa", "bb", "gate", DST_NODE)
     assert len({layout.pos[node][1] for node in best}) == 1
 
 

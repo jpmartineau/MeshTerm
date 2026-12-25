@@ -115,6 +115,11 @@ version.
   repeater, or that arrive at the same repeater, draw as one line near that repeater, and
   they divide farther along.
 
+  Where two lines draw as one, a tall graph can also be less tall, so it leaves more of the
+  page for the text under it. The path with the best evidence then steps up or down one
+  time. It never goes up and then comes back down, and a small graph keeps that path
+  straight.
+
   A graph on a small screen keeps the same order and puts its lines nearer to each other,
   so it also fits the two handhelds. Only on the smallest screens can a line still touch a
   repeater that it passes. And the graph still does not move when you select another route:

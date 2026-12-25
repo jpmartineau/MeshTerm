@@ -46,10 +46,19 @@ they divide there. A join has a small price in step 4, so the layout joins two l
 when that makes the picture more level or lets it use fewer graph lanes (refer to
 :func:`_joins`). A line never joins a line with which it has no common node.
 
+**The height.** A graph that is less tall leaves more of the page for the text under it,
+so a graph lane has a price in step 4. The fullest column gives the most lanes that a graph
+can need, and joins let it use fewer. The layout seats the graph on each smaller number of
+lanes that joins permit, and it keeps the number with the lowest sum of the row cost and
+the price of the lanes (refer to :func:`_seat_rows`). That price grows with the square of
+the number of lanes, so a tall graph gives up a lane sooner than a short graph. The path
+with the highest priority can then leave its level line, but it never turns back: it goes
+up or it goes down, and a graph keeps a lane when that path must do both without it.
+
 **Two forms of the rows.** While the row budget can hold a label row between each two
 graph lanes, each graph lane is ``lane_pitch`` text rows from the next graph lane (or two
-text rows, when that pitch is too tall). A column can have more markers and track points
-than a short budget has such lanes. Then the layout first tries to keep the label rows:
+text rows, when that pitch is too tall). A graph can need more graph lanes than a short
+budget holds in that way. Then the layout first tries to keep the label rows:
 it gives the graph only the lanes that the budget holds, so some track points must join.
 It keeps that picture when each column fits, and when the path with the highest priority
 bends no more than it does with no limit on the lanes. If not, the rows change to the
@@ -131,6 +140,16 @@ _W_PAIR = 50.0
 #: lanes of travel on a plain segment, so the layout joins two lines when that lets a node
 #: sit two lanes nearer to its neighbours, and not only to move a bend.
 _W_JOIN = 3
+
+#: The price of the height of a graph, in the form of the rows that has label rows: this
+#: value times the square of the number of graph lanes. Thus one lane less is worth more in
+#: a tall graph than in a short graph. A graph of five lanes gives up a lane when that adds
+#: no more than 18 to the row cost, a graph of four lanes no more than 14, and a graph of
+#: three lanes no more than 10. One lane of travel on the path with the highest priority
+#: costs 9, and the join that removes a lane costs 3. Thus a graph of three lanes usually
+#: keeps that path level, and a taller graph can bend it one time to lose a lane (refer to
+#: :func:`_seat_rows`).
+_W_LANE = 2
 
 #: The prices of a column that is too full, in the tight form of the rows (refer to
 #: :func:`_row_states`). ``_W_STARVED``: a marker with a line directly above it and directly
@@ -1139,6 +1158,7 @@ def _assign_rows(
     limit: float | None = None,
     base: _RowRun | None = None,
     start: int = 1,
+    way: int = 0,
 ) -> _RowRun | None:
     """Find the least total cost of the lanes (the text rows in the tight form) of ``order``.
 
@@ -1158,9 +1178,12 @@ def _assign_rows(
         base: An earlier run on an order that is the same up to column ``start``. The
             columns before ``start`` come from it, and only the others are done again.
         start: The first column that is not the same as in ``base``.
+        way: ``1`` if the path with the highest priority must never go up from left to
+            right, ``-1`` if it must never go down, and ``0`` if it is free.
 
     Returns:
-        The run, or ``None`` when the cost cannot be below ``limit``.
+        The run, or ``None`` when the cost cannot be below ``limit``, or when ``way``
+        permits no placement.
     """
     middle = (size - 1) / 2
     near = 2 if tight else 1
@@ -1180,6 +1203,7 @@ def _assign_rows(
         rank_l = {item: at for at, item in enumerate(order[c - 1])}
         rank_r = {item: at for at, item in enumerate(order[c])}
         segs = [(rank_l[a], rank_r[b], w) for a, b, w in net.segs[c - 1]]
+        held = [(li, ri) for li, ri, w in segs if w == _W_BEST] if way else []
         # The members of a pair that is walked in both directions stay next to each other.
         stuck = [
             at
@@ -1205,6 +1229,8 @@ def _assign_rows(
                 if total > best_cost:
                     break
                 prev_state = prev_states[p][0]
+                if held and any((prev_state[li] - state[ri]) * way > 0 for li, ri in held):
+                    continue
                 for li, ri, w in segs:
                     d = prev_state[li] - state[ri]
                     total += w * (d if d >= 0 else -d)
@@ -1216,7 +1242,7 @@ def _assign_rows(
                         best_cost, best_prev = total, p
             here.append(best_cost + own)
             back.append(best_prev)
-        if limit is not None and min(here) >= limit:
+        if min(here) >= (float("inf") if limit is None else limit):
             return None
         costs.append(here)
         backs.append(back)
@@ -1255,7 +1281,7 @@ def _swap_delta(net: _Net, order: _Order, c: int, at: int) -> int:
 
 
 def _refine(
-    net: _Net, order: _Order, run: _RowRun, count: int, size: int, tight: bool
+    net: _Net, order: _Order, run: _RowRun, count: int, size: int, tight: bool, way: int = 0
 ) -> tuple[_Order, _RowRun]:
     """Swap two neighbours of a column while that lowers the row cost and adds no crossing.
 
@@ -1279,7 +1305,7 @@ def _refine(
                     continue  # this order of the column has too many placements, or none
                 trial = (*order[:c], swapped, *order[c + 1 :])
                 limit = run[0] - 1e-9
-                got = _assign_rows(net, trial, size, tight, limit=limit, base=run, start=c)
+                got = _assign_rows(net, trial, size, tight, limit=limit, base=run, start=c, way=way)
                 if got is not None and got[0] < limit:
                     order, run, now, better = trial, got, now + delta, True
         if not better:
@@ -1419,21 +1445,20 @@ class _Seat:
     crossings: int
 
 
-def _seat_rows(
-    net: _Net, found: tuple[tuple[int, _Order], ...], size: int, tight: bool
-) -> tuple[list[int], int]:
-    """The lane of each item on ``size`` lanes, and the crossings: ``(lanes, crossings)``.
+def _exact_rows(
+    net: _Net, found: tuple[tuple[int, _Order], ...], size: int, tight: bool, way: int = 0
+) -> tuple[float, list[int], int] | None:
+    """The rows of the exact program on ``size`` lanes: ``(cost, lanes, crossings)``.
 
     Each order with the fewest crossings gets its rows, and the order with the lowest row
     cost wins. Thus, among the pictures that are equally clean, the layout takes the one
-    with the most level lines. A graph that is too large for the exact row program gets
-    its rows from sweeps instead.
+    with the most level lines. ``way`` limits the path with the highest priority to one
+    direction (refer to :func:`_assign_rows`). Returns ``None`` when no such order fits on
+    ``size`` lanes, or when ``way`` permits no rows.
     """
-    fewest, first = found[0]
-    work = _row_work(net, first, size, tight)
-    if work is None or work > _ROW_WORK:
-        return _sweep_rows(net, first, size, tight), fewest
+    fewest = found[0][0]
     best: tuple[_RowRun, _Order, int] | None = None
+    work = 0
     for count, order in found:
         if count > fewest:
             break
@@ -1441,25 +1466,89 @@ def _seat_rows(
         if order_work is None or order_work > _ROW_WORK:
             continue
         limit = best[0][0] if best is not None else None
-        run = _assign_rows(net, order, size, tight, limit=limit)
+        run = _assign_rows(net, order, size, tight, limit=limit, way=way)
         if run is not None and (best is None or run[0] < best[0][0]):
             best = (run, order, count)
-    assert best is not None  # the first order passed the same test above
+            work = order_work
+    if best is None:
+        return None
     run, order, count = best
     swaps = sum(len(column) - 1 for column in order[1:-1])
     if work * swaps <= _REFINE_WORK:
-        order, run = _refine(net, order, run, count, size, tight)
+        order, run = _refine(net, order, run, count, size, tight, way)
         count = _crossings(net, order)
     lane = _lanes(net, order, size, tight, run)
     # Joins can leave a lane with nothing on it. Then the same order is seated again on
     # the lanes in use, so that the two ends are at the centre of the real picture.
     while not tight and len(set(lane)) < size:
         size = len(set(lane))
-        again = _assign_rows(net, order, size, tight)
+        again = _assign_rows(net, order, size, tight, way=way)
         if again is None:
             break
+        run = again
         lane = _lanes(net, order, size, tight, again)
+    return run[0], lane, count
+
+
+def _seat_rows(
+    net: _Net, found: tuple[tuple[int, _Order], ...], size: int, tight: bool
+) -> tuple[list[int], int]:
+    """The lane of each item on ``size`` lanes at most, and the crossings.
+
+    A graph that is too large for the exact row program gets its rows from sweeps. Each
+    other graph gets the exact rows (refer to :func:`_exact_rows`). In the form with label
+    rows, the height has a price (:data:`_W_LANE`). There, the function also seats the
+    graph on each smaller number of lanes that joins permit, and it keeps the number with
+    the lowest sum of the row cost and the price of the lanes. On equal sums, the smaller
+    number wins. On a smaller number of lanes, the path with the highest priority never
+    turns back (refer to :func:`_one_way_rows`).
+    """
+    fewest, first = found[0]
+    work = _row_work(net, first, size, tight)
+    if work is None or work > _ROW_WORK:
+        return _sweep_rows(net, first, size, tight), fewest
+    got = _exact_rows(net, found, size, tight)
+    assert got is not None  # the first order passed the same test above
+    cost, lane, count = got
+    if tight:
+        return lane, count
+    total = cost + _W_LANE * len(set(lane)) ** 2
+    size = len(set(lane)) - 1
+    while size >= 1:
+        fewer = _one_way_rows(net, found, size)
+        if fewer is None:
+            break
+        used = len(set(fewer[1]))
+        fewer_total = fewer[0] + _W_LANE * used * used
+        if fewer_total <= total:
+            total, (cost, lane, count) = fewer_total, fewer
+        size = used - 1
     return lane, count
+
+
+def _one_way_rows(
+    net: _Net, found: tuple[tuple[int, _Order], ...], size: int
+) -> tuple[float, list[int], int] | None:
+    """The exact rows on ``size`` lanes, where the strongest path never turns back.
+
+    The path with the highest priority can go up from left to right, or it can go down,
+    but it does not do both. A path that goes up and then comes back down reads as a
+    detour, and that is too much to pay for one lane. The rows with no such limit come
+    first, because they are the answer when that path does not turn back in them. If it
+    does, the function takes the better of the two directions. Returns ``None`` when
+    ``size`` lanes permit no such rows.
+    """
+    free = _exact_rows(net, found, size, False)
+    if free is None or not _turns(net, free[1]):
+        return free
+    ways = [got for way in (1, -1) if (got := _exact_rows(net, found, size, False, way))]
+    return min(ways, key=lambda got: got[0], default=None)
+
+
+def _turns(net: _Net, lane: list[int]) -> bool:
+    """Whether the path with the highest priority goes up and also goes down."""
+    steps = [lane[a] - lane[b] for gap in net.segs for a, b, w in gap if w == _W_BEST]
+    return min(steps, default=0) < 0 < max(steps, default=0)
 
 
 def _bends(net: _Net, lane: list[int]) -> int:
@@ -1473,25 +1562,25 @@ def _seated(
 ) -> _Seat:
     """Order the graph and give each item a lane, inside a budget of ``max_rows`` rows.
 
-    While the row budget holds the lanes with a label row between them, the lanes are
-    ``lane_pitch`` rows apart, or two rows when that is too tall. A column can have more
-    items than the budget has such lanes. Then the lanes keep their label rows if joins
-    let each column fit, and if that does not bend the path with the highest priority
-    more than a budget with no limit does. If not, the rows change to the tight form: the
-    items go on text rows directly, one row apart.
+    The graph first gets the lanes that it takes when the budget has no limit (refer to
+    :func:`_seat_rows`). While the row budget holds those lanes with a label row between
+    them, the lanes are ``lane_pitch`` rows apart, or two rows when that is too tall. If
+    the budget holds fewer such lanes, the lanes keep their label rows when joins let each
+    column fit on the lanes of the budget, and when that does not bend the path with the
+    highest priority more than a budget with no limit does. If not, the rows change to the
+    tight form: the items go on text rows directly, one row apart.
     """
     net, found = _ordered(seqs, priorities)
     tallest = max(len(column) for column in net.cols)
     # The lanes that the budget holds with a label row between them.
     fit = max(1, (max_rows - _PAD_ROWS) // 2 + 1)
-    if tallest <= fit or tallest == 1:
-        tight = False
-        lane, count = _seat_rows(net, found, tallest, False)
-    else:
-        tight = True
+    lane, count = _seat_rows(net, found, tallest, False)
+    tight = len(set(lane)) > fit and tallest > 1
+    if tight:
+        roomy = lane
         if _row_work(net, found[0][1], fit, False) is not None:
             lane, count = _seat_rows(net, found, fit, False)
-            tight = _bends(net, lane) > _bends(net, _seat_rows(net, found, tallest, False)[0])
+            tight = _bends(net, lane) > _bends(net, roomy)
         if tight:
             lane, count = _seat_rows(net, found, max(2, max_rows - _PAD_ROWS + 1), True)
     if tight:
