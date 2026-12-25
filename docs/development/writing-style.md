@@ -181,6 +181,7 @@ and in quoted text.
 | key | The full value of a public key or a channel secret | |
 | hash | The short identifier that comes from a key: the first one to three bytes of a public key (the path hash mode sets the number), a channel hash, or one hop in a path | short key |
 | key prefix | The first bytes of a public key, longer than a hash: six bytes (12 hex digits) for the address of a direct message and the id of a node in stored history, or four bytes for the author of a room post. It is a truncated key, never a hash | hash (for a key prefix) |
+| hash width | The number of bytes of a key that a node routes on: the length of its hashes, one to three bytes. The header of each packet says the hash width of the node that started it. "Width" alone is permitted where the hash is clear | path hash size |
 | path | An ordered list of hops that you write or force (`a1,3d,…`) | |
 | route | The sequence of nodes that a trace went through or will go through | |
 | hop | One node in a path or a route | |

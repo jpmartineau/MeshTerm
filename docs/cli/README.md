@@ -910,7 +910,9 @@ Yagi-Repeater   repeater      7m     -  a1    45.50190,-73.56740  -      a1b2c3d
 `TYPE` is the node's advertised role in words: `companion`, `repeater`, `room server`,
 `sensor`, or `unknown`. `HEARD` is a relative age, because a person opens this listing to
 find out "what is recent?". `--absolute` changes it to an instant. `PKTS` is the number of
-packets that passive monitoring heard.
+packets that passive monitoring heard. In the `name` order, a contact with no name
+comes after every named contact. In the other orders, it comes last among the contacts
+that tie.
 
 **`HASH` is the token that `--path` and `--to` take.** Thus you do not have to cut it out
 of `KEY` by hand. If you use the wrong width, you address a different node. `HASH` has
@@ -942,14 +944,17 @@ The command returns `5` and `[]` when the device does not know a contact yet.
 A radio holds a fixed number of contacts, and a busy mesh fills it. The sweep makes room:
 it rates every contact, takes the weakest ones off the radio, and keeps each of them here
 with its key, its reception history, and its messages. **Archived is not deleted.** The
-Archived contacts list is one row away in the menu, and sending a message to an archived
-contact puts it back on the radio as part of the send.
+Archived contacts list is one row away in the menu. When you write to an archived contact
+in a chat, MeshTerm asks first, and then puts the contact back on the radio. The courier
+puts an archived recipient back by itself, and it says so in the log and in the
+Watchtower.
 
 In the menu this is a flow that asks you one question at a time. On the command line you
 state the whole policy at once, so three rules hold:
 
 - **It needs a limit.** With no `--keep`, `--keep-percent`, or `--older-than-days`, it is a
-  usage error and nothing is swept. There is no default.
+  usage error and nothing is swept. There is no default. `--keep` and `--keep-percent` are
+  two units of one limit, so you can give only one of them.
 - **It needs a decision.** `--dry-run` reports what it would take. `--yes` takes it. One of
   the two is needed, and both together are a usage error.
 - **A protection always holds.** A contact that you locked, starred in the Watchtower, have
@@ -962,7 +967,7 @@ state the whole policy at once, so three rules hold:
 | `--keep N` | Keep this many of the sweepable contacts, the strongest first. |
 | `--keep-percent P` | Keep this share of them instead, `1` to `100`. This is the ladder of the menu. |
 | `--older-than-days D` | Take only the contacts that have not been heard for `D` days. |
-| `--type ROLE` | Take only these roles: `companion`, `repeater`, `room`, or `sensor`. Repeat the flag for more than one. A contact that advertised no role is never taken. |
+| `--type ROLE` | Take only these roles: `companion`, `repeater`, `room`, or `sensor`. `room server` is the same as `room`. Repeat the flag for more than one. A contact that advertised no role is never taken. |
 | `--max N` | Take at most `N`, the weakest first. |
 | `--dry-run` | Report what it would take. The radio is not touched. |
 | `--yes` | Archive them. |
@@ -996,12 +1001,20 @@ on every row, which is what occurred.
 | `kept` | integer | How many contacts the radio holds now. |
 | `dry_run` | boolean | Whether the run archived nothing on purpose. |
 | `contacts` | array | One record for each selected contact, weakest first. |
-| `contacts[].archived` | boolean | Whether this contact went. |
+| `contacts[].node` | object | The `node` shape. |
+| `contacts[].heard_at` | timestamp \| null | When MeshTerm last heard the contact. `null` is the `never` of the plain face. |
+| `contacts[].packets` | integer | The number of packets of the contact that passive monitoring heard. |
+| `contacts[].archived` | boolean | Whether this contact came off the radio. |
 | `contacts[].percentile` | integer | Its rank among all your contacts, `0` to `100`. The plain face has no column for it, because the order of the rows says the same thing. |
 
-The exit status is the report: `0` when it archived, `5` when no contact matched the
-limits, `4` when not one of them could be removed, and `2` for a command line that states
-no clear intention.
+The exit status is the report:
+
+- `0` when the limits selected at least one contact. A `--dry-run` that selects contacts
+  also returns `0`. A run that removed only some of them returns `0` too, and its rows say
+  which ones failed.
+- `5` when no contact matched the limits.
+- `4` when not one of the selected contacts could be removed.
+- `2` for a command line that states no clear intention.
 
 #### `meshterm monitor`
 
@@ -1184,8 +1197,9 @@ routes go wrong, and nothing on its own screen says so. This listing tells you w
 owners to tell.
 
 Only an **advert** can say what a node uses. An advert names the node that sent it, and
-each other packet is relayed by nodes that did not write the field. A node that MeshTerm
-never heard advertise is not in the listing.
+each other packet is relayed by nodes that did not write the field. A local advert, which
+no repeater carries farther, does not say the width, so MeshTerm reads it from an advert
+that floods. A node that MeshTerm never heard advertise is not in the listing.
 
 ```console
 $ meshterm --demo hashwidths
@@ -1212,19 +1226,26 @@ are under your width. Your own node is not a row, because a radio never hears it
 `NARROW` is `no` on each row: MeshTerm has nothing to compare against, so it makes no
 claim.
 
-**`--json`** is an object with your own widths, then an array of rows.
+**`--json`** is one object. It holds the three facts about your own radio, and the rows in
+a `hashwidths` array.
+
+```json
+{"ours_bytes":3,"nodes":40,"narrower":6,"hashwidths":[{"node":{"name":"Mobile Node","key":"b216ae0000000000000000000000000000000000000000000000000000000000","hash":"b216ae","type":"companion","place":null,"self":false},"width_bytes":1,"narrower":true,"last_seen":"2026-12-25T09:12:40Z"}]}
+```
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `ours_bytes` | integer \| null | The width that your own radio uses. `null` with no device. |
-| `nodes` | integer | The number of rows in the listing. |
+| `nodes` | integer | The number of rows in `hashwidths`. |
 | `narrower` | integer | How many of them are under your own width. |
-| `node` | object | The `node` shape. |
-| `width_bytes` | integer | The width of the node, 1 to 4. |
-| `narrower` | boolean | `true` when the width of the node is under your own. |
-| `last_seen` | timestamp \| null | When MeshTerm last heard the node. `null` is the `never` of the plain face. |
+| `hashwidths` | array | One record for each node, the narrowest first. |
+| `hashwidths[].node` | object | The `node` shape. `hash` is `null` with no device, because the width of your radio sets how long a hash is. |
+| `hashwidths[].width_bytes` | integer | The width of the node, 1 to 4. |
+| `hashwidths[].narrower` | boolean | `true` when the width of the node is under your own. |
+| `hashwidths[].last_seen` | timestamp \| null | When MeshTerm last heard the node. `null` is the `never` of the plain face. |
 
-The command returns `5` and `[]` when no stored advert carries a width.
+The command returns `5`, with an empty `hashwidths` array, when no stored advert carries a
+width.
 
 ---
 
@@ -2205,6 +2226,9 @@ PREFERENCE                   VALUE                                 DEFAULT      
 set_clock_on_connect         off                                   off                                   Set the device clock from this computer when it connects
 suggest_site                 on                                    on                                    Offer the site whose outbound paths your radio hears
 public_on_empty_device       on                                    on                                    Add the standard Public channel to a radio that has none
+gps_sets_location            off                                   off                                   Set your node's location from a GPS receiver on this computer
+gps_interval_s               60                                    60                                    Wait at least this long between two location writes
+gps_move_m                   10                                    10                                    Write a new location only after your node moves this far
 trace_cooldown_s             5                                     5                                     Wait this long before transmitting again
 flood_advert_cooldown_s      60                                    60                                    Extra wait before another mesh-wide advert
 weekly_flood_advert          off                                   off                                   Flood an advert after a week without one

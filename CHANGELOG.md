@@ -34,11 +34,13 @@ version.
 
   On the Cardputer Zero, a GPS unit on the side port and a Cap LoRa cannot both work. The
   side port and the header that a Cap goes on are the same serial port, and each Cap
-  carries a GPS of its own. MeshTerm never opens a port that the node of the radio you are
-  connected to already reads. So while a Cap drives your radio, MeshTerm leaves the side
-  port alone and uses the GPS of the Cap. Connect to a companion instead and the side port
-  is yours, even with the Cap still fitted, and MeshTerm hands the port straight back if
-  you connect to the Cap again.
+  carries a GPS of its own. A Cap is driven by a small node that MeshTerm runs beside the
+  app, and that node reads the GPS of the Cap. MeshTerm never opens a port that such a node
+  already reads. So while a Cap drives your radio, MeshTerm leaves the side port alone and
+  uses the GPS of the Cap. Connect to a companion instead, and the side port is yours, also
+  with the Cap still fitted. If you then connect to the Cap again, MeshTerm gives the port
+  back to it at once.
+
   MeshTerm also says in the log what the port gave, twenty seconds after it opens it: that
   nothing answered, that something answered which is not a GPS at that speed, or that the
   receiver works and has no fix yet. A port that opens proves nothing by itself, and
@@ -57,7 +59,103 @@ version.
   Zero. MeshTerm draws the console of those two with a font of its own, so it already knows
   what they can draw. ([#46](https://github.com/jpmartineau/MeshTerm/issues/46))
 
+- **The Hash widths page shows which nodes route on fewer bytes of a key than your radio.**
+  Each packet says how many bytes of a public key its sender uses to name the repeaters of
+  a route: one, two, or three. A mesh must agree about that number. With one byte, two
+  nodes near each other often share a hash, and a repeater then cannot tell which of them
+  a route means. So a busy area moves to two or three bytes, and a node that stays on one
+  byte is the node whose routes go wrong. Nothing on its own screen tells its owner.
+
+  The new page is in the Watch section of the menu, and on the command line it is
+  `meshterm hashwidths`. A histogram of the widths comes first, with your own width named.
+  Then the nodes follow, in one section for each width, the narrowest first. Ctrl with the
+  arrow keys sorts the nodes inside each section, and Enter opens the page of a node, your
+  own included. MeshTerm learns the width of a node only from its adverts, because only an
+  advert names the node that wrote it. A local advert, which no repeater carries farther,
+  does not say the width, so MeshTerm reads it from an advert that floods. It also reads
+  the width from the adverts that are already in your history, so the page knows most of
+  the nodes that you heard before.
+
+  A node under your width now carries a warning sign wherever MeshTerm names it: in a chat,
+  in the Messages list, and in Contacts. Where there is room, the sign comes with the
+  number. In a chat, the width is the last field of the sender chip
+  (`Olivier.T │ ⚠ 1 byte`). Where your terminal draws arrows and not chips, the width
+  follows the name as `(⚠ 1 byte)`, and Contacts writes the same note after the name. The
+  Messages list, and a list on a handheld, have room for the sign only. The node page says
+  both widths, the width of the node and yours.
+
+  MeshTerm draws the plain form of the sign, and not the one of your emoji font, so the
+  sign has the amber of every other warning in the app. A patched Nerd Font gives a filled
+  triangle instead. On a chip, the sign stays amber on the dark fill, also when you select
+  the message.
+
+- **MeshTerm counts the free contact slots of your radio each time that it connects.** A
+  radio holds a fixed number of contacts. When its table is full, it cannot add a node that
+  it hears. Worse, a direct message from a node that has no contact on the radio is lost,
+  and no error says so. Now, when there are fewer free slots than you want, the **Archive
+  contacts…** row of the Contacts list shows how many are left, in amber.
+
+  Two preferences in the Nodes group control this. **Contact headroom** is how many free
+  slots you want: 10 by default, and 0 switches the count off. **When it fills up** says
+  what MeshTerm does then: offer a sweep (the default), sweep on its own, or nothing. A sweep
+  on its own archives only as many contacts as it needs, and never a protected one. MeshTerm
+  does not count a radio whose firmware does not report the size of its table, because a
+  guessed size could archive contacts for no reason.
+
+- **`meshterm contacts sweep` archives the weakest contacts from a script.** Until now, the
+  menu was the only way to make room on a full radio, and it asks one question at a time.
+  The command takes the whole policy at once: how many contacts to keep (`--keep` or
+  `--keep-percent`), how long a contact must be silent (`--older-than-days`), which roles
+  (`--type`), and a maximum (`--max`). Each limit that you add can only make the sweep
+  smaller. `--dry-run` shows what it would take, and `--yes` takes it. With neither, or with
+  no limit, the command archives nothing. The menu and the command rank the contacts in the
+  same way, and a protected contact is safe from both. If MeshTerm cannot keep the archived
+  record of a contact, the sweep leaves that contact on the radio and reports it as failed.
+  Refer to [the command line manual](docs/cli/README.md#meshterm-contacts-sweep).
+
+- **The Locked contacts list shows each lock, when you set it, and which locks do nothing.**
+  The last row of the Contacts list opens it, while something is locked. A lock keeps a
+  contact out of each sweep. But MeshTerm already keeps a contact that you wrote to, that
+  you manage, that you starred, or that wrote to you, so a lock on such a contact adds
+  nothing. The list names the rule that already keeps each one, and puts those locks first.
+  Enter takes one lock off. One row takes off each lock that a rule covers, and it asks
+  first. A lock from before this version has no date, because MeshTerm cannot know when you
+  set it. The list also shows the locks that you set on your other radios.
+
+- **A node page names the repeaters that bring the node to you.** The Info tab has a new
+  **via** row. It names the repeaters that carried the packets of this node to you, the
+  busiest first, with how many packets came each way. It names three of them and counts the
+  rest. A repeater that no contact names shows its key prefix in grey. A node that you only
+  heard direct has no such row.
+
 ### Changed
+
+- **A lock now holds on each of your radios.** Each radio kept its own locks, so a contact
+  that you locked on one companion could be swept from the next one. A lock is your
+  decision about a node, so it now holds wherever you connect. The first time that you run
+  this version, MeshTerm joins the locks of all your radios into one set. An archive stays
+  with the radio that the contact came off.
+
+- **The sweep keeps more of the contacts that you need.**
+
+  - A contact with a message waiting in the outbox is never swept, because the courier
+    must be able to deliver it.
+  - A companion that wrote to you is never swept. A radio drops a direct message from a node
+    that it does not hold, with no error, so an archived friend could write to you and you
+    would never know.
+  - A repeater that carries your own traffic gets a better score. MeshTerm counts the
+    repeaters of your traces and of your path discoveries. Before, the sweep could offer to
+    archive the repeater that each of your messages goes through.
+
+- **Clock drift sorts the nodes inside each of its sections.** Ctrl with the arrow keys
+  chooses the column and the direction, and the sort applies to each section at the same
+  time. No node moves to another section. The key of each node is now the last column, and
+  ← and → scroll a row that is wider than the screen.
+
+- **A node with no name now sorts after every named node.** A list draws such a node as
+  `unknown`, and it sorted the node by that word, among the names that start with "u". Now
+  these nodes come last in a sort by name, in both directions, and last in a tie in each
+  other sort. This applies to each list of nodes and to `meshterm contacts`.
 
 - **A sender chip now divides what it says into fields.** Where your terminal draws the
   rounded chips, the star of your own node, the padlock of a locked contact, and the name
@@ -66,13 +164,6 @@ version.
   the chip behind it, so it divides the fields without competing with them. A message you
   pick turns its name white, and the lines between the fields stay as they were: the
   selection lights the words, and not the chrome around them.
-- **The warning sign of a narrow hash is drawn by MeshTerm, and no longer by your emoji
-  font.** Where your font has no warning sign of its own, the terminal took one from the
-  emoji font, which chooses its own colours and its own shape. MeshTerm now asks for the
-  plain form, and a patched Nerd Font supplies a filled triangle instead. In a sender chip
-  the sign keeps the amber it has everywhere else in the app, on the dark fill of the chip,
-  so it reads as the yellow-on-dark warning sign you know. Picking the message turns the
-  words white and leaves the sign as it is.
 - **A node that never said what kind it is now shows a ring in the lists.** A node states
   its kind in an advert: a companion, a repeater, a room server, or a sensor. A node you
   only overheard has never said, and a node you kept from a sweep may not have said since.
@@ -140,6 +231,46 @@ version.
 
 ### Fixed
 
+- **A channel message now shows on the Routes tab of its sender.** A channel packet does
+  not say who sent it on the air. MeshTerm stored it with no sender, so the repeater that
+  first heard the sender was lost, and a message that came to you through that repeater was
+  on no route of the sender's node page. MeshTerm holds the key of each of your channels,
+  so it now reads the name of the sender in the message and finds the node. The Routes tab
+  shows the chain of repeaters that the packet went through as a route marked "as heard",
+  with how long ago. Each such route leaves through a repeater that no other row of the tab
+  names. MeshTerm also does this for the channel packets that are already in your history.
+  A name that two nodes use gives no sender, because a guess would draw a false route.
+
+- **MeshTerm no longer invents direct neighbours from direct-routed packets.** A flooded
+  packet lists the repeaters that it went through. A direct-routed packet lists the
+  opposite: the repeaters that it must still go through. MeshTerm read both lists in the
+  same way, so it took the far end of a direct route for a neighbour of your node, and gave
+  that false link the signal strength of the reception. On one radio, 39 of its 97 direct
+  neighbours came from this error. Now a direct-routed packet adds only the links between
+  the hops that it names, as a route that its sender wrote.
+
+- **The courier delivers to a contact that a sweep archived.** A radio can only send to a
+  contact that it holds. The courier waited for an archived recipient to come back, nothing
+  brought it back, and the message never left. Now the courier adds the contact back to the
+  radio and delivers, and it says so in the log and in a Watchtower alert. If the radio
+  refuses to take the contact back, for example because its table is full, the message stays
+  queued, and the log says so one time. When you archive a contact from its node page while
+  a message waits for it, the confirm says that the courier will add the contact back.
+
+- **A contact that your radio adds back after a sweep no longer loses its archive.** When
+  auto-add is on, a radio adds a contact again when it hears an advert. MeshTerm then forgot
+  that a sweep had taken the contact, and the Archived list became shorter with no word.
+  Now the contact is live again, and its node page has an **archive** row, for example
+  `came back 2026-12-11 · archived 2026-11-20`. The log also says it one time.
+
+- **The Archived list shows the newest name and position of each node.** MeshTerm wrote an
+  archived record one time, on the day of the sweep. It kept hearing the node, but the
+  record kept the old name and the old position. Now the Archived list reads your history
+  each time that you open it, so a node that changed its name is in the list under its new
+  name. Only a reception that is newer than the record can change it, so an old name never
+  comes back. On one real store, 6 of 761 archived records had a new name, and 11 had a new
+  position.
+
 - **A node named with a symbol no longer pushes a name off the route graph.** The route
   graph, the map and the fan of the mesh walk draw on a grid of fixed cells, and each of
   them gives one cell to each letter of a name. A name arrives over the radio, and anybody
@@ -173,13 +304,6 @@ version.
   DEBUG asked for everything, but the library stayed at INFO, so the line that says why a
   link was declared dead never reached the file. The library now follows the level you set.
 
-- **The Hash widths page no longer closes when you press Enter on your own node.** Your
-  radio is on that page, in the group of its own width, and it is the first row. MeshTerm
-  keeps no contact record for your own node, so that row had nothing to open, and the page
-  read the empty answer as "go back" and closed. Enter there now opens the page of your
-  node, as it does for every other row. A row that truly has nothing to open leaves the
-  page standing.
-
 - **Page Up and Page Down now move by one page.** They moved by more, and sometimes by
   much more. A page is a screen of lines, but MeshTerm counted rows, and a row is not
   always one line. A section heading takes a line, the blank line before it takes another,
@@ -203,8 +327,8 @@ version.
 - **The older Cap LoRa868 of the Cardputer Zero connects without a profile of your own.**
   Version 1.0.0 taught MeshTerm to drive that Cap, which has no antenna switch and no
   switch chip at I2C address `0x43`. It was not enough. MeshTerm asked that address what
-  was there, and accepted only two of the answers that mean "nobody is at this address".
-  The Cardputer Zero gives a third one, an input/output error, which MeshTerm read as a
+  was there, and accepted only some of the answers that mean "nobody is at this address".
+  The Cardputer Zero gives another one, an input/output error, which MeshTerm read as a
   broken bus. So an owner of the older Cap read "0x43 on /dev/i2c-1 could not be read" and
   still could not connect, and the only way through was to write a profile by hand.
 

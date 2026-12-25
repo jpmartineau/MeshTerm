@@ -50,6 +50,15 @@ meshterm config backup node.toml      # archive every setting to TOML
 meshterm config restore node.toml --dry-run
 meshterm preferences set weekly_flood_advert on   # flood an advert once a week, when quiet
 
+# Make room on a full radio: read the sweep first, then do it. An archived contact
+# keeps its key and its history, and you can put it back on the radio later.
+meshterm contacts sweep --keep 250 --older-than-days 90 --dry-run
+meshterm contacts sweep --keep 250 --older-than-days 90 --yes
+
+# What the mesh agrees about: wrong clocks, and nodes on a narrower hash than yours
+meshterm clocks
+meshterm hashwidths --json | jq -r '.hashwidths[] | select(.narrower) | .node.name'
+
 # Passive capture window (records to the history, transmits nothing)
 meshterm monitor --seconds 60
 ```

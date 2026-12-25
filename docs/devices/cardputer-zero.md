@@ -369,7 +369,8 @@ it hold back how often MeshTerm writes a location, and
 [Configuring MeshTerm](../guide/configuration.md#a-gps-on-this-computer) explains all
 three.
 
-MeshTerm does three things when you switch it on, and puts all three back when you quit:
+MeshTerm does three things when you switch it on. It puts all three back when you quit,
+when you switch the preference off, and when you connect to a Cap:
 
 1. It powers the side port, which has no power until something asks for it.
 2. It sets the port to carry a serial line, and not I2C.
@@ -402,8 +403,8 @@ port works. If you then connect to the Cap, MeshTerm gives the port back to it a
 The log of MeshTerm says what happened. Read it on the **Log** page, or in
 `~/.meshterm/meshterm.log`.
 
-- **"the receiver of the radio of this board"** means that a Cap is fitted, and the Cap
-  owns the port. This is the paragraph above.
+- **"the receiver of the radio that is connected"** means that a Cap drives your radio,
+  and the Cap owns the port. This is the paragraph above.
 - **"no write permission"** means that your user is not in the `gpio` group. The system
   of the Cardputer Zero puts the first user in that group. Run `groups` to check.
 - **"nothing answered"** means that the port is live and empty. Check that the unit is

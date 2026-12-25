@@ -140,6 +140,12 @@ your hardware better than a table does. Most receivers send NMEA at 9600 baud, a
 M5Stack's send at 115200. If you give the wrong speed, MeshTerm opens the port and reads
 nothing.
 
+The table has one more key, `switches`, for a board that must turn on an LED-class switch
+in `/sys/class/leds` before its port carries the receiver. Each entry is
+`"name=brightness"`. Almost no machine needs it, and a board that MeshTerm knows brings
+its own. MeshTerm refuses a key that it does not know, so a misspelled key gives an error
+and not a receiver that is silently absent.
+
 A receiver needs no driver and no library. MeshTerm reads the NMEA sentences that each GPS
 receiver with a serial port sends, and it ignores everything else on the port.
 
