@@ -2887,28 +2887,44 @@ class Repository:
         )
         self._conn.commit()
 
-    def channel_packets_without_origin(self) -> list[tuple[str, str, str, tuple[int, ...]]]:
+    def channel_packets_without_origin(
+        self, *, after_id: int = 0, through_id: int | None = None
+    ) -> list[tuple[str, str, str, tuple[int, ...]]]:
         """Each stored channel packet that still has no sender, grouped by its ciphertext.
 
         A ``GRP_TXT`` observation is stored with an empty ``node``, because the packet names
         no sender on the wire (refer to :mod:`~meshterm.services.channel_origin`). These are
-        the rows that :mod:`~meshterm.services.origin_backfill` can still attribute. A row
-        with no relay path is not returned: its origin would add no link to the evidence
-        graph, which is the only reason to find it.
+        the rows that :mod:`~meshterm.services.origin_backfill` can still attribute. A
+        packet that we heard with no relays is one of them, the same as at record time: its
+        origin gives the link from its sender to our node, with the SNR that we measured.
 
         The copies of one message have the same ciphertext, so the query groups them. Thus
         the backfill decrypts one message one time, and stamps each copy of it.
 
+        Args:
+            after_id: Read only the rows whose id is larger than this.
+            through_id: Read only the rows whose id is this or smaller. ``None`` reads to
+                the end. With ``after_id``, this lets the backfill read a large log in small
+                parts, so that no one query stops the event loop for long.
+
         Returns:
             ``(chan_hash, cipher_mac, crypted, row ids)`` for each message.
         """
-        rows = self._conn.execute(
+        # The unary plus keeps SQLite off the index of ``node``. Most packet rows have no
+        # node, so that index gives no help, and a read of one part of the log would then
+        # walk all of them. The id range of the primary key is the fast way in.
+        sql = (
             "SELECT chan_hash, cipher_mac, crypted, GROUP_CONCAT(id) AS ids FROM observations "
-            "WHERE kind = 'packet' AND node IS NULL AND path IS NOT NULL "
+            "WHERE id > ? AND kind = 'packet' AND +node IS NULL AND path IS NOT NULL "
             "AND payload_typename = 'GRP_TXT' "
             "AND chan_hash IS NOT NULL AND cipher_mac IS NOT NULL AND crypted IS NOT NULL "
-            "GROUP BY chan_hash, cipher_mac, crypted"
-        ).fetchall()
+        )
+        params: list[Any] = [after_id]
+        if through_id is not None:
+            sql += "AND id <= ? "
+            params.append(through_id)
+        sql += "GROUP BY chan_hash, cipher_mac, crypted"
+        rows = self._conn.execute(sql, params).fetchall()
         out: list[tuple[str, str, str, tuple[int, ...]]] = []
         for r in rows:
             ids = tuple(int(i) for i in str(r["ids"] or "").split(",") if i)
@@ -2934,6 +2950,15 @@ class Repository:
         )
         self._conn.commit()
         return cur.rowcount
+
+    def last_observation_id(self) -> int:
+        """The largest id in the packet log, or 0 when the log is empty.
+
+        :mod:`~meshterm.services.origin_backfill` reads the log in parts of the id range,
+        up to this value (refer to :meth:`channel_packets_without_origin`).
+        """
+        row = self._conn.execute("SELECT MAX(id) AS last FROM observations").fetchone()
+        return int(row["last"] or 0) if row is not None else 0
 
     def origin_backfill_done(self) -> set[str]:
         """The channels whose packets :mod:`~meshterm.services.origin_backfill` searched.

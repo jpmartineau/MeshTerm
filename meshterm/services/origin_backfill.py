@@ -44,6 +44,10 @@ if TYPE_CHECKING:
 #: size as the arrival backfill, which walks the same rows.
 _CHUNK = 200
 
+#: The number of rows of the packet log, by id, that one query reads. A part this size
+#: reads in a few milliseconds on a desktop, so the event loop never waits long for it.
+_ROWS = 5000
+
 
 async def backfill_origins(
     repo: Repository,
@@ -75,18 +79,28 @@ async def backfill_origins(
         fingerprint = channel_hash(effective_secret(name, secret))
         by_hash.setdefault(fingerprint.lower(), []).append((name, secret))
 
-    found: list[tuple[int, str]] = []
-    packets = repo.channel_packets_without_origin()
-    for start in range(0, len(packets), _CHUNK):
-        for chan_hash, cipher_mac, crypted, ids in packets[start : start + _CHUNK]:
-            candidates = by_hash.get(str(chan_hash).lower())
-            if not candidates:
-                continue
-            node = channel_origin(chan_hash, cipher_mac, crypted, candidates, key_of)
-            if node:
-                found.extend((row_id, node) for row_id in ids)
+    # The log is read in parts of its id range, and each part is written before the next
+    # part is read. One query and one write over the whole log stopped the event loop for
+    # seconds on a desktop (600 000 rows: 2 s to read and 3 s to write), and for much longer
+    # on a handheld. The copies of one message can fall into two parts. Then the second part
+    # decrypts that message again, and nothing else changes.
+    changed = 0
+    last = repo.last_observation_id()
+    for after in range(0, last, _ROWS):
+        packets = repo.channel_packets_without_origin(after_id=after, through_id=after + _ROWS)
+        for start in range(0, len(packets), _CHUNK):
+            found: list[tuple[int, str]] = []
+            for chan_hash, cipher_mac, crypted, ids in packets[start : start + _CHUNK]:
+                candidates = by_hash.get(str(chan_hash).lower())
+                if not candidates:
+                    continue
+                node = channel_origin(chan_hash, cipher_mac, crypted, candidates, key_of)
+                if node:
+                    found.extend((row_id, node) for row_id in ids)
+            if found:
+                changed += repo.set_packet_origins(found)
+            await asyncio.sleep(0)
         await asyncio.sleep(0)
 
-    changed = repo.set_packet_origins(found) if found else 0
     repo.mark_origin_backfill_done(done | set(todo))
     return changed

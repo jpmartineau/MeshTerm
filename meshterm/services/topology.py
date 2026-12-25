@@ -630,7 +630,12 @@ class MeshTopology:
         if not origin or not hops or any(not hop for hop in hops):
             return
         chain = tuple(reversed([str(hop) for hop in hops]))
-        if origin in chain:  # a path through its own origin is not a route to it
+        # A path through its own origin is not a route to it. A path through our own node is
+        # not a route from our node either: a route begins at our node, and it cannot pass
+        # through it again. A packet of our own that a relay sent back to us (the echo of
+        # a channel message) has our node as its origin, and a route from our node to our
+        # node is no route.
+        if origin == self.self_id or origin in chain or self.self_id in chain:
             return
         routes = self._heard.setdefault(origin, {})
         route = routes.get(chain)
@@ -673,6 +678,11 @@ class MeshTopology:
         folded: dict[tuple[str, ...], HeardRoute] = {}
         for route in self._heard.get(origin, {}).values():
             hops = tuple(dict.fromkeys(self._settled(hop) for hop in route.hops))
+            # A short hop that the settle folded into the origin, or into our node, was a
+            # hash that two nodes share, read as the wrong one of them. The chain then names
+            # a node as its own relay, which is no route at all.
+            if origin in hops or self.self_id in hops:
+                continue
             merged = folded.get(hops)
             if merged is None:
                 folded[hops] = HeardRoute(

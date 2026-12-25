@@ -114,9 +114,10 @@ def _heard(repo: Repository, run: int, body: dict, path: str | None, when) -> No
 def test_the_backfill_gives_the_stored_packets_their_sender(tmp_path: Path) -> None:
     """Each copy of one message is stamped, and the second run does no work.
 
-    A packet from a sender that MeshTerm cannot place keeps no origin, and a packet with
-    no relay path is never read: its origin would add no link to the evidence graph, which
-    is the only reason to look for it.
+    A packet from a sender that MeshTerm cannot place keeps no origin, and a row with no
+    stored path at all is never read. (The recorder stores a packet that we heard with no
+    relays with an empty path, not with none: refer to
+    :func:`test_a_packet_heard_with_no_relays_gets_its_sender_too`.)
     """
     repo = Repository(tmp_path / "origins.db")
     run = repo.start_run("monitor", {}, None)
@@ -176,4 +177,56 @@ def test_the_backfill_never_writes_over_an_origin_that_the_device_gave(tmp_path:
     key_of = _resolver(_contact(RIVER_KEY, "River Rat"))
     assert asyncio.run(backfill_origins(repo, channels, key_of)) == 0
     assert [p.origin for p in repo.packet_paths()] == ["aa11bb22cc33"]
+    repo.close()
+
+
+def test_a_packet_heard_with_no_relays_gets_its_sender_too(tmp_path: Path) -> None:
+    """The backfill stamps a zero-hop packet, the same as the recorder does at record time.
+
+    The recorder stores such a packet with an empty path. Its origin is the strongest link
+    that the evidence graph gets: we heard the sender itself, with nothing between.
+    """
+    repo = Repository(tmp_path / "origins.db")
+    run = repo.start_run("monitor", {}, None)
+    body = grp_txt_body(DEFAULT_PUBLIC_SECRET, "River Rat: right here", utcnow())
+    _heard(repo, run, body, "", utcnow())
+
+    channels = {channel_identity(*PUBLIC): PUBLIC}
+    key_of = _resolver(_contact(RIVER_KEY, "River Rat"))
+    assert asyncio.run(backfill_origins(repo, channels, key_of)) == 1
+    assert [(p.origin, p.hops) for p in repo.packet_paths()] == [("e95ea4e81cd7", [])]
+    repo.close()
+
+
+def test_the_backfill_reads_a_large_log_in_parts(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """The log is read in small parts of its id range, and no row falls between two parts.
+
+    One query and one write over a whole log stopped the event loop for seconds. The copies
+    of one message can fall into two parts. Each copy still gets its sender.
+    """
+    import meshterm.services.origin_backfill as backfill
+
+    monkeypatch.setattr(backfill, "_ROWS", 2)
+    repo = Repository(tmp_path / "origins.db")
+    run = repo.start_run("monitor", {}, None)
+    now = utcnow()
+    for n in range(3):
+        body = grp_txt_body(DEFAULT_PUBLIC_SECRET, f"River Rat: copy {n}", now)
+        # Three copies of each message, so that the parts of two rows cut across them.
+        for hop in ("966750", "dadada", "cc4487"):
+            _heard(repo, run, body, hop, now)
+    reads: list[tuple[int, int | None]] = []
+    read = repo.channel_packets_without_origin
+
+    def counted(*, after_id: int = 0, through_id: int | None = None):  # noqa: ANN202
+        reads.append((after_id, through_id))
+        return read(after_id=after_id, through_id=through_id)
+
+    monkeypatch.setattr(repo, "channel_packets_without_origin", counted)
+
+    channels = {channel_identity(*PUBLIC): PUBLIC}
+    key_of = _resolver(_contact(RIVER_KEY, "River Rat"))
+    assert asyncio.run(backfill_origins(repo, channels, key_of)) == 9
+    assert {p.origin for p in repo.packet_paths()} == {"e95ea4e81cd7"}
+    assert reads == [(0, 2), (2, 4), (4, 6), (6, 8), (8, 10)]
     repo.close()

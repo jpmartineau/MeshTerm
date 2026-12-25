@@ -496,3 +496,52 @@ async def test_the_monitor_gives_an_overheard_channel_packet_its_sender(tmp_path
     }
     assert heard.node is None  # the event object itself is never changed
     repo.close()
+
+
+class _FailingState:
+    """A stub device state whose reads always fail, and that counts each try."""
+
+    def __init__(self) -> None:
+        self.tries = 0
+
+    async def channel_slots(self) -> list:
+        self.tries += 1
+        raise ConnectionError("the radio does not answer")
+
+    async def contacts(self) -> list:
+        return []
+
+
+async def test_a_failed_read_is_not_tried_again_for_each_channel_packet(tmp_path: Path) -> None:
+    """A burst of channel packets after a failed read makes one read, not one for each packet.
+
+    The recorder writes the packets one at a time. A device read that waits for its timeout
+    on each packet of a burst would stop the recording of all of them. Each packet is still
+    recorded, with no origin.
+    """
+    from meshterm.core.channels import DEFAULT_PUBLIC_SECRET
+    from meshterm.core.events import MeshEvent
+    from meshterm.demo.traffic import grp_txt_body
+
+    repo = Repository(tmp_path / "origin.db")
+    ctx = _StubContext(repo, MockDevice())
+    state = _FailingState()
+    ctx.devstate = state
+    service = MonitorService(ctx)
+    await service.start()
+
+    for n in range(5):
+        body = grp_txt_body(DEFAULT_PUBLIC_SECRET, f"River Rat: copy {n}", utcnow())
+        ctx.events.publish(
+            MeshEvent.observation_event(
+                Observation(node=None, kind="packet", path="966750", snr=1.0, raw=body)
+            )
+        )
+    await asyncio.sleep(0.05)
+    await service.stop()
+
+    assert state.tries == 1
+    paths = repo.packet_paths()
+    assert len(paths) == 5
+    assert all(p.origin is None for p in paths)
+    repo.close()

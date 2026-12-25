@@ -1541,3 +1541,37 @@ def test_a_node_heard_only_direct_has_no_relays_to_name() -> None:
     """Nothing stood between us, so the ``via`` row says nothing and is left off the page."""
     topo = _topo(packet_paths=[_flood("c0ffeec0ffee", [])], contacts=[REPEATER, _CHAIN])
     assert topo.heard_relays("c0ffeec0ffee") == []
+
+
+def test_a_hash_folded_into_the_origin_never_names_the_node_as_its_own_relay() -> None:
+    """A short relay hash that the settle reads as the origin gives no chain and no relay.
+
+    The relay ``c0`` of this flood is a repeater that shares the first byte of the key of
+    the sender. No contact explains the hash, so the settle folds it into the one longer id
+    that starts with it, which is the sender itself. The chain then names the sender as the
+    relay beside the sender, and the ``via`` row would say that the node brings itself in.
+    """
+    stranger = "c0ffeec0ffee"  # a sender that no contact names, as a channel stamp gives it
+    packets = [
+        _flood(stranger, ["c0", "3d63c6429436"]),
+        _flood(stranger, ["f2c24f54551e", "3d63c6429436"]),
+    ]
+    topo = _topo(packet_paths=packets, contacts=[REPEATER, FAR])
+    assert all(stranger not in route.hops for route in topo.heard_routes(stranger))
+    assert [r.node for r in topo.heard_relays(stranger)] == ["f2c24f54551e"]
+
+
+def test_a_chain_through_our_own_node_is_not_a_heard_route() -> None:
+    """A relay hash that reads as our node gives no chain: a route cannot pass through us."""
+    packets = [_flood("c0ffeec0ffee", [US, "3d63c6429436"])]
+    topo = _topo(packet_paths=packets, contacts=[REPEATER, _CHAIN])
+    assert topo.heard_routes("c0ffeec0ffee") == []
+    assert topo.heard_relays("c0ffeec0ffee") == []
+
+
+def test_the_echo_of_our_own_packet_is_not_a_heard_route() -> None:
+    """A relay sends our own channel message back to us, and that is no route to our node."""
+    packets = [_flood(US, ["3d63c6429436"])]
+    topo = _topo(packet_paths=packets, contacts=[REPEATER, _CHAIN])
+    assert topo.heard_routes(US) == []
+    assert topo.heard_relays(US) == []

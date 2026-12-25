@@ -51,6 +51,10 @@ ACTIVITY_BUCKETS = 360
 #: one message. This is the same shape as the resolver cache of the chat service.
 _ORIGIN_TTL_S = 300.0
 
+#: How long (seconds) the service waits after a failed read of the channels or the contacts
+#: before it tries that read again. Until then, a channel packet is recorded with no origin.
+_ORIGIN_RETRY_S = 30.0
+
 
 class MonitorService:
     """Store heard packets in the history, as a subscriber of the event hub (always on).
@@ -122,6 +126,8 @@ class MonitorService:
         self._origin_channels: list[tuple[str, bytes]] | None = None
         self._origin_keys: NameKeyResolver | None = None
         self._origin_at = 0.0
+        # When the last of those reads failed (refer to _ORIGIN_RETRY_S).
+        self._origin_failed_at = -_ORIGIN_RETRY_S
         self._seed_from_history()
 
     def _seed_from_history(self) -> None:
@@ -341,6 +347,11 @@ class MonitorService:
         now = time.monotonic()
         if self._origin_keys is not None and now - self._origin_at < _ORIGIN_TTL_S:
             return (self._origin_channels or []), self._origin_keys
+        # A read that failed is not tried again for each packet. The recorder writes the
+        # packets one at a time, so a device read that waits for its timeout on each one of
+        # a burst stops the recording of all of them.
+        if now - self._origin_failed_at < _ORIGIN_RETRY_S:
+            return (self._origin_channels or []), self._origin_keys
         devstate = getattr(self._ctx, "devstate", None)
         if devstate is None:
             return [], None
@@ -348,13 +359,16 @@ class MonitorService:
             slots = await devstate.channel_slots()
             contacts = await devstate.contacts()
             stored_names, named_at = self._ctx.repo.node_names_with_times()
+            from .trace_runner import make_name_key_resolver
+
+            keys = make_name_key_resolver(contacts, stored_names, heard=named_at)
         except Exception as exc:  # noqa: BLE001 - the stamp is best effort, and never fatal
             self._ctx.log.debug("monitor: cannot read the channels or the contacts: %s", exc)
+            self._origin_failed_at = now
             return (self._origin_channels or []), self._origin_keys
-        from .trace_runner import make_name_key_resolver
 
         self._origin_channels = [(s.name, s.secret) for s in slots if s.secret]
-        self._origin_keys = make_name_key_resolver(contacts, stored_names, heard=named_at)
+        self._origin_keys = keys
         self._origin_at = now
         return self._origin_channels, self._origin_keys
 
