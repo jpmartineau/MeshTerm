@@ -55,6 +55,28 @@ the number of lanes, so a tall graph gives up a lane sooner than a short graph. 
 with the highest priority can then leave its level line, but it never turns back: it goes
 up or it goes down, and a graph keeps a lane when that path must do both without it.
 
+**Slides.** Step 1 comes before the order is known, so it cannot know which lines are
+neighbours. When the order is known, a relay can slide along its own lines to another
+column. A slide changes no edge, and the layout keeps it only when it adds no crossing and
+no graph lane (refer to :func:`_slid`). A slide can remove a fork of three lines: the relay
+moves into the column of its neighbour, and one of the three lines then leaves later, at a
+join.
+
+**Forks.** A relay that sends two lines up, or two lines down, is hard to read, because
+the two lines share their first cells. Thus a line that leaves a relay on the same side as
+another line has a price in step 4, and so has a third line in one join (refer to
+:func:`_fan`). Two lines are free. Three lines that go up, level, and down are free also,
+because each line has a direction of its own. The origin and our node have no such price:
+each path starts at one and ends at the other. The price at a relay moves lines inside the
+height that the graph has, and it never adds a graph lane. A third line in one join can
+add a graph lane.
+
+**Empty space.** A large empty space between two lines is hard to read, because the eye
+must go far to follow them. Thus the empty graph lanes between two neighbours of a column
+have a price in step 4, and a long edge pays little more than a short edge to change its
+lane. The result is that two lines come together earlier, or divide later, and that a long
+edge bends in its middle when the other choice is to go around an empty space.
+
 **Two forms of the rows.** While the row budget can hold a label row between each two
 graph lanes, each graph lane is ``lane_pitch`` text rows from the next graph lane (or two
 text rows, when that pitch is too tall). A graph can need more graph lanes than a short
@@ -119,12 +141,13 @@ _PAD_ROWS = 2 * GRAPH_END_DOTS // 4
 
 #: The cost of one lane of vertical travel on an edge segment, by the kind of the segment.
 #: A segment of the path with the highest priority costs most, so that path bends least. A
-#: segment between two track points costs more than a plain segment, so a long edge stays
-#: level across the columns that it only crosses. A segment between two track points of
-#: the path with the highest priority keeps the higher cost of that path.
+#: segment between two track points costs a little more than a plain segment. Thus a long
+#: edge bends next to a node when nothing else decides, but it can bend in its middle to
+#: come near another line earlier. A segment between two track points of the path with
+#: the highest priority keeps the higher cost of that path.
 _W_PLAIN = 2
 _W_BEST = 9
-_W_TRACK = 6
+_W_TRACK = 3
 
 #: The cost of one lane between an endpoint and the middle lane. It keeps the origin and
 #: our node near the vertical centre of the graph when nothing else decides.
@@ -150,6 +173,20 @@ _W_JOIN = 3
 #: keeps that path level, and a taller graph can bend it one time to lose a lane (refer to
 #: :func:`_seat_rows`).
 _W_LANE = 2
+
+#: The price of one *crowded line* at a relay: a line that leaves the marker above it, or
+#: below it, together with another line (refer to :func:`_fan`). A third track point in one
+#: shared place has the same price, because that place then divides into three lines. The
+#: price is that of three lanes of travel on a plain segment. Thus a relay sends two lines
+#: to the same side only when the other pictures bend the lines much more. A slide can
+#: also make the row cost higher by this value at most (refer to :func:`_slid`).
+_W_FAN = 6
+
+#: The price of empty space in a column, in the form of the rows that has label rows: this
+#: value times the square of the number of empty graph lanes between two neighbours of the
+#: column. One empty lane costs almost nothing. An empty space of two lanes or more costs
+#: enough to move a line into it.
+_W_SPACE = 1
 
 #: The prices of a column that is too full, in the tight form of the rows (refer to
 #: :func:`_row_states`). ``_W_STARVED``: a marker with a line directly above it and directly
@@ -558,6 +595,11 @@ class _Net:
         left: The items in the column to the left to which a segment joins each item.
         right: The same for the column to the right.
         tracks: The track points of each long edge, from left to right.
+        things: What each item is: the node id of a marker, or ``(edge, column)`` for a
+            track point.
+        forks: For each gap between two columns, the relays of the left column that have
+            more than two lines across the gap, each as ``(marker, items at the far ends)``.
+        merges: The same for the relays of the right column.
         bonds: The nodes next to each track point, as keys. A track point has a key for
             the node at the left end of its edge when that node is in the column before,
             and a key for the node at the right end when that node is in the next column.
@@ -624,6 +666,17 @@ class _Net:
         self.tracks = {
             key: tuple(index[p] for p in chain) for key, chain in chains.items() if chain
         }
+        self.things = list(index)
+        self.forks: list[list[tuple[int, tuple[int, ...]]]] = [[] for _ in raw]
+        self.merges: list[list[tuple[int, tuple[int, ...]]]] = [[] for _ in raw]
+        for item, node in self.nodes.items():
+            if node in (SRC_NODE, DST_NODE):
+                continue
+            c = self.col_of[item]
+            if len(self.right[item]) > 2:
+                self.forks[c].append((item, tuple(self.right[item])))
+            if len(self.left[item]) > 2:
+                self.merges[c - 1].append((item, tuple(self.left[item])))
         self.bonds: dict[int, frozenset[int]] = {}
         for key, chain in chains.items():
             a, b = spans[key]
@@ -653,6 +706,7 @@ class _Net:
         #: The memos of the steps that the search repeats on the same input.
         self.solved: dict[tuple, tuple[int, ...]] = {}
         self.placements: dict[tuple, list[tuple[tuple[int, ...], float]] | None] = {}
+        self.roomy: tuple[list[int], int, float | None] | None = None
 
 
 # ----------------------------------------------------------------------------------- order
@@ -940,7 +994,8 @@ def _ordered(
     The columns come from :func:`_columns` with the slide that makes the fullest column
     smaller. That slide can cost a crossing. Thus, when the best order still has a
     crossing, the function also orders the graph on its plain balanced columns, and keeps
-    whichever has fewer crossings.
+    whichever has fewer crossings. Then the markers slide along their own lines where that
+    makes the picture easier to read (refer to :func:`_slid`).
     """
     nodes = list(dict.fromkeys(node for seq in seqs for node in seq))
     rep = merge_bidir_pairs(nodes, {pair for seq in seqs for pair in pairwise(seq)})
@@ -954,8 +1009,204 @@ def _ordered(
             plain = _Net(nodes, seqs, best, plain_col, plain_last, rep)
             plain_found = _best_orders(plain, seqs, priorities)
             if plain_found[0][0] < found[0][0]:
-                net, found = plain, plain_found
+                net, found, col, last = plain, plain_found, plain_col, plain_last
+    net, found = _slid(net, found, nodes, seqs, best, col, last, rep)
     return net, tuple(found)
+
+
+def _slid(
+    net: _Net,
+    found: list[tuple[int, _Order]],
+    nodes: list[str],
+    seqs: tuple[tuple[str, ...], ...],
+    best: int,
+    col: dict[str, int],
+    last: int,
+    rep: dict[str, str],
+) -> tuple[_Net, list[tuple[int, _Order]]]:
+    """Slide markers along their own lines, where that makes the picture easier to read.
+
+    A relay can be in each column between its nearest neighbour on the left and its
+    nearest neighbour on the right. A slide between those columns changes no edge: it only
+    moves the marker along lines that the graph already has. The function ranks each such
+    slide by a quick measure of the columns (refer to ``measure`` below). It tries the
+    slides that make the measure smaller, the best slide first, and it keeps a slide when
+    these three conditions are true:
+
+    - The orders, moved to the new columns, have no more crossings than before (refer to
+      :func:`_moved_orders`).
+    - The graph is not taller than before.
+    - The price of the rows is not higher than before by more than one crowded line
+      (:data:`_W_FAN`). The measure counts a benefit that the rows do not price, so a
+      slide can cost that much.
+
+    Then the function starts again from the new columns, until no slide passes. Each slide
+    that it keeps makes the measure smaller, so the loop always ends. The two endpoints
+    and the members of a two-way group do not slide. A graph that is too large for the
+    exact row program has no row price, so it keeps its columns.
+    """
+    links: dict[str, set[str]] = {n: set() for n in nodes}
+    for seq in seqs:
+        for u, v in pairwise(seq):
+            if rep[u] != rep[v]:
+                links[u].add(v)
+                links[v].add(u)
+    grouped = {n for n in nodes if sum(1 for m in nodes if rep[m] == rep[n]) > 1}
+    fixed = {SRC_NODE, DST_NODE} | grouped
+    col = dict(col)
+
+    def spare(node: str) -> tuple[int, int]:
+        """The lines past the second that leave ``node``, and that arrive at it.
+
+        The long edges of one side count as one line, because they can join next to the
+        node. The two endpoints have no such count.
+        """
+        if node in (SRC_NODE, DST_NODE):
+            return 0, 0
+        at = col[node]
+        short = [0, 0]
+        far = [0, 0]
+        for other in links[node]:
+            d = col[other] - at
+            if abs(d) == 1:
+                short[d > 0] += 1
+            else:
+                far[d > 0] = 1
+        return max(0, short[1] + far[1] - 2), max(0, short[0] + far[0] - 2)
+
+    def measure() -> tuple[int, int, int, int, int, int]:
+        """How hard the columns are to read: a smaller value is better.
+
+        In order: the items of the fullest column (it sets the height), the lines past the
+        second that leave a relay, the lines past the second that arrive at a relay, how
+        unevenly the markers spread over the columns, how unevenly the markers and the
+        track points together do, and the sum of the lengths of the edges in columns.
+        """
+        counts = [0] * (last + 1)
+        marks = [0] * (last + 1)
+        for n in nodes:
+            counts[col[n]] += 1
+            marks[col[n]] += 1
+        length = 0
+        seen = set()
+        for n in nodes:
+            for other in links[n]:
+                key = frozenset((n, other))
+                if key in seen:
+                    continue
+                seen.add(key)
+                lo, hi = sorted((col[n], col[other]))
+                length += hi - lo
+                for at in range(lo + 1, hi):
+                    counts[at] += 1
+        forks = merges = 0
+        for n in nodes:
+            out, into = spare(n)
+            forks += out
+            merges += into
+        return (
+            max(counts),
+            forks,
+            merges,
+            sum(n * n for n in marks),
+            sum(n * n for n in counts),
+            length,
+        )
+
+    for _ in range(2 * len(nodes)):
+        lane, _count, price = _roomy(net, tuple(found))
+        if price is None:
+            break
+        height = len(set(lane))
+        now = measure()
+        moves = []
+        for n in nodes:
+            if n in fixed:
+                continue
+            was = col[n]
+            lo = max((col[o] + 1 for o in links[n] if col[o] < was), default=1)
+            hi = min((col[o] - 1 for o in links[n] if col[o] > was), default=last - 1)
+            for to in range(max(lo, 1), min(hi, last - 1) + 1):
+                if to == was:
+                    continue
+                col[n] = to
+                got = measure()
+                col[n] = was
+                if got < now:
+                    moves.append((got, n, to))
+        moves.sort()
+        for _got, n, to in moves:
+            trial_col = {**col, n: to}
+            trial = _Net(nodes, seqs, best, trial_col, last, rep)
+            moved = _moved_orders(net, trial, found, n, col[n], to, links[n], col)
+            if moved[0][0] > found[0][0]:
+                continue
+            trial_lane, _count, trial_price = _roomy(trial, tuple(moved))
+            if (
+                trial_price is not None
+                and trial_price <= price + _W_FAN
+                and len(set(trial_lane)) <= height
+            ):
+                net, found, col = trial, moved, trial_col
+                break
+        else:
+            break
+    return net, found
+
+
+def _moved_orders(
+    net: _Net,
+    trial: _Net,
+    found: list[tuple[int, _Order]],
+    node: str,
+    was: int,
+    to: int,
+    linked: set[str],
+    col: dict[str, int],
+) -> list[tuple[int, _Order]]:
+    """The orders of ``found`` on the net ``trial``, in which ``node`` is in column ``to``.
+
+    Each marker and each track point that the two nets have in common keeps its place in
+    its column. The marker of ``node`` takes the place of the track points of its own
+    edges in column ``to``, and the new track points of its other edges take the place
+    that it leaves.
+    """
+    step = 1 if to > was else -1
+    # The edges that get shorter are on the side to which the node moves.
+    short = [o for o in linked if (col[o] - was) * step > 0]
+
+    def moved(order: _Order) -> _Order:
+        rank: dict[object, float] = {}
+        for column in order:
+            for at, item in enumerate(column):
+                rank[net.things[item]] = float(at)
+
+        def line(c: int) -> float:
+            """The mean place in column ``c`` of the lines that get shorter."""
+            if c == was:
+                return rank[node]
+            places = [rank[(frozenset((node, o)), c)] for o in short]
+            return sum(places) / len(places)
+
+        def key(thing: object, c: int) -> tuple[float, float]:
+            if thing == node:
+                return line(to), -1.0
+            if thing in rank:
+                return rank[thing], 0.0
+            edge, _c = thing  # type: ignore[misc]
+            (other,) = edge - {node}
+            # The first hop of this edge away from the node, as it was before the move.
+            far = other if col[other] == was - step else (edge, was - step)
+            return line(c), 1.0 + rank[far]
+
+        return tuple(
+            tuple(sorted(column, key=lambda item, c=c: key(trial.things[item], c)))
+            for c, column in enumerate(trial.cols)
+        )
+
+    out = [(_crossings(trial, order), order) for order in (moved(o) for _n, o in found)]
+    out.sort(key=lambda f: f[0])
+    return out
 
 
 # ------------------------------------------------------------------------------------ rows
@@ -1116,13 +1367,36 @@ def _rows_needed(marks: list[bool], can: list[bool], share: bool, squeeze: bool)
     return need
 
 
+def _priced(states: _States, tight: bool) -> _States:
+    """Add the prices of a crowded place and of empty space to the placements of a column.
+
+    A place that three or more track points share divides into three lines or more, so
+    each track point past the second costs :data:`_W_FAN`. In the form of the rows that has
+    label rows, each empty space between two neighbours of the column costs
+    :data:`_W_SPACE` times the square of its empty lanes.
+    """
+    out: _States = []
+    for state, cost in states:
+        run = 1
+        for a, b in pairwise(state):
+            if a == b:
+                run += 1
+                if run > 2:
+                    cost += _W_FAN
+            else:
+                run = 1
+                if not tight and b - a > 1:
+                    cost += _W_SPACE * (b - a - 1) ** 2
+        out.append((state, cost))
+    return out
+
+
 def _states(net: _Net, column: tuple[int, ...], size: int, tight: bool) -> _States | None:
     """The placements of one column on ``size`` lanes (or text rows, in the tight form)."""
     key = (column, size, tight)
     if key not in net.placements:
-        net.placements[key] = (
-            _row_states(net, column, size) if tight else _lane_states(net, column, size)
-        )
+        states = _row_states(net, column, size) if tight else _lane_states(net, column, size)
+        net.placements[key] = _priced(states, tight) if states else states
     return net.placements[key]
 
 
@@ -1159,11 +1433,13 @@ def _assign_rows(
     base: _RowRun | None = None,
     start: int = 1,
     way: int = 0,
+    fans: bool = True,
 ) -> _RowRun | None:
     """Find the least total cost of the lanes (the text rows in the tight form) of ``order``.
 
     The cost is the vertical travel of each segment times its weight, plus the prices of
-    the placements, plus the distance of each endpoint from the middle lane. A dynamic
+    the placements, plus the price of the crowded lines of each relay (refer to
+    :func:`_fan`), plus the distance of each endpoint from the middle lane. A dynamic
     program over the columns finds the exact minimum: the state of a column is the lanes
     that its items take, in order, and the cost of a state adds the best state of the
     column before it. :func:`_lanes` reads the lanes from the result.
@@ -1180,6 +1456,7 @@ def _assign_rows(
         start: The first column that is not the same as in ``base``.
         way: ``1`` if the path with the highest priority must never go up from left to
             right, ``-1`` if it must never go down, and ``0`` if it is free.
+        fans: Whether the crowded lines of a relay have a price.
 
     Returns:
         The run, or ``None`` when the cost cannot be below ``limit``, or when ``way``
@@ -1203,6 +1480,9 @@ def _assign_rows(
         rank_l = {item: at for at, item in enumerate(order[c - 1])}
         rank_r = {item: at for at, item in enumerate(order[c])}
         segs = [(rank_l[a], rank_r[b], w) for a, b, w in net.segs[c - 1]]
+        forks = [(rank_l[m], [rank_r[x] for x in xs]) for m, xs in net.forks[c - 1]]
+        merges = [(rank_r[m], [rank_l[x] for x in xs]) for m, xs in net.merges[c - 1]]
+        fanned = fans and bool(forks or merges)
         held = [(li, ri) for li, ri, w in segs if w == _W_BEST] if way else []
         # The members of a pair that is walked in both directions stay next to each other.
         stuck = [
@@ -1237,6 +1517,13 @@ def _assign_rows(
                     if total > best_cost:
                         break
                 else:
+                    if fanned:
+                        for at, xs in forks:
+                            total += _W_FAN * _fan(prev_state[at], [state[x] for x in xs])
+                        for at, xs in merges:
+                            total += _W_FAN * _fan(state[at], [prev_state[x] for x in xs])
+                        if total > best_cost:
+                            continue
                     # On equal cost, the first state in the order of the placements wins.
                     if total < best_cost or p < best_prev:
                         best_cost, best_prev = total, p
@@ -1247,6 +1534,26 @@ def _assign_rows(
         costs.append(here)
         backs.append(back)
     return min(costs[-1]), costs, backs
+
+
+def _fan(lane: int, ends: list[int]) -> int:
+    """The lines of a marker that crowd each other on one side of it.
+
+    ``ends`` gives the lanes at which the lines of one side of the marker end, in the next
+    column. Lines that end on one lane are one line. Two lines are free, and so are three
+    lines that go up, level, and down, because each one leaves the marker in a direction
+    of its own. Each other line counts: it leaves above the marker or below it together
+    with another line, and the two lines share their first cells.
+    """
+    places = set(ends)
+    if len(places) < 3:
+        return 0
+    up = sum(1 for at in places if at < lane)
+    down = len(places) - up - (lane in places)
+    crowd = max(0, up - 1) + max(0, down - 1)
+    if lane not in places and not (up and down):
+        crowd -= 1  # with no level line, the nearest line is the level line
+    return crowd
 
 
 def _lanes(net: _Net, order: _Order, size: int, tight: bool, run: _RowRun) -> list[int]:
@@ -1281,7 +1588,14 @@ def _swap_delta(net: _Net, order: _Order, c: int, at: int) -> int:
 
 
 def _refine(
-    net: _Net, order: _Order, run: _RowRun, count: int, size: int, tight: bool, way: int = 0
+    net: _Net,
+    order: _Order,
+    run: _RowRun,
+    count: int,
+    size: int,
+    tight: bool,
+    way: int = 0,
+    fans: bool = True,
 ) -> tuple[_Order, _RowRun]:
     """Swap two neighbours of a column while that lowers the row cost and adds no crossing.
 
@@ -1305,7 +1619,9 @@ def _refine(
                     continue  # this order of the column has too many placements, or none
                 trial = (*order[:c], swapped, *order[c + 1 :])
                 limit = run[0] - 1e-9
-                got = _assign_rows(net, trial, size, tight, limit=limit, base=run, start=c, way=way)
+                got = _assign_rows(
+                    net, trial, size, tight, limit=limit, base=run, start=c, way=way, fans=fans
+                )
                 if got is not None and got[0] < limit:
                     order, run, now, better = trial, got, now + delta, True
         if not better:
@@ -1446,15 +1762,21 @@ class _Seat:
 
 
 def _exact_rows(
-    net: _Net, found: tuple[tuple[int, _Order], ...], size: int, tight: bool, way: int = 0
+    net: _Net,
+    found: tuple[tuple[int, _Order], ...],
+    size: int,
+    tight: bool,
+    way: int = 0,
+    fans: bool = True,
 ) -> tuple[float, list[int], int] | None:
     """The rows of the exact program on ``size`` lanes: ``(cost, lanes, crossings)``.
 
     Each order with the fewest crossings gets its rows, and the order with the lowest row
     cost wins. Thus, among the pictures that are equally clean, the layout takes the one
     with the most level lines. ``way`` limits the path with the highest priority to one
-    direction (refer to :func:`_assign_rows`). Returns ``None`` when no such order fits on
-    ``size`` lanes, or when ``way`` permits no rows.
+    direction, and ``fans`` says whether the crowded lines of a relay have a price (refer to
+    :func:`_assign_rows`). Returns ``None`` when no such order fits on ``size`` lanes, or
+    when ``way`` permits no rows.
     """
     fewest = found[0][0]
     best: tuple[_RowRun, _Order, int] | None = None
@@ -1466,7 +1788,7 @@ def _exact_rows(
         if order_work is None or order_work > _ROW_WORK:
             continue
         limit = best[0][0] if best is not None else None
-        run = _assign_rows(net, order, size, tight, limit=limit, way=way)
+        run = _assign_rows(net, order, size, tight, limit=limit, way=way, fans=fans)
         if run is not None and (best is None or run[0] < best[0][0]):
             best = (run, order, count)
             work = order_work
@@ -1475,14 +1797,14 @@ def _exact_rows(
     run, order, count = best
     swaps = sum(len(column) - 1 for column in order[1:-1])
     if work * swaps <= _REFINE_WORK:
-        order, run = _refine(net, order, run, count, size, tight, way)
+        order, run = _refine(net, order, run, count, size, tight, way, fans)
         count = _crossings(net, order)
     lane = _lanes(net, order, size, tight, run)
     # Joins can leave a lane with nothing on it. Then the same order is seated again on
     # the lanes in use, so that the two ends are at the centre of the real picture.
     while not tight and len(set(lane)) < size:
         size = len(set(lane))
-        again = _assign_rows(net, order, size, tight, way=way)
+        again = _assign_rows(net, order, size, tight, way=way, fans=fans)
         if again is None:
             break
         run = again
@@ -1492,42 +1814,81 @@ def _exact_rows(
 
 def _seat_rows(
     net: _Net, found: tuple[tuple[int, _Order], ...], size: int, tight: bool
-) -> tuple[list[int], int]:
-    """The lane of each item on ``size`` lanes at most, and the crossings.
+) -> tuple[list[int], int, float | None]:
+    """The lane of each item on ``size`` lanes at most, the crossings, and the price.
 
-    A graph that is too large for the exact row program gets its rows from sweeps. Each
-    other graph gets the exact rows (refer to :func:`_exact_rows`). In the form with label
-    rows, the height has a price (:data:`_W_LANE`). There, the function also seats the
-    graph on each smaller number of lanes that joins permit, and it keeps the number with
-    the lowest sum of the row cost and the price of the lanes. On equal sums, the smaller
-    number wins. On a smaller number of lanes, the path with the highest priority never
-    turns back (refer to :func:`_one_way_rows`).
+    A graph that is too large for the exact row program gets its rows from sweeps, and
+    those rows have no price. Each other graph gets the exact rows (refer to
+    :func:`_exact_rows`). The rows of the tight form have no price also.
+
+    In the form with label rows, the height has a price (:data:`_W_LANE`). The function
+    seats the graph on ``size`` lanes, and then on each smaller number of lanes that joins
+    permit. It keeps the number with the lowest sum of the row cost and the price of the
+    lanes. On equal sums, the smaller number wins. On each number of lanes, the path with
+    the highest priority never turns back (refer to :func:`_one_way_rows`).
+
+    The crowded lines of a relay (:data:`_W_FAN`) have no price while the function chooses
+    the number of lanes, because a clean fork is not worth a taller graph. If the rows that
+    it chose have a crowded line, the function seats the graph one more time on the same
+    number of lanes, with that price. Thus the fork rule moves lines inside the height
+    that the graph already has.
     """
     fewest, first = found[0]
     work = _row_work(net, first, size, tight)
     if work is None or work > _ROW_WORK:
-        return _sweep_rows(net, first, size, tight), fewest
-    got = _exact_rows(net, found, size, tight)
+        return _sweep_rows(net, first, size, tight), fewest, None
+    if tight:
+        got = _exact_rows(net, found, size, True)
+        assert got is not None  # the first order passed the same test above
+        return got[1], got[2], None
+    got = _one_way_rows(net, found, size, fans=False)
+    if got is None:
+        got = _exact_rows(net, found, size, False, fans=False)
     assert got is not None  # the first order passed the same test above
     cost, lane, count = got
-    if tight:
-        return lane, count
-    total = cost + _W_LANE * len(set(lane)) ** 2
-    size = len(set(lane)) - 1
+    used = len(set(lane))
+    total = cost + _W_LANE * used * used
+    size = used - 1
     while size >= 1:
-        fewer = _one_way_rows(net, found, size)
+        fewer = _one_way_rows(net, found, size, fans=False)
         if fewer is None:
             break
-        used = len(set(fewer[1]))
-        fewer_total = fewer[0] + _W_LANE * used * used
+        size = len(set(fewer[1]))
+        fewer_total = fewer[0] + _W_LANE * size * size
         if fewer_total <= total:
-            total, (cost, lane, count) = fewer_total, fewer
-        size = used - 1
-    return lane, count
+            total, used, (cost, lane, count) = fewer_total, size, fewer
+        size -= 1
+    if _fans(net, lane):
+        fanned = _one_way_rows(net, found, used, fans=True)
+        if fanned is not None:
+            cost, lane, count = fanned
+            total = cost + _W_LANE * len(set(lane)) ** 2
+    return lane, count, total
+
+
+def _fans(net: _Net, lane: list[int]) -> int:
+    """The crowded lines of all the fans of a seated graph (refer to :func:`_fan`)."""
+    crowd = 0
+    for forks, merges in zip(net.forks, net.merges, strict=True):
+        for item, linked in forks:
+            crowd += _fan(lane[item], [lane[x] for x in linked])
+        for item, linked in merges:
+            crowd += _fan(lane[item], [lane[x] for x in linked])
+    return crowd
+
+
+def _roomy(net: _Net, found: tuple[tuple[int, _Order], ...]) -> tuple[list[int], int, float | None]:
+    """The rows of a graph when the row budget has no limit: ``(lanes, crossings, price)``.
+
+    The price is ``None`` for a graph that is too large for the exact row program.
+    """
+    if net.roomy is None:
+        net.roomy = _seat_rows(net, found, max(len(column) for column in net.cols), False)
+    return net.roomy
 
 
 def _one_way_rows(
-    net: _Net, found: tuple[tuple[int, _Order], ...], size: int
+    net: _Net, found: tuple[tuple[int, _Order], ...], size: int, *, fans: bool
 ) -> tuple[float, list[int], int] | None:
     """The exact rows on ``size`` lanes, where the strongest path never turns back.
 
@@ -1535,13 +1896,14 @@ def _one_way_rows(
     but it does not do both. A path that goes up and then comes back down reads as a
     detour, and that is too much to pay for one lane. The rows with no such limit come
     first, because they are the answer when that path does not turn back in them. If it
-    does, the function takes the better of the two directions. Returns ``None`` when
-    ``size`` lanes permit no such rows.
+    does, the function takes the better of the two directions. ``fans`` says whether the
+    crowded lines of a relay have a price (refer to :func:`_assign_rows`). Returns ``None``
+    when ``size`` lanes permit no such rows.
     """
-    free = _exact_rows(net, found, size, False)
+    free = _exact_rows(net, found, size, False, fans=fans)
     if free is None or not _turns(net, free[1]):
         return free
-    ways = [got for way in (1, -1) if (got := _exact_rows(net, found, size, False, way))]
+    ways = [got for way in (1, -1) if (got := _exact_rows(net, found, size, False, way, fans))]
     return min(ways, key=lambda got: got[0], default=None)
 
 
@@ -1574,15 +1936,15 @@ def _seated(
     tallest = max(len(column) for column in net.cols)
     # The lanes that the budget holds with a label row between them.
     fit = max(1, (max_rows - _PAD_ROWS) // 2 + 1)
-    lane, count = _seat_rows(net, found, tallest, False)
+    lane, count, _price = _roomy(net, found)
     tight = len(set(lane)) > fit and tallest > 1
     if tight:
         roomy = lane
         if _row_work(net, found[0][1], fit, False) is not None:
-            lane, count = _seat_rows(net, found, fit, False)
+            lane, count, _price = _seat_rows(net, found, fit, False)
             tight = _bends(net, lane) > _bends(net, roomy)
         if tight:
-            lane, count = _seat_rows(net, found, max(2, max_rows - _PAD_ROWS + 1), True)
+            lane, count, _price = _seat_rows(net, found, max(2, max_rows - _PAD_ROWS + 1), True)
     if tight:
         low = min(lane)
         return _Seat(net, tuple(row - low for row in lane), max(lane) - low + 1, 1, count)

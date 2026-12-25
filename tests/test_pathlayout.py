@@ -30,10 +30,19 @@ from meshterm.ui.pathlayout import (
     _crossings as crossings,
 )
 from meshterm.ui.pathlayout import (
+    _fan as fan,
+)
+from meshterm.ui.pathlayout import (
+    _fans as fans,
+)
+from meshterm.ui.pathlayout import (
     _joins as joins,
 )
 from meshterm.ui.pathlayout import (
     _ordered as ordered,
+)
+from meshterm.ui.pathlayout import (
+    _priced as priced,
 )
 from meshterm.ui.pathlayout import (
     _row_states as row_states,
@@ -381,6 +390,27 @@ _BUMP_FAN = [
     ("gate", "ff"),
 ]
 
+#: A fan with the shape of a real graph from the node page. Three lines leave ``hub``: to
+#: ``aa`` on the strongest walk, to ``ee``, and a long line to ``cc``. ``aa`` can be in the
+#: column next to ``hub``, or in the column of ``cc``.
+_STEP_FAN = [
+    ("hub", "aa", "bb", "gate"),
+    ("hub", "cc", "dd", "gate"),
+    ("hub", "ee", "ff", "gg", "side"),
+    ("hub", "cc", "gate"),
+    ("hub", "cc", "dd", "side"),
+]
+
+#: A fan with the shape of a real graph from the node page. Three lines leave ``hub``: to
+#: ``ee``, and two long lines, to ``aa`` and to ``bb``.
+_LATE_FAN = [
+    ("hub", "aa", "bb", "gate"),
+    ("hub", "aa", "cc", "dd", "gate"),
+    ("hub", "ee", "ff", "gg", "hh", "side"),
+    ("hub", "aa", "bb", "side"),
+    ("hub", "bb", "side"),
+]
+
 
 def _seat_at_price(paths, price: float, monkeypatch, max_rows: int = 40):  # noqa: ANN001, ANN202
     """The seat of ``paths`` with ``price`` as the price of the height (0 is no price)."""
@@ -415,47 +445,47 @@ def test_a_relay_takes_the_column_and_the_lane_that_make_its_path_level() -> Non
 
     ``alt`` can be in the column of ``mid`` or in the column of ``low``. In the column of
     ``mid`` it is level with ``low``, so the walk through it has one bend less, and the
-    graph needs four lanes.
+    graph needs three lanes.
     """
     layout = _layout(_REAL_FAN, width=137, max_rows=22)
     assert layout.pos["alt"][0] == layout.pos["mid"][0]
     assert layout.pos["alt"][1] == layout.pos["low"][1]
-    assert len(set(layout.lane.values())) == 4
-    assert layout.rows == 3 * LANE_PITCH_ROWS + 4
+    assert len(set(layout.lane.values())) == 3
+    assert layout.rows == 2 * LANE_PITCH_ROWS + 4
     assert layout.crossings == 0
 
 
-def test_the_lines_from_one_node_join_next_to_that_node() -> None:
-    """Three long lines that leave the origin share one track point in the next column.
+def test_two_lines_from_one_node_join_and_a_third_line_keeps_its_place() -> None:
+    """Two long lines that leave the origin share one track point, and a third does not.
 
-    A lane for each line needs five lanes in the column of ``aa`` and ``bb``. With the
-    join, the direct line, the line to ``hub``, and the line to ``cc`` are one line as far
-    as that column, and the graph needs three lanes.
+    A lane for each line needs five lanes in the column of ``aa`` and ``bb``. With a join,
+    the direct line and the line to ``hub`` are one line as far as that column. The line
+    to ``cc`` can join them too, but a place that divides into three lines is hard to
+    read. Thus that line keeps a place of its own, and the graph needs four lanes.
     """
     layout = _layout(_JOIN_FAN, width=100, max_rows=22)
     direct = layout.vias[frozenset((SRC_NODE, DST_NODE))]
     (to_hub,) = layout.vias[frozenset((SRC_NODE, "hub"))]
     (to_cc,) = layout.vias[frozenset((SRC_NODE, "cc"))]
-    assert direct[0] == to_hub == to_cc  # one place, in the column next to the origin
-    assert to_hub[0] == layout.pos["aa"][0]
-    assert layout.rows == 2 * LANE_PITCH_ROWS + 4
+    assert direct[0] == to_hub  # one place, in the column next to the origin
+    assert to_cc != to_hub
+    assert to_hub[0] == to_cc[0] == layout.pos["aa"][0]
+    assert layout.rows == 3 * LANE_PITCH_ROWS + 4
     assert layout.crossings == 0
 
 
 def test_a_tall_graph_joins_two_lines_to_lose_a_lane(monkeypatch: pytest.MonkeyPatch) -> None:
     """Two long lines that arrive at one relay share a place, and the graph loses a lane.
 
-    The fullest column has five items. With a lane for each, the strongest walk is level.
-    The lines from ``bb`` and from ``hh`` both go on to ``hub``, so the layout joins them
-    instead. The graph then needs four lanes, the strongest walk steps one lane, one time,
-    and no line crosses that did not cross before.
+    The fullest column has five items, and the graph takes five lanes when the height has
+    no price. The lines from ``bb`` and from ``hh`` both go on to ``hub``, so the layout
+    joins them instead. The graph then needs four lanes, the strongest walk steps one
+    lane, one time, and no line crosses that did not cross before.
     """
     roomy = _seat_at_price(_TALL_FAN, 0, monkeypatch)
     assert roomy.lanes == 5
-    assert bends(roomy.net, list(roomy.lane)) == 0
     layout = _layout(_TALL_FAN, width=137, max_rows=22)
     assert layout.vias[frozenset(("bb", "hub"))] == layout.vias[frozenset(("hh", "hub"))]
-    assert len(set(layout.lane.values())) == 4
     assert layout.rows == 3 * LANE_PITCH_ROWS + 4
     best = [layout.lane[node] for node in (SRC_NODE, "aa", "bb", "hub", "gate", DST_NODE)]
     assert sum(abs(b - a) for a, b in pairwise(best)) == 1
@@ -506,6 +536,101 @@ def test_a_lane_never_costs_a_crossing_or_a_path_that_turns_back(
             fewer += 1
             assert not turns(lean.net, list(lean.lane))
     assert fewer  # some fans do lose a lane, so the test examined some
+
+
+def _no_slide(net, found, *_rest):  # noqa: ANN001, ANN002, ANN202
+    """A stand-in for the slides that keeps each marker in its column."""
+    return net, found
+
+
+def _node_columns(seat) -> dict[str, int]:  # noqa: ANN001
+    """The column of each node of a seated graph."""
+    return {node: seat.net.col_of[item] for item, node in seat.net.nodes.items()}
+
+
+def test_a_relay_slides_along_its_own_line_and_a_fork_of_three_goes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A relay moves one column along its own line, and its neighbour has one fork less.
+
+    In the column next to ``hub``, ``aa`` makes ``hub`` send two lines to the same side.
+    In the column of ``cc``, the lines to ``aa`` and to ``cc`` are one line as far as the
+    column next to ``hub``, and they divide there. The slide adds no crossing and no lane.
+    """
+    monkeypatch.setattr(pathlayout, "_slid", _no_slide)
+    before = _seat_at_price(_STEP_FAN, pathlayout._W_LANE, monkeypatch)
+    assert fans(before.net, list(before.lane)) == 1
+    layout = _layout(_STEP_FAN, width=137, max_rows=22)
+    assert layout.pos["aa"][0] == layout.pos["cc"][0]
+    assert layout.vias[frozenset(("hub", "aa"))] == layout.vias[frozenset(("hub", "cc"))]
+    after = _seat_at_price(_STEP_FAN, pathlayout._W_LANE, monkeypatch)
+    assert fans(after.net, list(after.lane)) == 0
+    assert after.crossings == before.crossings
+    assert after.lanes == before.lanes
+
+
+def test_a_slide_never_costs_a_crossing_or_a_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The slides tidy the columns, and they add no crossing and no lane."""
+    slid = 0
+    for seed in range(60):
+        paths = _random_fan(seed, routes=5, pool=7, longest=4)
+        monkeypatch.setattr(pathlayout, "_slid", _no_slide)
+        before = _seat_at_price(paths, pathlayout._W_LANE, monkeypatch)
+        after = _seat_at_price(paths, pathlayout._W_LANE, monkeypatch)
+        assert after.crossings <= before.crossings
+        assert after.lanes <= before.lanes
+        slid += _node_columns(after) != _node_columns(before)
+    assert slid  # some fans do slide a relay, so the test examined some
+
+
+def test_a_relay_does_not_send_two_lines_to_the_same_side(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Three lines leave a relay as two: the two long lines join, and they divide later.
+
+    ``hub`` has a line to ``ee`` and two long lines, to ``aa`` and to ``bb``. With no
+    price for a crowded line, the lines to ``ee`` and to ``bb`` both leave ``hub`` upward,
+    and they share their first cells. With the price, the line to ``bb`` stays on the line
+    to ``aa`` as far as the next column, and it leaves that line there. The graph does not
+    get taller.
+    """
+    monkeypatch.setattr(pathlayout, "_W_FAN", 0)
+    free = _seat_at_price(_LATE_FAN, pathlayout._W_LANE, monkeypatch)
+    assert fans(free.net, list(free.lane)) == 1
+    layout = _layout(_LATE_FAN, width=137, max_rows=22)
+    assert layout.vias[frozenset(("hub", "bb"))][0] == layout.vias[frozenset(("hub", "aa"))][0]
+    seat = _seat_at_price(_LATE_FAN, pathlayout._W_LANE, monkeypatch)
+    assert fans(seat.net, list(seat.lane)) == 0
+    assert seat.lanes == free.lanes
+
+
+@pytest.mark.parametrize(
+    ("lane", "ends", "crowded"),
+    [
+        (1, [0, 2], 0),  # two lines
+        (1, [0, 1, 2], 0),  # one line up, one level, and one down
+        (1, [1, 2, 3], 1),  # two lines down
+        (1, [2, 3, 4], 1),  # three lines down: the nearest line counts as the level line
+        (2, [0, 1, 3, 4], 2),  # two lines up and two lines down
+        (1, [2, 2, 3], 0),  # two lines that end in one place are one line
+    ],
+)
+def test_a_line_is_crowded_when_it_leaves_on_the_side_of_another_line(
+    lane: int, ends: list[int], crowded: int
+) -> None:
+    """A relay has one free direction up, one level, and one down."""
+    assert fan(lane, ends) == crowded
+
+
+def test_a_column_pays_for_empty_space_and_for_a_third_line_in_one_place() -> None:
+    """The price of a placement grows with its empty lanes, and with a crowded place."""
+    space, crowd = pathlayout._W_SPACE, pathlayout._W_FAN
+    assert priced([((0, 1, 2), 0.0)], False) == [((0, 1, 2), 0.0)]
+    assert priced([((0, 2), 0.0)], False) == [((0, 2), space)]
+    assert priced([((0, 3), 0.0)], False) == [((0, 3), 4 * space)]
+    assert priced([((0, 3), 0.0)], True) == [((0, 3), 0.0)]  # not in the tight form
+    assert priced([((1, 1), 0.0)], False) == [((1, 1), 0.0)]  # a join of two lines
+    assert priced([((1, 1, 1), 0.0)], False) == [((1, 1, 1), crowd)]
 
 
 def _shared_places(seat) -> list[list[int]]:  # noqa: ANN001

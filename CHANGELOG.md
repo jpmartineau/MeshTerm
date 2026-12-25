@@ -120,6 +120,13 @@ version.
   time. It never goes up and then comes back down, and a small graph keeps that path
   straight.
 
+  A place where the lines divide is also easier to read. Where the graph has room, a
+  repeater no longer sends two lines upward together, or two lines downward together. One
+  of the two lines stays with another line a little longer, and it leaves that line farther
+  along. A repeater can also move one position along its own line when that makes a fork
+  simpler. And two lines no longer go far from each other around a large empty space: they
+  come together earlier, or they divide later.
+
   A graph on a small screen keeps the same order and puts its lines nearer to each other,
   so it also fits the two handhelds. Only on the smallest screens can a line still touch a
   repeater that it passes. And the graph still does not move when you select another route:
