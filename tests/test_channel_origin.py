@@ -198,6 +198,61 @@ def test_a_packet_heard_with_no_relays_gets_its_sender_too(tmp_path: Path) -> No
     repo.close()
 
 
+def _turns_of_the_loop(tmp_path: Path, monkeypatch, limit: float) -> int:  # noqa: ANN001
+    """Run the backfill over six messages, and count the turns that another task got.
+
+    Args:
+        tmp_path: The directory for the database.
+        monkeypatch: The pytest fixture.
+        limit: The value of ``_TURN_S`` for the run, in seconds.
+    """
+    import meshterm.services.origin_backfill as backfill
+
+    monkeypatch.setattr(backfill, "_TURN_S", limit)
+    repo = Repository(tmp_path / f"turns-{limit}.db")
+    run = repo.start_run("monitor", {}, None)
+    now = utcnow()
+    for n in range(6):
+        body = grp_txt_body(DEFAULT_PUBLIC_SECRET, f"River Rat: line {n}", now)
+        _heard(repo, run, body, "966750", now)
+    channels = {channel_identity(*PUBLIC): PUBLIC}
+    key_of = _resolver(_contact(RIVER_KEY, "River Rat"))
+
+    async def scenario() -> int:
+        turns = 0
+
+        async def other() -> None:
+            nonlocal turns
+            while True:
+                turns += 1
+                await asyncio.sleep(0)
+
+        task = asyncio.ensure_future(other())
+        assert await backfill_origins(repo, channels, key_of) == 6
+        task.cancel()
+        return turns
+
+    try:
+        return asyncio.run(scenario())
+    finally:
+        repo.close()
+
+
+def test_the_backfill_gives_the_loop_a_turn_by_time_and_not_by_count(
+    tmp_path: Path,
+    monkeypatch,  # noqa: ANN001
+) -> None:
+    """A part of the work ends when its time is up, however few messages it read.
+
+    Parts of 200 messages took 0.3 s to 0.5 s each on the PicoCalc, and a key waited 0.9 s.
+    With a limit of zero, each message ends a turn, so the loop gets a turn for each of the
+    six messages. With a limit that never comes, the loop gets only the turn that ends the
+    one part of the log.
+    """
+    assert _turns_of_the_loop(tmp_path, monkeypatch, 0.0) >= 6
+    assert _turns_of_the_loop(tmp_path, monkeypatch, 3600.0) <= 2
+
+
 def test_the_backfill_reads_a_large_log_in_parts(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
     """The log is read in small parts of its id range, and no row falls between two parts.
 
