@@ -171,8 +171,14 @@ def contexts(tmp_path: Path):  # noqa: ANN201 - a factory fixture
         ctx.repo.close()
 
 
-def test_spi_flag_takes_the_spi_profile_wiring(contexts) -> None:  # noqa: ANN001
-    """``--spi`` means the radio on this machine, wired as its profile says (if it has one)."""
+def test_spi_flag_takes_the_spi_profile_wiring(contexts, monkeypatch) -> None:  # noqa: ANN001
+    """``--spi`` means the radio on this machine, wired as its profile says (if it has one).
+
+    No radio is attached here, so the choice comes from the configuration. The test says
+    so itself, because a machine that has a radio of its own (a Cardputer Zero with its
+    Cap) answers with the wiring of that radio, which is correct there.
+    """
+    monkeypatch.setattr(spiradio, "spi_present", lambda w: False)
     wired = SpiWiring(en_pins=(27,))
     profiles = {"aio2": DeviceProfile(name="aio2", transport="spi", spi=wired)}
     assert contexts(spi_override=True, profiles=profiles).resolve_spi() == wired
