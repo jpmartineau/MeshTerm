@@ -313,6 +313,11 @@ version.
   exactly one screen of lines, they always move at least one row, and they stop at the
   first row and at the last.
 
+- **The Clock drift page says how to leave on the PicoCalc.** Its title gave the number of
+  nodes and the number of clocks that are out of sync. On the small screen of the PicoCalc,
+  a title that long left room for `Esc` and not for `Esc back`. The title now gives only
+  the number of clocks that are out of sync. The histogram under it still gives the total.
+
 - **Bluetooth works again with the newest MeshCore library.** Version 2.3.24 of that
   library changed how it writes to a radio, and MeshTerm did not follow the change. The
   link opened, no command ever left your computer, and MeshTerm reported that your

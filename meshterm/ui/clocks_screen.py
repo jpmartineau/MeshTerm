@@ -359,7 +359,13 @@ def clock_drift_screen(
     """
     current = _current(rows)
     off = [r for r in current if r.out_of_sync(tolerance_s)]
-    title = f"Clock drift · {len(current)} nodes · {len(off)} out of sync"
+    # The title says the one figure that asks for an answer, and leaves the total to the
+    # histogram under it, as the Hash widths page does. The borderless title bar of the
+    # PicoCalc is 53 cells, and it gives its tail away before it cuts a title (refer to
+    # :func:`~meshterm.ui.tui.frame._title_bar`). With the total in it, the title of a real
+    # mesh (``144 nodes · 35 out of sync``) left only ``Esc`` of the ``Esc back`` that says
+    # how to leave.
+    title = f"Clock drift · {len(off)} out of sync"
     lead: list = []
     note = own_clock_note(rows, tolerance_s)
     if note is not None:

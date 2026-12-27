@@ -83,13 +83,39 @@ def test_the_page_lists_managed_nodes_first_then_the_clocks_out_of_sync() -> Non
         _row("Bob", -900, keyed=False),
     ]
     screen = clock_drift_screen(rows, tolerance_s=TOLERANCE)
-    assert screen.title == "Clock drift · 5 nodes · 3 out of sync"
+    assert screen.title == "Clock drift · 3 out of sync"
     text = plain("\n".join(screen.render_body(72)))
     order = [text.index(s) for s in ("Managed nodes", "Hilltop", "Out of sync", "Worse", "Slow")]
     assert order == sorted(order), "managed first, then the largest offset first"
     assert "Fine" not in text
     assert text.index("Senders with no key") < text.index("Bob")
     assert "15m behind" in text
+
+
+def test_the_title_leaves_room_for_the_way_out_on_the_picocalc() -> None:
+    """The title bar of the handheld keeps ``Esc back`` beside the title of the page.
+
+    That bar is the whole frame of the PicoCalc, and its tail is the one place that says
+    how to leave. The title once had the total too. On the device, with 144 nodes and 35
+    of them out of sync, the bar then had room for ``Esc`` and not for ``back``.
+    """
+    from rich.text import Text
+
+    from meshterm.platforms import PICOCALC_LYRA, REGULAR, set_platform
+    from meshterm.ui.tui import frame
+
+    set_platform(PICOCALC_LYRA)
+    try:
+        # Four digits in the count, which is more nodes than a mesh of radios ever holds.
+        rows = [_row(f"N{i}", -3 * 3600) for i in range(1000)]
+        screen = clock_drift_screen(rows, tolerance_s=TOLERANCE)
+        screen.note_viewport(22)
+
+        assert len(screen.title) <= 35, f"the title is {len(screen.title)} cells: {screen.title!r}"
+        bar = frame.compose_base(Text(""), screen, screen.footer_hint, 53, 26).split("\n")[0]
+        assert plain(bar).rstrip().endswith("Esc back"), f"the way out was lost: {bar!r}"
+    finally:
+        set_platform(REGULAR)
 
 
 def test_managed_nodes_come_first_with_a_header_and_no_sample_rows() -> None:
@@ -108,7 +134,7 @@ def test_managed_nodes_come_first_with_a_header_and_no_sample_rows() -> None:
     )
     never = ClockRow(None, "New", "cd" * 32, None, True, Contact(name="New", public_key="cd" * 32))
     screen = clock_drift_screen([stale, never, _row("Slow", -3 * 3600)], tolerance_s=TOLERANCE)
-    assert screen.title == "Clock drift · 1 nodes · 1 out of sync"
+    assert screen.title == "Clock drift · 1 out of sync"
     lines = plain("\n".join(screen.render_body(72))).splitlines()
     assert lines[0].strip() == "── All clocks ──"
     assert lines[1].split() == ["OFFSET", "#"]
