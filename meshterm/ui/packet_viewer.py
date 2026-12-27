@@ -1081,9 +1081,11 @@ class PacketViewer(Screen):
         route = raw.get("route_typename")
         if route:
             scope = self._entry_scope(entry)
-            rows.append(("route", self._route_text(route, scope)))
+            # The scope goes above the route, so that the route word is directly above the
+            # relay chain that it describes.
             if scope is not None:
                 rows.append(("scope", self._scope_text(scope)))
+            rows.append(("route", self._route_text(route, scope)))
         rows.append(("via", self._via_path(entry)))
         # The number that the chain above encodes but never states, under the chain, as
         # the hop atom of the app. This is the same atom that the routes of the node page
@@ -1151,7 +1153,7 @@ class PacketViewer(Screen):
         A scoped flood shows ``flood``, not the ``tc flood`` of the library. That name was
         for the wire mechanism (transport codes), and the user had to know that it meant
         scoped. A scoped flood and an unscoped flood have the same routing. They differ in
-        the region, which has its own row below (:meth:`_scope_text`).
+        the region, which has its own row above (:meth:`_scope_text`).
 
         A direct packet keeps only its route word. The codes of a ``TC_DIRECT`` packet are
         the "to nowhere" pair that a contact share uses, not a region, so it has no scope

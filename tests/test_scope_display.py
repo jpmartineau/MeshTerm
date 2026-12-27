@@ -121,6 +121,15 @@ def test_the_viewer_names_the_region_a_flood_was_scoped_to() -> None:
     assert _card_row(_scoped("harbour"), "scope", _knows("harbour")) == "harbour"
 
 
+def test_the_viewer_puts_the_scope_above_the_route() -> None:
+    """The scope row is above the route row, and the route row is directly above ``via``."""
+    entry = PacketEntry(when=utcnow(), kind="packet", path="3d", raw=_scoped("harbour"))
+    viewer = PacketViewer([entry], 0, resolve=lambda h: "", scope_of=_knows("harbour"))
+    labels = [line.split(None, 1)[0] for line in _stripped(viewer.render_body(80)) if line.strip()]
+    assert labels.index("scope") + 1 == labels.index("route")
+    assert labels.index("route") + 1 == labels.index("via")
+
+
 def test_the_viewer_shows_an_unnamed_scopes_code_and_a_plain_flood_as_unscoped() -> None:
     """A scope that no known name gives keeps its code. A plain flood shows unscoped."""
     assert _card_row(_scoped("elsewhere"), "scope", _knows("harbour")) == (
