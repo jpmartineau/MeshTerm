@@ -179,6 +179,16 @@ holds font glyph indices.
 - **A silent exception stops instrumentation dead.** An error inside a `finally` in
   `Renderer.render` is swallowed by asyncio and logged to `~/.meshterm/meshterm.log.jsonl`,
   not the screen. Wrap logging bodies in try/except that writes the traceback to a file.
+- **After a boot with nobody logged in on the console, `/dev/vcsu1` reads nothing**
+  (`No data available`), so every `expect` times out and every shot is empty. The console
+  is in UTF-8 mode only after a login there, because `/etc/profile.d/locale.sh` runs
+  `unicode_start`. Put it in that mode first: `printf '\033%%G' > /dev/tty1`.
+- **A `text:` step takes one word.** The step parser stops at a space, so `text:hash w`
+  ends the tour with a traceback. Type a word that only the wanted row holds
+  (`text:widths`, `text:drift`).
+- **The device venv needs `pytest-asyncio` to run the async tests.** Without it they all
+  fail with "async def functions are not natively supported", which reads like 84 faults
+  and is one missing plugin.
 - **Busybox**: `head -3` is invalid, use `head -n 3` (or `sed -n 1,3p`). No `timeout`.
 - **`git add -A` in the repo root** will sweep up any tour/bench file left there.
 
