@@ -431,6 +431,8 @@ def test_packet_viewer_lays_out_what_a_frame_addressed() -> None:
     from_row = next(ln for ln in lines if ln.startswith("from"))
     assert "Waymarker" in to_row and "c0" in to_row  # the name, then the hash that named it
     assert "Alice" in from_row and "a1" in from_row
+    # The sender is above the recipient: the card reads in the direction of the route.
+    assert lines.index(from_row) < lines.index(to_row)
     # …and the generic raw dump at the end of the card does not repeat either one.
     assert _plain(lines).count("dest_hash") == 0
 

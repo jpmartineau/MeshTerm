@@ -1201,12 +1201,14 @@ class PacketViewer(Screen):
             nothing).
         """
         rows: list[tuple[str, RenderableType]] = []
-        dest = raw.get("dest_hash")
-        if dest:
-            rows.append(("to", self._endpoint(dest, DESTINATION)))
+        # The sender goes first, although the packet body has the recipient first: a route
+        # starts at its origin, and the user reads the card from the top.
         src = raw.get("src_key") or raw.get("src_hash")
         if src:
             rows.append(("from", self._endpoint(src, ORIGIN)))
+        dest = raw.get("dest_hash")
+        if dest:
+            rows.append(("to", self._endpoint(dest, DESTINATION)))
         if raw.get("trace_tag"):
             rows.append(("tag", Text(raw["trace_tag"], style="muted")))
         readings = raw.get("trace_snrs")
