@@ -27,8 +27,8 @@ version.
   for example those of Noto Emoji. Without the file, the display is the same as before. If
   the file is damaged, the log says so. The
   [guide to the Cardputer Zero](docs/devices/cardputer-zero.md#colour-emoji) has the steps.
-  The emulator on the desktop draws them too. Thank you to **Hao Liu** (TheRealHaoLiu), who
-  wrote it.
+  The emulator on the desktop draws them too. Thank you to **Hao Liu** (@TheRealHaoLiu),
+  who wrote it.
 
 ## [1.0.5] - 2026-12-27
 
