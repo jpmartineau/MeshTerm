@@ -534,6 +534,11 @@ class TerminalPainter:
             pass
         self.emoji = ImageFont.truetype(EMOJI_FONT, round(px * 0.82))
         self.emoji_cmap = set(TTFont(EMOJI_FONT, lazy=True).getBestCmap())
+        # The filled warning triangle of a patched Nerd Font. It is in the Private Use
+        # Area, so no font of this machine has it, and the painter draws the shape.
+        from meshterm.ui import marks
+
+        self.warning = ord(marks.NARROW_HASH_MARK_NERD)
         main = self.fonts[0][0]
         ascent, descent = main.getmetrics()
         self.cw = round(main.getlength("M") / 2) * 2
@@ -609,6 +614,9 @@ class TerminalPainter:
             return
         if 0xE0B0 <= code <= 0xE0B7 and self._powerline(draw, code, x, y, fg):
             return
+        if code == self.warning:
+            self._warning(image, draw, x, y, fg)
+            return
         emoji = (wide or "\ufe0f" in char) and code in self.emoji_cmap
         if emoji:
             span = self.cw * 2
@@ -630,6 +638,45 @@ class TerminalPainter:
             font = next((f for f, cmap in self.fonts if code in cmap), self.fonts[0][0])
         span = self.cw * (2 if wide else 1)
         draw.text((x + span / 2, y + self.baseline), char, font=font, fill=fg, anchor="ms")
+
+    def _warning(self, image, draw, x: int, y: int, fg) -> None:  # noqa: ANN001
+        """The filled warning triangle of a Nerd Font, with its exclamation mark cut out.
+
+        A Nerd Font draws this glyph a little wider than its cell, and MeshTerm puts a
+        space on each side of it. The exclamation mark has the colour of the cell behind
+        it, because the glyph has a hole there.
+        """
+        behind = image.getpixel((x, y))
+        width = self.cw * 1.32
+        height = width * 0.88
+        corner = self.cw * 0.07
+        middle = x + self.cw / 2
+        bottom = y + self.baseline + self.ch * 0.03
+        top = bottom - height
+        # The triangle with round corners: a smaller triangle, and a thick round line on
+        # its edge.
+        points = [
+            (middle, top + corner * 2),
+            (middle + width / 2 - corner * 1.7, bottom - corner),
+            (middle - width / 2 + corner * 1.7, bottom - corner),
+        ]
+        draw.polygon(points, fill=fg)
+        draw.line([*points, points[0]], fill=fg, width=round(corner * 2), joint="curve")
+        for px, py in points:
+            draw.ellipse([px - corner, py - corner, px + corner, py + corner], fill=fg)
+        bar = width * 0.085
+        draw.polygon(
+            [
+                (middle - bar, top + height * 0.40),
+                (middle + bar, top + height * 0.40),
+                (middle + bar * 0.6, top + height * 0.68),
+                (middle - bar * 0.6, top + height * 0.68),
+            ],
+            fill=behind,
+        )
+        dot = width * 0.08
+        centre = top + height * 0.82
+        draw.ellipse([middle - dot, centre - dot, middle + dot, centre + dot], fill=behind)
 
     def _braille(self, draw, bits: int, x: int, y: int, fg) -> None:  # noqa: ANN001
         """The eight dots of a braille cell, as round dots on a 2×4 grid."""

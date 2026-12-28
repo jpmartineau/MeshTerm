@@ -119,6 +119,12 @@ line: a `TimeoutError` carries the whole screen as it was.
   once got a records dialog when the path width changed, and a menu filter "live" matched
   Courier first. Fix the tour in `scripts/video.py`, not the app — unless the screen shows
   an app bug, which then gets fixed and reported to JP.
+- **A typed key never arrived:** the screen in the `TimeoutError` shows a filter that is
+  shorter than the text the tour typed (`/mont-` where the tour typed `mont-r`), and the
+  Enter after it did nothing either. The key presses were lost on their way in. The cause
+  is not known, and the same tour passed on the next run, so run the script again. Seen
+  once in three runs on 2026-12-27, on the node picker of Repeater admin. If it comes
+  back often, look at it as a fault before you call it a flake.
 - **The trace says "no reply":** the demo's route to that target includes a link the
   world doesn't have. Brossard is the target because its route always works; see the
   `_tour` comment before changing it.
