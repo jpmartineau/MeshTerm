@@ -159,7 +159,7 @@ def note_shift_bank_key() -> None:
     _last_shift_bank_at = time.monotonic()
 
 
-def _find_keyboard(keyboard: str) -> Path | None:
+def find_keyboard(keyboard: str) -> Path | None:
     """The event device whose name contains ``keyboard``, or ``None`` on another machine."""
     try:
         for entry in sorted(_SYS_INPUT.glob("event*")):
@@ -187,7 +187,7 @@ def start(on_change: Callable[[], None], keyboard: str) -> bool:
     _on_change = on_change
     if _thread is not None:
         return True
-    device = _find_keyboard(keyboard)
+    device = find_keyboard(keyboard)
     if device is None:
         return False
     try:

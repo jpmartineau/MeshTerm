@@ -44,7 +44,9 @@ and the keymap of M5 gives them their symbols. This module gives them the same s
 and it is the only place in MeshTerm that knows them.
 
 **The PicoCalc (Luckfox Lyra).** The handheld has a Linux console, and MeshTerm draws
-over it only when the user asks. We measured these facts on the handheld, 2026-12-28:
+the display itself only when the user asks (:func:`picocalc_front_end`). Then MeshTerm
+takes the keyboard and the display from that console, and gives them back at the end
+(:mod:`.console`). We measured these facts on the handheld, 2026-12-28:
 
 * The display is 320×320 pixels in RGB565, and its ``/dev/fb0`` takes the pixels with a
   ``write``. A memory mapping also gets them there, but 50 ms later
@@ -69,7 +71,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO, Protocol
+from typing import TYPE_CHECKING, BinaryIO, Protocol
 
 from ..services import hold_to_quit, modifier_watch
 from .font import Font
@@ -78,12 +80,21 @@ from .raster import Raster, rgb565
 from .run import DEFAULT_BG, DEFAULT_FG
 from .vt import Terminal
 
+if TYPE_CHECKING:
+    from .console import Console
+
 _log = logging.getLogger(__name__)
 
 FB_ENV = "APPLAUNCH_LINUX_FBDEV_DEVICE"
 KEYBOARD_ENV = "APPLAUNCH_LINUX_KEYBOARD_DEVICE"
 #: The keyboard device file in the launcher's own default, when no variable names one.
 DEFAULT_KEYBOARD = "/dev/input/by-path/platform-3f804000.i2c-event"
+#: The framebuffer of the PicoCalc's display. The handheld has one display.
+PICOCALC_FB = "/dev/fb0"
+
+#: The longest wait for the thread that draws to end, when a console waits for the
+#: display. A frame is some milliseconds, so the wait is short in practice.
+_DRAW_END_S = 1.0
 
 #: ``struct input_event``: timeval, then type, code, and value. The two longs of the
 #: timeval have the size of the machine, so the record is 24 bytes on the Cardputer Zero
@@ -342,7 +353,7 @@ class WrittenFramebuffer:
         self.stride = int(stride) if stride else width * 2
         self.width = width
         self.height = height
-        self._file: BinaryIO = open(path, "r+b", buffering=0)  # noqa: SIM115 - close() closes it
+        self._file: BinaryIO = open(path, "r+b", buffering=0)
 
     def write(self, pixels: bytes | bytearray, row_bytes: int, first: int, last: int) -> None:
         """Write pixel rows ``first`` to ``last`` (exclusive) of a ``row_bytes``-wide image.
@@ -414,8 +425,9 @@ class Device:
         *,
         font: Font,
         framebuffer: str,
-        keyboard: str,
+        keyboard: str | int,
         handheld: Handheld = CARDPUTER,
+        console: Console | None = None,
     ) -> None:
         """Open the framebuffer, then start two threads: one draws, one reads the keyboard.
 
@@ -425,8 +437,12 @@ class Device:
             type_text: Types into the TUI.
             font: The cell font.
             framebuffer: The path of the framebuffer of the display.
-            keyboard: The path of the event device of the keyboard.
+            keyboard: The event device of the keyboard: its path, or an open file
+                descriptor that stays the caller's to close.
             handheld: Which handheld this is.
+            console: The Linux console that draws this display when MeshTerm does
+                not, if there is one. The device takes the display from it here,
+                and gives it back in :meth:`close`.
         """
         self._lock = lock
         self._type = type_text
@@ -442,6 +458,9 @@ class Device:
             height=height,
         )
         self._fb = handheld.open(framebuffer)
+        self._console = console
+        if console is not None:
+            console.take_display()
         self._keyboard = keyboard
         self._ready = threading.Event()
         self._closing = False
@@ -460,9 +479,15 @@ class Device:
         self._ready.set()
 
     def close(self) -> None:
-        """Stop both threads."""
+        """Stop both threads, and give the display back to the console that had it."""
         self._closing = True
         self._ready.set()
+        if self._console is not None:
+            # The console draws its text again when it gets the display back. The
+            # thread that draws must be done before that, or its last band goes
+            # over that text.
+            self._drawer.join(_DRAW_END_S)
+            self._console.give_back()
 
     def _draw(self) -> None:
         while not self._closing:
@@ -486,7 +511,10 @@ class Device:
     def _read_keys(self) -> None:
         state = KeyState(self._handheld.layout)
         esc = hold_to_quit.EscKey(self._type)
-        with open(self._keyboard, "rb", buffering=0) as stream:
+        # An open file descriptor is the caller's (a console grabbed the keyboard
+        # on it), so this thread does not close it.
+        ours = isinstance(self._keyboard, str)
+        with open(self._keyboard, "rb", buffering=0, closefd=ours) as stream:
             while not self._closing:
                 data = stream.read(_EVENT.size)
                 if self._closing:
@@ -543,6 +571,40 @@ def front_end():
     def build(terminal: Terminal, lock: threading.Lock, type_text: Callable[[str], None]):
         return Device(
             terminal, lock, type_text, font=font, framebuffer=framebuffer, keyboard=keyboard
+        )
+
+    return build
+
+
+def picocalc_front_end():
+    """The PicoCalc as a :data:`~.run.FrontEndFactory`, with its console asked to stand back.
+
+    The keyboard is taken here, and the display only when the front end is built
+    (:mod:`.console`). Thus the shell stays visible while MeshTerm starts, and each key
+    press of that time waits for MeshTerm instead of going to the shell.
+
+    Raises:
+        FileNotFoundError: The font of the emulator is not installed.
+        RuntimeError: This process cannot take the console. The message says why.
+    """
+    from ..platforms import PICOCALC_LYRA
+    from . import console
+    from .font import find_font
+
+    font = find_font()
+    taken = console.take(PICOCALC_LYRA.modifier_watch, framebuffer=PICOCALC_FB)
+    hold_to_quit.leave_on_sigterm()
+
+    def build(terminal: Terminal, lock: threading.Lock, type_text: Callable[[str], None]):
+        return Device(
+            terminal,
+            lock,
+            type_text,
+            font=font,
+            framebuffer=PICOCALC_FB,
+            keyboard=taken.keyboard,
+            handheld=PICOCALC,
+            console=taken,
         )
 
     return build

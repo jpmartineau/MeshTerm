@@ -160,8 +160,8 @@ def test_the_shift_watcher_looks_for_the_platforms_keyboard(tmp_path, monkeypatc
         device.mkdir(parents=True)
         (device / "name").write_text(f"{name}\n")
     monkeypatch.setattr(modifier_watch, "_SYS_INPUT", tmp_path)
-    assert modifier_watch._find_keyboard(CARDPUTER_ZERO.modifier_watch).name == "event1"
-    assert modifier_watch._find_keyboard(PICOCALC_LYRA.modifier_watch) is None
+    assert modifier_watch.find_keyboard(CARDPUTER_ZERO.modifier_watch).name == "event1"
+    assert modifier_watch.find_keyboard(PICOCALC_LYRA.modifier_watch) is None
 
 
 # -- which key of a pair goes up -------------------------------------------------------
