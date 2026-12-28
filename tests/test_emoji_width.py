@@ -107,6 +107,41 @@ def installed() -> Iterator[None]:
         cells.cached_cell_len.cache_clear()
         _ANSI_CACHE.clear()
         colsnap._CACHE.clear()
+        ew.NARROW.clear()
+
+
+def test_the_install_forgets_which_characters_are_narrow(request) -> None:  # noqa: ANN001
+    """A sun is a narrow character with the stock tables, and not after the install.
+
+    :data:`~meshterm.ui.tui.emoji_width.NARROW` keeps the answers of ``narrow``. The
+    install changes the width of a sun from one cell to two, so the answers from before it
+    are stale.
+    """
+    assert ew.narrow(_SUN) and ew.narrow("a")
+    assert {_SUN, "a"} <= ew.NARROW
+    request.getfixturevalue("installed")
+    assert not ew.NARROW
+    assert not ew.narrow(_SUN) and ew.narrow("a")
+    assert ew.NARROW == {"a"}
+    # A part of a glyph is never narrow, whatever it measures.
+    assert not any(ew.narrow(part) for part in (_VS16, _ZWJ, _CA[0], "\u0301"))
+
+
+def test_the_terminal_of_the_emulator_follows_the_install(request) -> None:  # noqa: ANN001
+    """The terminal gives a sun one cell before the install, and two cells after it.
+
+    The terminal writes a run of narrow characters with no question for each one. Thus it
+    must not keep a sun as a narrow character when the app starts to measure it as two
+    cells: the text after the sun would be one cell to the left of its place.
+    """
+    from meshterm.emulator.vt import Terminal
+
+    term = Terminal(6, 1)
+    term.feed(f"{_SUN}ab")
+    assert [char for char, _ in term.screen[0][:4]] == [_SUN, "a", "b", " "]
+    request.getfixturevalue("installed")
+    term.feed(f"\r{_SUN}ab")
+    assert [char for char, _ in term.screen[0][:4]] == [_SUN, "", "a", "b"]
 
 
 def test_whatever_may_be_drawn_as_an_emoji_is_reserved_two_cells(installed) -> None:  # noqa: ANN001

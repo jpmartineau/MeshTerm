@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import mmap
 import os
+import random
 import threading
 import time
 
@@ -126,6 +127,179 @@ def test_prompt_toolkit_draws_into_it() -> None:
     output.flush()
     assert term.line(1).startswith("   hello") and frames
     assert output.get_size().columns == 20 and output.get_size().rows == 2
+
+
+# The parts of a stream of bytes for the terminal. They are the things that the fast paths
+# of ``Terminal.feed`` read in one piece, and the things that can make those paths wrong.
+_NARROW = "abcXYZ 019.,\u2500\u2502\u28ff\u2809\u25cf\u2026\u00e9"
+_WIDE = ("\U0001f4e1", "\U0001f512", "\u6f22")
+_PARTS = (
+    "\u0301",  # a combining accent
+    "\u200d",  # a joiner
+    "\ufe0f",  # the selector for emoji presentation
+    "\u20e3",  # the mark of a keycap
+    "\U0001f3fd",  # a skin tone
+    "\U0001f1e8",  # half of a flag
+    "\U0001f1e6",  # half of a flag
+    "\u2600",  # a sun, which is text by default
+)
+_CONTROLS = (
+    "\r", "\n", "\r\n", "\b", "\t", "\x07", "\x18", "\x7f", "\x1b7", "\x1b8", "\x1bM", "\x1bD",
+    "\x1b(B", "\x1b]0;a title\x07", "\x1bPq\x1b\\", "\x1b[", "\x1b[1\n", "\x1b[3\x1b[1m",
+    "\x1b[1\x182m", "\x1bc",
+)  # fmt: skip
+_SEQUENCES = (
+    "\x1b[{n};{m}H", "\x1b[H", "\x1b[{n}C", "\x1b[{n}D", "\x1b[{n}A", "\x1b[{n}B", "\x1b[{n}G",
+    "\x1b[K", "\x1b[1K", "\x1b[2K", "\x1b[J", "\x1b[2J", "\x1b[{n}X", "\x1b[{n}@", "\x1b[{n}P",
+    "\x1b[{n}L", "\x1b[{n}M", "\x1b[{n}S", "\x1b[{n}T", "\x1b[{n};{m}r", "\x1b[?7l", "\x1b[?7l",
+    "\x1b[?7h", "\x1b[?1049h", "\x1b[?1049l", "\x1b[?25l", "\x1b[6n", "\x1b[s", "\x1b[u",
+    "\x1b[>4;2m", "\x1b[ q",
+)  # fmt: skip
+_COLOURS = (
+    "\x1b[0m", "\x1b[m", "\x1b[1m", "\x1b[2m", "\x1b[7m", "\x1b[22;33m", "\x1b[27m", "\x1b[9{m}m",
+    "\x1b[4{m}m", "\x1b[39m", "\x1b[0;38;2;{n};9;9m", "\x1b[38;5;{n}m", "\x1b[48;2;1;{n};3m",
+    "\x1b[0m\x1b[3{m}m", "\x1b[0m\x1b[38;2;{n};{n};{n}m\x1b[1m", "\x1b[1m\x1b[0;4m",
+    "\x1b[38:2::1:2:{n}m", "\x1b[;1m", "\x1b[0 m", "\x1b[38;2;{n}m",
+)  # fmt: skip
+
+
+def _stream(rng: random.Random) -> str:
+    """A stream of text and sequences in a random order, for the two paths of the parser."""
+    pieces = []
+    for _ in range(rng.randrange(10, 90)):
+        kind = rng.random()
+        if kind < 0.35:
+            piece = "".join(rng.choice(_NARROW) for _ in range(rng.randrange(1, 12)))
+        elif kind < 0.45:
+            piece = rng.choice(_WIDE)
+        elif kind < 0.57:
+            piece = rng.choice(_PARTS)
+        elif kind < 0.67:
+            piece = rng.choice(_CONTROLS)
+        elif kind < 0.82:
+            piece = rng.choice(_SEQUENCES)
+        else:
+            piece = rng.choice(_COLOURS)
+        pieces.append(piece.format(n=rng.randrange(12), m=rng.randrange(8)))
+    return "".join(pieces)
+
+
+def _all_of(term: Terminal) -> tuple:
+    """All that the parser changes in a terminal."""
+    return (
+        term._main, term._alt, term.screen is term._alt, term.x, term.y, term.style,
+        term.cursor_visible, term.autowrap, term.application_cursor, term._wrap_pending,
+        term._top, term._bottom, term._saved, term._state, term._dirty,
+    )  # fmt: skip
+
+
+def _fed_both_ways(cols: int, rows: int, *chunks: str) -> Terminal:
+    """A terminal after ``chunks``, which gave the same result one character at a time.
+
+    One terminal gets each chunk through ``feed``, which reads runs of text and whole
+    sequences in one piece. The other terminal gets each character through the state
+    machine, which is the definition of the result.
+    """
+    replies: tuple[list[str], list[str]] = ([], [])
+    fast = Terminal(cols, rows, reply=replies[0].append)
+    slow = Terminal(cols, rows, reply=replies[1].append)
+    for at, chunk in enumerate(chunks):
+        fast.feed(chunk)
+        for char in chunk:
+            slow._step(char)
+        assert _all_of(fast) == _all_of(slow), chunks[: at + 1]
+        assert replies[0] == replies[1], chunks[: at + 1]
+    return fast
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_the_fast_paths_of_the_parser_give_the_grid_of_the_state_machine(seed: int) -> None:
+    """A stream gives the same terminal in whole pieces and one character at a time.
+
+    ``feed`` writes a run of text into its row as one slice, and it reads a group of SGR
+    sequences as one match with a cached style. Each of these paths has conditions: a
+    wide character at an end of the run, a glyph with a joiner before the run, no
+    autowrap on the last cell, a sequence that a chunk cuts. The streams here are random,
+    on small grids, so that they meet these conditions often.
+    """
+    rng = random.Random(seed)
+    for _ in range(50):
+        data = _stream(rng)
+        size = rng.choice((1, 4, 25, 10_000))
+        chunks = []
+        at = 0
+        while at < len(data):
+            step = rng.randrange(1, size + 1)
+            chunks.append(data[at : at + step])
+            at += step
+        _fed_both_ways(rng.choice((1, 2, 3, 5, 8, 13)), rng.choice((1, 2, 4)), *chunks)
+
+
+def test_a_run_of_text_splits_a_wide_character_at_each_of_its_ends() -> None:
+    """Text over half of a wide character blanks the other half, at the two ends of the run."""
+    term = _fed_both_ways(8, 1, "\u6f22\u6f22\u6f22\u6f22", "\x1b[1;2Habcd")
+    assert [char for char, _ in term.screen[0]] == [" ", "a", "b", "c", "d", " ", "\u6f22", ""]
+
+
+def test_with_no_autowrap_a_glyph_with_a_joiner_takes_the_text_on_the_last_cell() -> None:
+    """With no autowrap, the glyph before the last cell is the glyph before each character.
+
+    The cursor stays on the last cell, so the second character of a run there has the same
+    glyph before it as the first one. A run that only looked before its first character
+    wrote the braille cell after the joiner as a cell of its own.
+    """
+    term = _fed_both_ways(4, 1, "\x1b[?7labc\u200d", "d\u28ff")
+    assert term.screen[0][2][0] == "c\u200d\u28ff"
+
+
+def test_a_wrap_that_waits_ends_when_autowrap_goes_off() -> None:
+    """Text after a full row stays on that row, if autowrap went off before the text came.
+
+    A delete of lines moves the cursor to the first cell and keeps the wrap that waits.
+    The text that comes then ends the wrap on that first cell.
+    """
+    term = _fed_both_ways(4, 2, "abcd", "\x1b[?7l", "e")
+    assert term.text() == "abce\n    "
+    term = _fed_both_ways(4, 2, "abcd", "\x1b[M\x1b[?7l", "e", "f")
+    assert term.text() == "ef  \n    " and not term._wrap_pending
+
+
+def test_after_a_delete_moved_half_of_a_wide_character_each_character_is_printed_alone() -> None:
+    """A delete of characters can leave two right halves in sequence, and a run must see them.
+
+    A run writes its row as one slice, because a right half is always directly after its
+    left half, so only the two ends of the run can split a wide character. A delete of
+    one character between two wide characters breaks that rule. The state machine then
+    blanks a cell that it wrote one character before, and the run must give the same row.
+    """
+    term = _fed_both_ways(8, 1, "\u6f22\u6f22", "\x1b[1;3H\x1b[P", "\x1b[1;2Hab")
+    assert term._ragged
+    assert [char for char, _ in term.screen[0][:4]] == [" ", " ", "b", " "]
+
+
+def test_an_sgr_sequence_from_the_cache_keeps_the_style_before_it() -> None:
+    """A sequence that only adds a flag gives a different style after each colour.
+
+    The parser caches the style that a group of SGR sequences gives. A group with no reset
+    changes the style before it, so the same group must not give the first answer again.
+    """
+    palette = [(n, n, n) for n in range(16)]
+    term = Terminal(8, 1, palette=palette)
+    for _ in range(2):  # the second pass has each style from the cache
+        term.feed("\x1b[H\x1b[0;31mx\x1b[1ma\x1b[0;32my\x1b[1mb\x1b[0m\x1b[34m\x1b[7mc")
+        styles = {char: style for char, style in term.screen[0][:5]}
+        assert (styles["a"].fg, styles["a"].flags) == ((1, 1, 1), BOLD)
+        assert (styles["b"].fg, styles["b"].flags) == ((2, 2, 2), BOLD)
+        assert (styles["c"].fg, styles["c"].flags) == ((4, 4, 4), REVERSE)
+        assert styles["x"].flags == styles["y"].flags == 0
+
+
+def test_a_sequence_that_two_chunks_share_is_parsed_as_one() -> None:
+    """A chunk can end in the middle of a sequence. The next chunk finishes it."""
+    term = _fed_both_ways(8, 1, "ab\x1b[3", "1mc\x1b", "[1;1", "Hd\x1b[0m\x1b[3", "2me")
+    assert term.line(0) == "dec     "
+    assert term.screen[0][2][1].fg == term.palette[1]
+    assert term.screen[0][1][1].fg == term.palette[2]
 
 
 # --- keys -----------------------------------------------------------------------------

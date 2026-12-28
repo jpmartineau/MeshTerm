@@ -162,6 +162,14 @@ def _is_regional_indicator(char: str) -> bool:
     return len(char) == 1 and 0x1F1E6 <= ord(char) <= 0x1F1FF
 
 
+def _extends(char: str) -> bool:
+    """Whether ``char`` can continue a glyph that has no joiner at its end.
+
+    Such a character is an extender (:data:`_EXTENDERS`), or the second half of a flag.
+    """
+    return char in _EXTENDERS or _is_regional_indicator(char)
+
+
 def _joins(char: str) -> bool:
     """Whether a zero-width joiner before ``char`` truly joins it to the glyph before the joiner.
 
@@ -301,10 +309,40 @@ def continues(glyph: str, char: str) -> bool:
     """
     # Only an extender, a codepoint after a joiner, or the second half of a flag can
     # continue a glyph. Almost every character stops here.
-    if not (char in _EXTENDERS or glyph[-1:] == _ZWJ or _is_regional_indicator(char)):
+    if not (_extends(char) or glyph[-1:] == _ZWJ):
         return False
     whole = glyph + char
     return next(clusters(whole)) == whole
+
+
+#: The characters that :func:`narrow` accepted. The terminal of the emulator tests a whole
+#: run of text against this set in one step (:mod:`meshterm.emulator.vt`). :func:`install`
+#: clears the set, because it changes the width of some characters.
+NARROW: set[str] = set()
+
+
+def narrow(char: str) -> bool:
+    """Whether ``char`` is always a glyph of its own that takes one cell.
+
+    Almost all the text of a frame is such characters: letters, digits, box drawing, and
+    braille. A terminal can write a run of them into its cells with no question for each
+    one. The terminal of the emulator does this, and :data:`NARROW` keeps the answers for
+    it.
+
+    There is one exception. After a glyph that ends on a joiner, :func:`continues` decides
+    if the character is a part of that glyph.
+
+    Args:
+        char: One character that is not a control character.
+
+    Returns:
+        ``True`` if ``char`` measures one cell, and cannot continue a glyph that has no
+        joiner at its end.
+    """
+    if cell_len(char) != 1 or _extends(char):
+        return False
+    NARROW.add(char)
+    return True
 
 
 def cut_cells(text: str, width: int) -> str:
@@ -456,6 +494,9 @@ def install() -> None:
     cells.cached_cell_len.cache_clear()
     ptu._CHAR_SIZES_CACHE = _ReservingCache()
     _CLUSTERS = True
+    # A character that was one cell can be two cells now. Thus the answers of narrow() are
+    # stale.
+    NARROW.clear()
     # The measurement changed under each renderable. Thus all that was rasterized before is
     # stale. (In the normal boot order, nothing was rasterized before, but never trust that.)
     _ANSI_CACHE.clear()

@@ -15,10 +15,26 @@ part of one. Thus an unknown sequence can never put its parameters on the screen
 The grid is the source of truth for the pixels. :class:`Terminal` keeps a list of the rows
 that changed since the emulator last drew (:meth:`Terminal.take_dirty`). Thus a key press
 that moves the highlight one row draws two rows of the display again, not fourteen.
+
+The parser has a state machine that reads one character at a time
+(:meth:`Terminal._step`). It is the definition of what the terminal does, and it is slow:
+a frame is some thousands of characters, and a handheld has a 1 GHz core. Thus
+:meth:`Terminal.feed` reads the two things that make almost all of a frame in one piece
+each, and gives only the rest to the state machine:
+
+* A run of text goes into the cells of its row as one slice. This is correct for the
+  characters that are always one glyph of one cell, and the app says which characters
+  they are (:func:`~meshterm.ui.tui.emoji_width.narrow`).
+* A whole CSI sequence is one match. Most of them are SGR sequences. Rich writes a reset
+  and then the colour, so they come in groups, and a frame repeats a small number of
+  groups. Thus a group is one match, and the style that it gives is cached.
+
+A test compares the two paths on the same streams, and they must give the same grid.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -74,6 +90,39 @@ _CUBE_LEVELS = (0, 95, 135, 175, 215, 255)
 
 # Parser states.
 _GROUND, _ESC, _CSI, _OSC, _CHARSET, _STRING = range(6)
+
+#: The pieces that :meth:`Terminal.feed` reads from the ground state. Each character of a
+#: stream is in one of them, so a search finds them one directly after the other. The
+#: number of the last group of a match tells which piece it is:
+#:
+#: * 1: a run of text, which is all that the ground state prints. It stops at a C0
+#:   control (the escape character is one) and at DEL.
+#: * 2: one or more whole SGR sequences.
+#: * 4: a different whole CSI sequence. Group 3 has its parameters with its
+#:   intermediates, and group 4 has its final character.
+#: * 5: one other character, which is a control, or an escape character that starts
+#:   something else.
+#:
+#: A whole sequence is one whose characters the state machine only collects. A sequence
+#: that has some other character in it (a control, a second escape) is not a match, and
+#: its escape character goes to the state machine.
+_PIECES = re.compile(
+    r"([^\x00-\x1f\x7f]+)"
+    r"|((?:\x1b\[[\x20-\x3f]*m)+)"
+    r"|\x1b\[([\x20-\x3f]*)([\x40-\x7e])"
+    r"|([\x00-\x1f\x7f])"
+).finditer
+
+#: The parameters of each SGR sequence in a group.
+_SGR_PARAMS = re.compile(r"\x1b\[([\x20-\x3f]*)m").findall
+
+#: A group of SGR sequences that starts with a reset. The style that such a group gives
+#: does not depend on the style before it.
+_RESETS = re.compile(r"\x1b\[0*[;m]").match
+
+#: How many styles each of the two caches of SGR groups keeps before it starts again.
+#: A frame uses some tens of them. But a map can name a colour for each cell.
+_STYLE_LIMIT = 4096
 
 
 def _xterm_256(index: int, palette: Sequence[RGB]) -> RGB:
@@ -131,12 +180,22 @@ class Terminal:
         self._state = _GROUND
         self._params = ""
         self._dirty: set[int] = set(range(rows))
+        # ``True`` after an insert or a delete of characters moved half of a wide
+        # character. From then on, a row can hold two right halves in sequence, and only
+        # the path that prints one character at a time is correct (refer to :meth:`_run`).
+        self._ragged = False
+        # The styles of the SGR sequences that this terminal parsed (refer to
+        # :meth:`_restyle`).
+        self._resets: dict[str, Style] = {}
+        self._changes: dict[tuple[str, int], tuple[Style, Style]] = {}
         # The app decides which codepoints are one glyph, and this terminal has no rule of
         # its own. The import is here, and not at the top of the module, because it loads
         # the TUI.
-        from ..ui.tui.emoji_width import continues
+        from ..ui.tui.emoji_width import NARROW, continues, narrow
 
         self._continues: Callable[[str, str], bool] = continues
+        self._narrow: set[str] = NARROW
+        self._is_narrow: Callable[[str], bool] = narrow
 
     # --- the grid, as the emulator reads it ------------------------------------------------
 
@@ -159,42 +218,77 @@ class Terminal:
     # --- input --------------------------------------------------------------------------
 
     def feed(self, data: str) -> None:
-        """Parse ``data``, and update the grid."""
-        for char in data:
-            state = self._state
-            if state == _GROUND:
-                if char >= " " and char != "\x7f":
-                    self._print(char)
-                elif char == "\x1b":
-                    self._state = _ESC
+        """Parse ``data``, and update the grid.
+
+        In the ground state, a run of text, a group of SGR sequences, and a different
+        whole CSI sequence are each read in one piece (:data:`_PIECES`). The state machine
+        (:meth:`_step`) reads all other characters, one at a time: a control character,
+        the other escape sequences, and a sequence that ``data`` has only a part of. The
+        result is the same as if the state machine read each character of ``data``.
+        """
+        at, end = 0, len(data)
+        while at < end:
+            if self._state != _GROUND:
+                self._step(data[at])
+                at += 1
+                continue
+            for found in _PIECES(data, at):
+                kind = found.lastindex
+                if kind == 1:
+                    self._write(found.group())
+                elif kind == 2:
+                    self._restyle(found.group())
+                elif kind == 4:
+                    self._csi(found.group(3), found.group(4))
                 else:
-                    self._control(char)
-            elif state == _CSI:
-                if "\x40" <= char <= "\x7e":
-                    self._state = _GROUND
-                    self._csi(self._params, char)
-                elif char == "\x1b":
-                    self._state = _ESC
-                elif char in "\x18\x1a":
-                    self._state = _GROUND  # CAN/SUB abort the sequence
-                elif char >= " ":
-                    self._params += char
-                else:
-                    self._control(char)  # C0 controls act also in the middle of a sequence
-            elif state == _ESC:
-                self._escape(char)
-            elif state == _OSC:
-                if char == "\x07":
-                    self._state = _GROUND
-                elif char == "\x1b":
-                    self._state = _STRING  # ST is ESC \, which _STRING finishes
-            elif state == _STRING:
-                if char == "\x1b":
-                    self._state = _ESC
-                elif char == "\x07":
-                    self._state = _GROUND
-            else:  # _CHARSET: the one final character of the designator
+                    self._step(found.group())
+                    if self._state != _GROUND:
+                        # A sequence started. The state machine reads it to its end.
+                        at = found.end()
+                        break
+            else:
+                return
+
+    def _step(self, char: str) -> None:
+        """Give one character to the state machine of the parser.
+
+        This method is the definition of what the terminal does with a stream. The paths
+        of :meth:`feed` that read more than one character do the same things faster.
+        """
+        state = self._state
+        if state == _GROUND:
+            if char >= " " and char != "\x7f":
+                self._print(char)
+            elif char == "\x1b":
+                self._state = _ESC
+            else:
+                self._control(char)
+        elif state == _CSI:
+            if "\x40" <= char <= "\x7e":
                 self._state = _GROUND
+                self._csi(self._params, char)
+            elif char == "\x1b":
+                self._state = _ESC
+            elif char in "\x18\x1a":
+                self._state = _GROUND  # CAN/SUB abort the sequence
+            elif char >= " ":
+                self._params += char
+            else:
+                self._control(char)  # C0 controls act also in the middle of a sequence
+        elif state == _ESC:
+            self._escape(char)
+        elif state == _OSC:
+            if char == "\x07":
+                self._state = _GROUND
+            elif char == "\x1b":
+                self._state = _STRING  # ST is ESC \, which _STRING finishes
+        elif state == _STRING:
+            if char == "\x1b":
+                self._state = _ESC
+            elif char == "\x07":
+                self._state = _GROUND
+        else:  # _CHARSET: the one final character of the designator
+            self._state = _GROUND
 
     def _escape(self, char: str) -> None:
         self._state = _GROUND
@@ -236,6 +330,86 @@ class Terminal:
         # BEL, SO/SI, and the other controls draw nothing.
 
     # --- drawing --------------------------------------------------------------------------
+
+    def _write(self, text: str) -> None:
+        """Print ``text``, a run that has no control character in it.
+
+        The narrow characters of the run go to :meth:`_run`, in the longest pieces that
+        the run has. Each other character goes to :meth:`_print` by itself: a wide
+        character, a character with no width, or a part of an emoji.
+        """
+        known = self._narrow
+        if known.issuperset(text):
+            self._run(text)
+            return
+        narrow = self._is_narrow
+        start = 0
+        for at, char in enumerate(text):
+            if char in known or narrow(char):
+                continue
+            if start < at:
+                self._run(text[start:at])
+            self._print(char)
+            start = at + 1
+        if start < len(text):
+            self._run(text[start:])
+
+    def _run(self, text: str) -> None:
+        """Print ``text``, a run of narrow characters, one slice for each row that it is on.
+
+        Each character of the run is a glyph of its own that takes one cell. Thus the run
+        asks nothing for each character, and :meth:`_print` asks two questions for each
+        one. The result is the same, for these reasons:
+
+        * Only the first character can be a part of the glyph before the run, and only if
+          that glyph ends on a joiner. A glyph with a joiner has more than one codepoint.
+          Thus, after such a glyph, the first character goes to :meth:`_print`.
+        * A row holds a right half only directly after the left half of its character.
+          Then a run can split a wide character only at its two ends, and
+          :meth:`_unsplit` has work only there. An insert or a delete of characters can
+          break this rule. After one did, each character goes to :meth:`_print`.
+        * With no autowrap, the cursor stays on the last cell of a row, and the glyph
+          before it stays the same for each character that is printed there. Thus a run
+          that starts on that cell goes to :meth:`_print` also.
+        """
+        at, count = 0, len(text)
+        cols, style = self.cols, self.style
+        if self._ragged or (count > 1 and self.x == cols - 1 and not self.autowrap):
+            for char in text:
+                self._print(char)
+            return
+        if self.x > 0 or self._wrap_pending:
+            row = self.screen[self.y]
+            col = self.x if self._wrap_pending else self.x - 1
+            if len(row[col][0] or row[col - 1][0]) > 1:
+                self._print(text[0])
+                at = 1
+        while at < count:
+            if self._wrap_pending:
+                if self.autowrap:
+                    self.x = 0
+                    self._linefeed()
+                # A wrap can wait on a cell that is not the last one (an insert or a
+                # delete of lines moves the cursor and keeps the wrap). Thus it ends here,
+                # and not only where the run gets to the end of the row.
+                self._wrap_pending = False
+            x = self.x
+            row = self.screen[self.y]
+            stop = min(cols, x + count - at)
+            if x and row[x][0] == "":
+                row[x - 1] = (" ", row[x - 1][1])
+            if stop < cols and row[stop][0] == "":
+                row[stop] = (" ", row[stop - 1][1])
+            piece = text if stop - x == count else text[at : at + stop - x]
+            row[x:stop] = [(char, style) for char in piece]
+            self._dirty.add(self.y)
+            at += stop - x
+            if stop < cols:
+                self.x = stop
+            else:
+                # With no autowrap, each character that is left overwrites the last cell.
+                self.x = cols - 1
+                self._wrap_pending = self.autowrap
 
     def _print(self, char: str) -> None:
         width = cell_len(char)
@@ -311,10 +485,9 @@ class Terminal:
         return PLAIN if self.style.bg is None else Style(bg=self.style.bg)
 
     def _erase(self, row: int, first: int, last: int) -> None:
-        cell = (" ", self._erase_style())
-        line = self.screen[row]
-        for x in range(max(0, first), min(self.cols, last + 1)):
-            line[x] = cell
+        first, stop = max(0, first), min(self.cols, last + 1)
+        if first < stop:
+            self.screen[row][first:stop] = [(" ", self._erase_style())] * (stop - first)
         self._dirty.add(row)
 
     def _linefeed(self) -> None:
@@ -467,6 +640,7 @@ class Terminal:
         cell = (" ", self._erase_style())
         line[self.x :] = ([cell] * count + line[self.x :])[: self.cols - self.x]
         self._dirty.add(self.y)
+        self._moved(line)
 
     def _delete_chars(self, count: int) -> None:
         line = self.screen[self.y]
@@ -474,6 +648,19 @@ class Terminal:
         cell = (" ", self._erase_style())
         line[self.x :] = line[self.x + count :] + [cell] * count
         self._dirty.add(self.y)
+        self._moved(line)
+
+    def _moved(self, line: list[Cell]) -> None:
+        """After the cells of ``line`` moved: they can be the halves of wide characters.
+
+        A move can put a right half at the start of a row, or directly after a different
+        right half. :meth:`_run` relies on the rule that this never occurs. Thus, after a
+        move in a line that has a wide character, the terminal prints one character at a
+        time (:attr:`_ragged`). This costs nothing in a frame of MeshTerm, which has no
+        insert and no delete of characters.
+        """
+        if not self._ragged:
+            self._ragged = any(char == "" for char, _ in line)
 
     def _private_mode(self, params: list[str], on: bool) -> None:
         for raw in params:
@@ -498,6 +685,35 @@ class Terminal:
                     self._restore()
 
     # --- SGR ------------------------------------------------------------------------------
+
+    def _restyle(self, group: str) -> None:
+        """Do the SGR sequences of ``group``, from a cache when it can.
+
+        A frame names the same small number of styles again and again, and the parse of a
+        sequence is slow. There are two caches. A group that starts with a reset gives one
+        style, whatever came before it. Each other group changes the style before it, so
+        its key has that style also. That key holds the identity of the style, and the
+        entry keeps the style alive, so the identity cannot go to a different style.
+        """
+        style = self._resets.get(group)
+        if style is None:
+            before = self.style
+            key = (group, id(before))
+            change = self._changes.get(key)
+            if change is None:
+                for raw in _SGR_PARAMS(group):
+                    self._csi(raw, "m")
+                if _RESETS(group):
+                    if len(self._resets) >= _STYLE_LIMIT:
+                        self._resets.clear()
+                    self._resets[group] = self.style
+                else:
+                    if len(self._changes) >= _STYLE_LIMIT:
+                        self._changes.clear()
+                    self._changes[key] = (before, self.style)
+                return
+            style = change[1]
+        self.style = style
 
     def _sgr(self, params: list[str]) -> None:
         if not params:

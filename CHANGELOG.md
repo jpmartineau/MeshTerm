@@ -34,9 +34,9 @@ version.
 ### Changed
 
 - **The Cardputer Zero paints its display faster.** MeshTerm draws that display itself,
-  one cell at a time. The step that paints the pixels is now several times faster, so a
-  change of screen has less delay. Each pixel is the same as before. The emulator on the
-  desktop is faster in the same way.
+  one cell at a time. Two steps are now several times faster: the step that reads the text
+  of a frame, and the step that paints the pixels. So a change of screen has less delay.
+  Each pixel is the same as before. The emulator on the desktop is faster in the same way.
 
 ## [1.0.5] - 2026-12-27
 
