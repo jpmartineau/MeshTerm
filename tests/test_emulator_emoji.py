@@ -137,7 +137,7 @@ def test_the_inventory_has_each_codepoint_of_a_tile_and_the_parts(tiles) -> None
 
 
 def test_with_emoji_tiles_moves_one_flag_and_nothing_else() -> None:
-    """``with_emoji_tiles`` sets the one flag. The icons of the platform stay compact."""
+    """``with_emoji_tiles`` sets the one flag. ``emoji`` stays clear for an icon with no tile."""
     drawn = with_emoji_tiles(CARDPUTER_ZERO)
     assert drawn.emoji_tiles is True
     assert drawn.emoji is False
@@ -168,24 +168,60 @@ def test_the_fold_lets_an_emoji_with_a_tile_pass(tiles) -> None:
         set_platform(REGULAR)
 
 
-def test_an_icon_of_the_app_stays_a_mark_where_content_gets_its_tile(tiles) -> None:
-    """The tiles are for content. An icon of MeshTerm is still its glyph of the cell font.
+def test_an_icon_of_the_app_is_its_emoji_where_the_display_has_its_tile(tiles) -> None:
+    """An icon of MeshTerm with a tile is the emoji. With no tile, it is its compact glyph.
 
-    The key is an icon of MeshTerm (a managed node), and a person can also write it in a
-    message. With a tile for it, the message shows the emoji, and the icon does not change.
+    The key is an icon of MeshTerm (a managed node). Without tiles, the Cardputer Zero draws
+    it as a glyph of the basic character set. With a tile for it, the display draws the
+    emoji, in two cells, as a terminal does. The padlock has no tile here, so it keeps its
+    glyph: the display can only draw ``?`` for it. The bin is a text mark of the app. It
+    measures one cell on each platform, so it keeps its glyph also with a tile.
     """
+    from rich.cells import cell_len
+
     from meshterm.ui.fontset import FONTS
     from meshterm.ui.theme import fold_text, glyph
 
+    lock, trash = "\U0001f512", "\U0001f5d1"
     tiles[_KEY] = _tile()
+    tiles[trash] = _tile()
+    font = FONTS[CARDPUTER_ZERO.font]
     set_platform(CARDPUTER_ZERO)
     try:
-        compact = glyph(_KEY)
-        assert compact != _KEY
+        compact = {icon: glyph(icon) for icon in (_KEY, lock, trash)}
+        assert all(mark != icon for icon, mark in compact.items())
+        assert all(ord(char) in font for mark in compact.values() for char in mark)
         set_platform(with_emoji_tiles(CARDPUTER_ZERO))
-        assert glyph(_KEY) == compact
-        assert all(ord(char) in FONTS[CARDPUTER_ZERO.font] for char in fold_text(glyph(_KEY)))
+        assert glyph(_KEY) == _KEY and cell_len(_KEY) == 2
+        assert fold_text(glyph(_KEY)) == _KEY
+        assert glyph(lock) == compact[lock]
+        assert glyph(trash) == compact[trash]
         assert fold_text(f"the {_KEY} is here") == f"the {_KEY} is here"
+        set_platform(CARDPUTER_ZERO)
+        assert glyph(_KEY) == compact[_KEY]
+    finally:
+        set_platform(REGULAR)
+
+
+def test_each_icon_is_two_cells_or_keeps_its_glyph(monkeypatch) -> None:
+    """With a tile for each icon, an icon is its emoji only if it measures two cells.
+
+    A tile is two cells wide. An icon of one cell (a text mark of the app, or an icon that
+    is no emoji) keeps its compact glyph, so no row gets a picture in half of its cells.
+    """
+    from rich.cells import cell_len
+
+    from meshterm.ui.theme import _GLYPH_MAP, glyph
+    from meshterm.ui.tui.emoji_width import APP_TEXT_MARKS
+
+    table = {icon: _tile() for icon in _GLYPH_MAP}
+    monkeypatch.setattr(emoji, "find_tiles", lambda: table)
+    set_platform(with_emoji_tiles(CARDPUTER_ZERO))
+    try:
+        for icon, compact in _GLYPH_MAP.items():
+            drawn = glyph(icon)
+            assert drawn == (icon if cell_len(icon) == 2 else compact), icon
+        assert all(glyph(mark) != mark for mark in APP_TEXT_MARKS if mark in _GLYPH_MAP)
     finally:
         set_platform(REGULAR)
 

@@ -911,6 +911,10 @@ def glyph(icon: str) -> str:
     emoji was two cells. Call sites compose their lanes from the returned glyph, so the
     lane becomes narrower on the PicoCalc.
 
+    A display that draws emoji from pictures (``Platform.emoji_tiles``, the Cardputer Zero)
+    is between the two. An icon that has a picture renders as its emoji, in two cells. An
+    icon that has no picture renders as its compact glyph (refer to :func:`_glyph_tiled`).
+
     Args:
         icon: An emoji, a node/status mark, or any literal character.
 
@@ -928,6 +932,39 @@ def _glyph_identity(icon: str) -> str:
 def _glyph_compact(icon: str) -> str:
     """The PicoCalc: icons become their single-cell console-font glyph."""
     return _GLYPH_MAP.get(icon, icon)
+
+
+def _no_tile(icon: str) -> bool:
+    """A display with no pictures for emoji has a picture for no icon."""
+    return False
+
+
+#: Whether the display has a picture for an emoji. :func:`_bind` binds it for a display
+#: that draws emoji from pictures (:func:`meshterm.emulator.emoji.has_tile`).
+_has_tile: Callable[[str], bool] = _no_tile
+
+#: What :func:`_glyph_tiled` answered for each icon. A platform switch clears it, because
+#: the answer depends on the pictures that the display has.
+_TILED_GLYPHS: dict[str, str] = {}
+
+
+def _glyph_tiled(icon: str) -> str:
+    """A display with pictures for emoji: the emoji if it has a picture, else the compact glyph.
+
+    The font of the Cardputer Zero has no emoji, so each icon was a glyph of the basic
+    character set there (``⚿`` for the padlock). With the pictures, the display can draw
+    the emoji itself, as a terminal does (JP, 2026-12-28). An icon keeps its compact
+    glyph in two cases. The first is an icon that has no picture: the file of pictures can
+    be partial, and the display can only draw ``?`` for such an emoji. The second is an
+    icon that measures one cell, because a picture needs two cells. Such an icon is a text
+    mark of the app (:data:`~meshterm.ui.tui.emoji_width.APP_TEXT_MARKS`, one cell on each
+    platform), or it is no emoji at all (the pencil).
+    """
+    drawn = _TILED_GLYPHS.get(icon)
+    if drawn is None:
+        tiled = cell_len(icon) > 1 and _has_tile(icon)
+        drawn = _TILED_GLYPHS[icon] = icon if tiled else _GLYPH_MAP.get(icon, icon)
+    return drawn
 
 
 # -- the render-boundary fold (the handhelds) ------------------------------------------
@@ -1210,19 +1247,22 @@ _STYLE_RGB: dict[str, tuple[int, int, int]] = {}
 def _bind(platform: Platform) -> None:
     """Bind the choices of the theme that depend on the platform (runs now and at each switch)."""
     global _ACTIVE_THEME, _node_impl, _glyph_impl, _fold_impl, _FOLD_TABLE
-    global _FOLD_FONT, _FOLD_ALLOWED, _FOLD_QUANTIZE
+    global _FOLD_FONT, _FOLD_ALLOWED, _FOLD_QUANTIZE, _has_tile
     _ACTIVE_THEME = MESH_THEME if platform.truecolor else MESH_THEME_16
     _node_impl = _node_style_spectrum if platform.truecolor else _node_style_quantized
     _glyph_impl = _glyph_identity if platform.emoji else _glyph_compact
+    _TILED_GLYPHS.clear()
     font = FONTS.get(platform.font)
     if font is not None and platform.emoji_tiles:
-        # A display that MeshTerm draws itself, with colour pictures for the emoji of
-        # content. Each emoji that has a picture passes the fold. The icons of the app do
-        # not get here as emoji, because ``_glyph_compact`` changed them first. The text
-        # marks of the app keep their one-cell glyphs.
-        from ..emulator.emoji import inventory
+        # A display that MeshTerm draws itself, with colour pictures for emoji. Each emoji
+        # that has a picture passes the fold: an emoji that a person wrote, and an icon of
+        # the app that ``_glyph_tiled`` left as its emoji. The text marks of the app keep
+        # their one-cell glyphs.
+        from ..emulator.emoji import has_tile, inventory
         from .tui.emoji_width import APP_TEXT_MARKS
 
+        _has_tile = has_tile
+        _glyph_impl = _glyph_tiled
         font = font | (inventory() - frozenset(ord(mark) for mark in APP_TEXT_MARKS))
     if font is not None:
         _FOLD_FONT = font

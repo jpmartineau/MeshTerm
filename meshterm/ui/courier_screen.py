@@ -487,9 +487,9 @@ def _entry_mark(mark: str, style: str, lane: int) -> Text:
         after the mark bold.
     """
     # A mark is an icon of MeshTerm, so it goes through the icon table. On a handheld, the
-    # hourglass is then a glyph of the font before the fold gets it. The fold alone made it
-    # the same glyph, but only where the display has no picture for the emoji (refer to
-    # ``Platform.emoji_tiles``).
+    # hourglass is then a glyph of the font, or its emoji where the display has a picture
+    # for it (refer to ``Platform.emoji_tiles``). The pad below is from the width of the
+    # mark that the table gave.
     mark = glyph(mark)
     text = Text()
     text.append(mark, style=style)

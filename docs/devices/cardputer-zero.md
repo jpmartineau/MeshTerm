@@ -220,7 +220,7 @@ three seconds, as it does on the handheld.
 ## Colour emoji
 
 The font of the display has no emoji. Without help, an emoji in a node name or in a message
-shows as `?`.
+shows as `?`, and the icons of MeshTerm show as small marks of the font.
 
 MeshTerm draws the display itself, in full colour, so it can draw an emoji as a small
 picture. An emoji occupies two cells, which is 12×12 pixels. MeshTerm reads those pictures
@@ -228,9 +228,9 @@ from one file, `emoji-12.bin`, in the folder that has the font of the display. O
 handheld, that folder is `/usr/lib/meshterm/fonts`. For the emulator, it is the `fonts`
 folder in your MeshTerm folder, or the folder that `MESHTERM_EMULATOR_FONTS` names.
 
-The pictures are for the emoji that people write: in a node name, in a message, and as a
-reaction to a message. The icons of MeshTerm itself stay the small marks of the font, with
-the file or without it. Those marks are a part of the design of the handheld.
+With the file, MeshTerm draws the emoji that people write: in a node name, in a message,
+and as a reaction to a message. It also draws its own icons as emoji, for example the
+padlock of a locked contact. An icon that has no picture in the file keeps its mark.
 
 MeshTerm does not ship the file. To build it, you need a folder of emoji pictures, one PNG
 file for each emoji, named by its codepoints. The 72-pixel pictures of

@@ -13,13 +13,14 @@ version.
 
 ### Added
 
-- **The Cardputer Zero can draw the colour emoji that people write.** Its font has no emoji,
-  so until now each emoji in a node name or in a message became a `?`. But MeshTerm draws
-  that display itself, in full colour. Now it can draw each emoji from a small picture of
-  12×12 pixels, in the two cells that an emoji occupies. Flags, skin tones, and emoji that
-  are joined from several parts are each one picture. A reaction to a message shows its
-  emoji too, where it was `<3` or `+1` before. The icons of MeshTerm itself stay the small
-  marks of the font, because those marks are a part of the design of the handheld.
+- **The Cardputer Zero can draw colour emoji.** Its font has no emoji, so until now each
+  emoji in a node name or in a message became a `?`, and each icon of MeshTerm was a small
+  mark of the font. But MeshTerm draws that display itself, in full colour. Now it can draw
+  each emoji from a small picture of 12×12 pixels, in the two cells that an emoji occupies.
+  Flags, skin tones, and emoji that are joined from several parts are each one picture. A
+  reaction to a message shows its emoji too, where it was `<3` or `+1` before. The icons
+  of MeshTerm become emoji also: the padlock of a locked contact is now a padlock, where it
+  was the mark `⚿`.
 
   The pictures are one file, `emoji-12.bin`, in the folder that has the font of the display.
   MeshTerm does not ship that file yet. A new script,

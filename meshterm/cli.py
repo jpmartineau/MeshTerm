@@ -258,9 +258,9 @@ def main_callback(
         active = without_emoji(active)
     tiles_wanted = drawing_itself() and (support.supported or support.source != "env")
     if tiles_wanted:
-        # MeshTerm draws this display itself. Its emulator draws the emoji of content on a
-        # display in full colour (the Cardputer Zero) when it has the file of pictures for
-        # them. The terminal that started the emulator has no say in this. The user has:
+        # MeshTerm draws this display itself. Its emulator draws emoji on a display in full
+        # colour (the Cardputer Zero) when it has the file of pictures for them. The
+        # terminal that started the emulator has no say in this. The user has:
         # ``MESHTERM_EMOJI=0`` switches the pictures off.
         from .emulator.emoji import drawn_platform
 

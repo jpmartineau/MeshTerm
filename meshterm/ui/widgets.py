@@ -145,7 +145,7 @@ def _no_emoji(emoji: str) -> bool:
     return False
 
 
-#: Whether the screen draws one emoji of content. A terminal draws each one. A display
+#: Whether the screen draws the emoji of a reaction. A terminal draws each one. A display
 #: with pictures for emoji (``Platform.emoji_tiles``) draws those that have a picture.
 #: Bound for each platform, and never chosen at each frame.
 _draws_emoji: Callable[[str], bool] = _each_emoji
@@ -173,9 +173,9 @@ def reaction_mark(reaction: Reaction) -> str:
     :func:`~meshterm.platforms.without_emoji`). On those screens a heart is ``<3`` and a
     thumbs up is ``+1`` (JP, 2026-11-28, and refer to
     :func:`~meshterm.core.reactions.plain_mark`). A screen that draws emoji shows the
-    emoji itself, whatever the sender picked. A reaction is content, not an icon of
-    MeshTerm, so the pictures of the Cardputer Zero draw it. An emoji that has no picture
-    there keeps its stand-in, because the display can only draw it as ``?``.
+    emoji itself, whatever the sender picked. The pictures of the Cardputer Zero draw it
+    too. An emoji that has no picture there keeps its stand-in, because the display can
+    only draw it as ``?``.
     """
     return reaction.emoji if _draws_emoji(reaction.emoji) else reaction.plain
 

@@ -814,22 +814,26 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   `theme.glyph()` (the compact map); everything else is caught by the render-boundary
   fold (`theme.fold_text`, applied in `tui/render.render_to_ansi` and
   `MapCanvas.to_ansi_lines`) — but the fold is the safety net, not the design.
-- **The Cardputer draws the emoji of *content* from tiles** (`Platform.emoji_tiles`; Hao
-  Liu's proof, 2026-12-28). Where the emulator finds `emoji-12.bin` beside its font
-  (`emulator/emoji.py`: 12×12 RGBA, one tile per glyph, built by
-  `scripts/cardputer-zero/build-emoji-tiles.py`, not shipped), `cli` sets the flag once at
-  start (`drawn_platform`), and a node name, a message and a reaction keep their emoji: the
-  fold lets a tile's codepoints pass, the reserve-two measurement is installed, and the
-  raster pastes the tile over the wide cell. `Platform.emoji` stays off, so **MeshTerm's own
-  icons stay the compact marks** — they are the handheld's design. An icon therefore still
-  goes through `theme.glyph()`, and now it *must*: the fold cannot tell a raw icon from
-  content any more and would draw it as a tile. The gallery's `-tiles` cases give every
-  icon a tile and fail the one that leaks (`_CONTENT_EMOJI` lists a specimen's own prose).
-  Pins stay off: MeshTerm's own `vt` widens a cell by the rule the app measures by
-  (`emoji_width.continues` — the one glyph rule, never a private copy), so the two cannot
-  disagree. A reaction shows its emoji only where it has a tile (`has_tile`), else its
-  stand-in. `MESHTERM_EMOJI=0` switches the tiles off; a damaged file is one warning,
-  written once the log exists (`report_damage`).
+- **The Cardputer draws emoji from tiles** (`Platform.emoji_tiles`; Hao Liu's proof,
+  2026-12-28). Where the emulator finds `emoji-12.bin` beside its font (`emulator/emoji.py`:
+  12×12 RGBA, one tile per glyph, built by `scripts/cardputer-zero/build-emoji-tiles.py`,
+  not shipped), `cli` sets the flag once at start (`drawn_platform`), and every emoji that
+  has a tile is drawn as its picture: one a person wrote (a node name, a message, a
+  reaction) **and MeshTerm's own icons** (JP, 2026-12-28, on seeing the padlock still `⚿`
+  beside messages in colour; for a few hours the icons had stayed marks). `theme.glyph()`
+  gives the emoji where it has a tile *and* measures two cells (`_glyph_tiled`), else the
+  compact glyph — so a partial file never draws `?` for an icon, and the one-cell text
+  marks (`APP_TEXT_MARKS`: 🗑 ⌨ 🕸 🛣) and the non-emoji (`✎`, `＃`, `＋`) stay marks: 63 of
+  the 70 icons are pictures with the Noto file. `Platform.emoji` stays off (the compact
+  table is still the fallback), and so does `menu_icons`: a command row gets no decorative
+  icon back. The fold lets a tile's codepoints pass, the reserve-two measurement is
+  installed, and the raster pastes the tile over the wide cell. Pins stay off: MeshTerm's
+  own `vt` widens a cell by the rule the app measures by (`emoji_width.continues` — the one
+  glyph rule, never a private copy), so the two cannot disagree. A reaction shows its emoji
+  only where it has a tile (`has_tile`), else its stand-in. The gallery's `-tiles` cases
+  give every icon a tile, which is the widest case: each icon two cells at 53 columns.
+  `MESHTERM_EMOJI=0` switches the tiles off; a damaged file is one warning, written once
+  the log exists (`report_damage`).
 - The glyph contract is `ui/fontset.py` — the installed console font's exact codepoint
   inventory, device-verified. A character outside it is a test failure, not a tofu box
   found on-device. The font itself is built by `scripts/picocalc-lyra/calculinux-console-font-6x12.sh`;

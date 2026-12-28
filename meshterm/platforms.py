@@ -127,19 +127,20 @@ class Platform:
             (:mod:`~meshterm.ui.tui.colsnap`). When MeshTerm never draws emoji, each glyph on
             the screen is a glyph that the console font was checked for, and the stock widths
             are exact. :attr:`emoji_tiles` is the one exception: it brings the measurement
-            back, and nothing else.
-        emoji_tiles: Whether the display draws the emoji of content from colour pictures
-            (:mod:`meshterm.emulator.emoji`). Content is what a person wrote: a node name, a
-            message, a reaction. This flag is for a display that MeshTerm draws itself, in
-            full colour, in a font that has no emoji (the Cardputer Zero). The icons of
-            MeshTerm are not content. They stay the compact glyphs that :attr:`emoji` gives,
-            because those marks are the design of the handheld (JP, 2026-12-28). Three things
-            follow from this flag. The fold lets an emoji that has a picture through. The
-            reserve-two measurement runs, because such an emoji has two cells. The column
-            pinning stays off, because MeshTerm's own terminal joins and measures a glyph by
-            the same rule as the app, so no width is in doubt. The fold cannot tell an icon
-            from content. Thus an icon must go through :func:`~meshterm.ui.theme.glyph`, or it
-            becomes a picture where its neighbours are marks. The pictures are a file that
+            back, and it draws the icons that have a picture.
+        emoji_tiles: Whether the display draws emoji from colour pictures
+            (:mod:`meshterm.emulator.emoji`). This flag is for a display that MeshTerm draws
+            itself, in full colour, in a font that has no emoji (the Cardputer Zero). Each
+            emoji that has a picture is drawn as that picture. This is true of an emoji
+            that a person wrote (in a node name, a message, or a reaction), and of an icon
+            of MeshTerm (JP, 2026-12-28). An icon that has no picture keeps the compact
+            glyph that :attr:`emoji` gives, and so does an icon that measures one cell
+            (refer to :func:`~meshterm.ui.theme.glyph`). :attr:`menu_icons` does not change:
+            a command row gets no decorative icon back. Three other things follow from this
+            flag. The fold lets an emoji that has a picture through. The reserve-two
+            measurement runs, because such an emoji has two cells. The column pinning
+            stays off, because MeshTerm's own terminal joins and measures a glyph by the
+            same rule as the app, so no width is in doubt. The pictures are a file that
             can be absent. Thus this flag is clear in each platform below, and the session
             sets it at the start, only when the emulator draws the display and has the file
             (:func:`with_emoji_tiles`).
@@ -579,15 +580,15 @@ def drawing_itself() -> bool:
 
 
 def with_emoji_tiles(platform: Platform) -> Platform:
-    """The same platform, with the emoji of its content drawn from colour pictures.
+    """The same platform, with its emoji drawn from colour pictures.
 
     The Cardputer Zero has no emoji in its cell font. But MeshTerm draws that display
     itself, in full colour, and its emulator can draw each emoji from a small colour
     picture (:mod:`meshterm.emulator.emoji`). Those pictures are a file that can be
     absent. Thus the flag of the platform stays clear, and the session sets it at the
-    start only when the emulator draws the display and has the pictures. The icons of
-    MeshTerm do not change: ``emoji`` stays as it is (refer to
-    :attr:`Platform.emoji_tiles`).
+    start only when the emulator draws the display and has the pictures. ``emoji`` stays
+    as it is, because an icon that has no picture still needs its compact glyph (refer
+    to :attr:`Platform.emoji_tiles`).
 
     Args:
         platform: The resolved platform.

@@ -11,9 +11,9 @@ The tiles are in one file, :data:`EMOJI_FILE`, next to the font of the emulator
 file from a directory of emoji pictures. When the file is absent, the emulator draws no
 emoji, and the fold of the platform changes each emoji to a mark of the cell font.
 
-The tiles are for the emoji of content: a node name, a message, a reaction. The icons of
-MeshTerm itself stay the marks of the cell font, because those marks are the design of the
-handheld (refer to :attr:`~meshterm.platforms.Platform.emoji_tiles`).
+The tiles are for each emoji on the display: an emoji that a person wrote (in a node name,
+a message, or a reaction), and an icon of MeshTerm itself. An icon that has no tile keeps
+its mark of the cell font (refer to :attr:`~meshterm.platforms.Platform.emoji_tiles`).
 
 The layout of the file is: the 8 bytes of :data:`MAGIC`, then the number of tiles (4
 bytes, little-endian), then each tile. A tile is the length of its key (1 byte), the key
