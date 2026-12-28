@@ -20,7 +20,7 @@ licence, where :func:`find_font` looks.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core.config import default_config_dir
@@ -217,6 +217,8 @@ class Font:
 
     regular: dict[int, bytes]
     bold: dict[int, bytes]
+    #: The colour tiles of the emoji, by key (refer to :mod:`~.emoji`). Empty: no emoji.
+    emoji: dict[str, bytes] = field(default_factory=dict)
 
     def glyph(self, char: str, *, bold: bool = False) -> bytes:
         """The glyph for ``char`` (its first codepoint), or :data:`MISSING`."""
@@ -235,7 +237,11 @@ class Font:
         return ALIASES.get(code, code) in self.regular
 
 
-def build_font(regular: dict[int, bytes], bold: dict[int, bytes] | None = None) -> Font:
+def build_font(
+    regular: dict[int, bytes],
+    bold: dict[int, bytes] | None = None,
+    emoji: dict[str, bytes] | None = None,
+) -> Font:
     """A :class:`Font` from base glyph tables, with MeshTerm's marks and braille over both.
 
     If the bold face is missing, the font uses the regular face, made bold by a one-pixel
@@ -249,7 +255,7 @@ def build_font(regular: dict[int, bytes], bold: dict[int, bytes] | None = None) 
         bold.update(BRAILLE)
     else:
         bold = {**bold, **MARKS, **BRAILLE}
-    return Font(regular=regular, bold=bold)
+    return Font(regular=regular, bold=bold, emoji=emoji or {})
 
 
 def font_dir() -> Path:
@@ -275,4 +281,6 @@ def find_font() -> Font:
         )
     bold_path = directory / BOLD_BDF
     bold = load_bdf(bold_path) if bold_path.is_file() else None
-    return build_font(load_bdf(regular_path), bold)
+    from .emoji import find_tiles
+
+    return build_font(load_bdf(regular_path), bold, find_tiles())

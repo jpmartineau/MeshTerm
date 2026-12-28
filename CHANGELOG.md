@@ -11,6 +11,21 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- **The Cardputer Zero can draw colour emoji.** Its font has no emoji, so until now each
+  emoji in a node name or in a message became a `?`, and the icons of MeshTerm became small
+  marks. But MeshTerm draws that display itself, in full colour. Now it can draw each emoji
+  from a small picture of 12×12 pixels, in the two cells that an emoji occupies. Flags, skin
+  tones, and emoji that are joined from several parts are each one picture.
+
+  The pictures are one file, `emoji-12.bin`, in the folder that has the font of the display.
+  MeshTerm does not ship that file yet. A new script,
+  `scripts/cardputer-zero/build-emoji-tiles.py`, builds it from a folder of emoji pictures,
+  for example those of Noto Emoji. Without the file, the display is the same as before.
+  The [guide to the Cardputer Zero](docs/devices/cardputer-zero.md#colour-emoji) has the
+  steps. The emulator on the desktop draws them too.
+
 ## [1.0.5] - 2026-12-27
 
 **MeshTerm now shows which nodes route on fewer bytes of a key than your radio.** That is

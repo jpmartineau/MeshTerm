@@ -551,6 +551,29 @@ def drawn_by_meshterm() -> Iterator[None]:
         _DRAWN_BY_MESHTERM = previous
 
 
+def drawing_itself() -> bool:
+    """Whether MeshTerm draws the display of this session itself, in its emulator."""
+    return _DRAWN_BY_MESHTERM
+
+
+def with_emoji(platform: Platform) -> Platform:
+    """The same platform, with its emoji drawn as emoji.
+
+    The Cardputer Zero has no emoji in its cell font. But MeshTerm draws that display
+    itself, in full colour, and its emulator can draw each emoji from a small colour
+    picture (:mod:`meshterm.emulator.emoji`). Those pictures are a file that can be
+    absent. Thus the flag of the platform stays clear, and the session sets it at the
+    start only when the emulator draws the display and has the pictures.
+
+    Args:
+        platform: The resolved platform.
+
+    Returns:
+        ``platform`` itself if it draws emoji already. If not, a copy with ``emoji`` set.
+    """
+    return platform if platform.emoji else replace(platform, emoji=True)
+
+
 def without_emoji(platform: Platform) -> Platform:
     """The same platform, with its icons sent through the compact glyph table.
 
@@ -575,6 +598,7 @@ __all__ = [
     "REGULAR",
     "PICOCALC_LYRA",
     "CARDPUTER_ZERO",
+    "with_emoji",
     "without_emoji",
     "PLATFORM",
     "get_platform",

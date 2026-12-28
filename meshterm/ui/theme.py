@@ -1215,6 +1215,13 @@ def _bind(platform: Platform) -> None:
     _node_impl = _node_style_spectrum if platform.truecolor else _node_style_quantized
     _glyph_impl = _glyph_identity if platform.emoji else _glyph_compact
     font = FONTS.get(platform.font)
+    if font is not None and platform.emoji:
+        # A display that MeshTerm draws itself, with colour emoji. Each emoji that has a
+        # tile passes the fold. The text marks of the app keep their one-cell glyphs.
+        from ..emulator.emoji import inventory
+        from .tui.emoji_width import _APP_TEXT_MARKS
+
+        font = font | (inventory() - frozenset(ord(mark) for mark in _APP_TEXT_MARKS))
     if font is not None:
         _FOLD_FONT = font
         _FOLD_ALLOWED = font.union(range(0x00, 0x20))

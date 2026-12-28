@@ -39,7 +39,14 @@ from .core.preferences import install as install_preferences
 from .core.selection import DeviceSelectionError
 from .persistence.logging import configure_logging, get_logger, level_from_name, log_path
 from .persistence.repository import Repository
-from .platforms import Resolution, get_platform, resolve, set_platform, without_emoji
+from .platforms import (
+    Resolution,
+    drawing_itself,
+    get_platform,
+    resolve,
+    set_platform,
+    without_emoji,
+)
 from .tools import all_tools
 from .tools.base import Tool, ToolResult
 from .ui import renderers, script
@@ -248,6 +255,12 @@ def main_callback(
     active = _platform_resolution.platform
     if not emoji_support().supported:
         active = without_emoji(active)
+    elif drawing_itself():
+        # MeshTerm draws this display itself. Its emulator draws emoji on a display in
+        # full colour (the Cardputer Zero) when it has the file of pictures for them.
+        from .emulator.emoji import drawn_platform
+
+        active = drawn_platform(active)
     set_platform(active)
 
     named_radios = [

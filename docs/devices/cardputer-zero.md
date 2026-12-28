@@ -217,6 +217,34 @@ you click for the second set. **Ctrl+Shift+S** saves a screenshot at the real si
 display. When you close the window, MeshTerm quits. It also quits when you hold **Esc** for
 three seconds, as it does on the handheld.
 
+## Colour emoji
+
+The font of the display has no emoji. Without help, an emoji in a node name or in a message
+shows as `?`, and the icons of MeshTerm show as small marks of the font.
+
+MeshTerm draws the display itself, in full colour, so it can draw an emoji as a small
+picture. An emoji occupies two cells, which is 12×12 pixels. MeshTerm reads those pictures
+from one file, `emoji-12.bin`, in the folder that has the font of the display. On the
+handheld, that folder is `/usr/lib/meshterm/fonts`. For the emulator, it is the `fonts`
+folder in your MeshTerm folder, or the folder that `MESHTERM_EMULATOR_FONTS` names.
+
+MeshTerm does not ship the file. To build it, you need a folder of emoji pictures, one PNG
+file for each emoji, named by its codepoints. The 72-pixel pictures of
+[Noto Emoji](https://github.com/googlefonts/noto-emoji) (the folder `2D/png/72`) have this
+form. Their licence is the Apache License, Version 2.0. The script needs Pillow:
+
+```bash
+python scripts/cardputer-zero/build-emoji-tiles.py noto-emoji/2D/png/72 emoji-12.bin \
+    --flags noto-emoji/third_party/region-flags/png
+```
+
+Copy `emoji-12.bin` to the font folder, and start MeshTerm again. When the file is not
+there, or when MeshTerm cannot read it, the display is as before. To switch the emoji off
+with the file in place, set `MESHTERM_EMOJI=0`.
+
+At 12×12 pixels, a simple emoji is clear: a flag, a heart, an animal, a tree. A face or a
+hand with much detail is harder to read.
+
 ## Radios
 
 The Cardputer Zero has no LoRa radio built in. You can add one in three ways:

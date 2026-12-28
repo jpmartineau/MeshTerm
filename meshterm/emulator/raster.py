@@ -22,8 +22,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from .emoji import TILE_H, TILE_W, tile_key
 from .font import CELL_H, CELL_W, Font
-from .vt import BOLD, DIM, HIDDEN, REVERSE, RGB, STRIKE, UNDERLINE, Terminal
+from .vt import BOLD, DIM, HIDDEN, REVERSE, RGB, STRIKE, UNDERLINE, Terminal, reserved_text
 
 #: The size of the Cardputer Zero's display, in pixels.
 PANEL_W = 320
@@ -97,6 +98,8 @@ class Raster:
         self._bright = {palette[n]: palette[n + 8] for n in range(8)} if bold_is_bright else None
         self.pixels = bytearray(pack(default_bg) * (width * height))
         self._spans: dict[tuple[int, RGB, RGB], bytes] = {}
+        self._tiles: dict[tuple[str, RGB, bool], tuple[bytes, ...] | None] = {}
+        self._text = reserved_text() if font.emoji else frozenset()
 
     def _span(self, bits: int, fg: RGB, bg: RGB) -> bytes:
         """The six pixels of one glyph row, packed (cached by pattern and colours)."""
@@ -109,6 +112,41 @@ class Raster:
                 self._spans.clear()
             self._spans[key] = span
         return span
+
+    def _tile(self, cluster: str, bg: RGB, dim: bool) -> tuple[bytes, ...] | None:
+        """The pixel rows of the emoji ``cluster`` on the paper ``bg``, packed, or ``None``.
+
+        A tile has an alpha channel, so it is mixed with the paper of its cell one time
+        for each paper, and then kept. A dim cell draws its emoji at half strength.
+        """
+        key = (cluster, bg, dim)
+        if key in self._tiles:
+            return self._tiles[key]
+        raw = self.font.emoji.get(tile_key(cluster))
+        rows: tuple[bytes, ...] | None = None
+        if raw is not None:
+            pack = self.pack
+            built = []
+            for y in range(TILE_H):
+                line = []
+                for x in range(TILE_W):
+                    at = (y * TILE_W + x) * 4
+                    alpha = raw[at + 3] // 2 if dim else raw[at + 3]
+                    line.append(
+                        pack(
+                            (
+                                (raw[at] * alpha + bg[0] * (255 - alpha)) // 255,
+                                (raw[at + 1] * alpha + bg[1] * (255 - alpha)) // 255,
+                                (raw[at + 2] * alpha + bg[2] * (255 - alpha)) // 255,
+                            )
+                        )
+                    )
+                built.append(b"".join(line))
+            rows = tuple(built)
+        if len(self._tiles) > 4096:
+            self._tiles.clear()
+        self._tiles[key] = rows
+        return rows
 
     def update(self) -> list[tuple[int, int]]:
         """Draw again the rows that the terminal reports as changed.
@@ -140,7 +178,14 @@ class Raster:
         y0 = self.top + row * CELL_H
         stride, bpp = self.stride, self.bpp
         pixels = self.pixels
+        emoji = self.font.emoji
+        last = len(cells) - 1
+        covered = False
         for col, (char, style) in enumerate(cells):
+            if covered:
+                # The right half of an emoji that the cell before drew.
+                covered = False
+                continue
             fg = style.fg or self.default_fg
             bg = style.bg or self.default_bg
             flags = style.flags
@@ -151,6 +196,19 @@ class Raster:
                 fg, bg = bg, fg
             if flags & DIM:
                 fg = _blend(fg, bg)
+            if emoji and char and col < last and cells[col + 1][0] == "" and not flags & HIDDEN:
+                # A wide character. A colour tile is drawn across its two cells. A text
+                # symbol that the cell font has, written with no request for an emoji,
+                # stays the glyph of the font.
+                text_glyph = len(char) == 1 and self.font.has(ord(char)) and char in self._text
+                tile = None if text_glyph else self._tile(char, bg, bool(flags & DIM))
+                if tile is not None:
+                    x0 = (self.left + col * CELL_W) * bpp
+                    for line in range(TILE_H):
+                        at = (y0 + line) * stride + x0
+                        pixels[at : at + TILE_W * bpp] = tile[line]
+                    covered = True
+                    continue
             if flags & HIDDEN or char == "":
                 glyph = bytes(CELL_H)
             else:

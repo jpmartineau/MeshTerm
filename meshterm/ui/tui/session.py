@@ -2091,7 +2091,14 @@ class TuiSession:
             return self._output
         from prompt_toolkit.output.defaults import create_output
 
-        output: Any = create_output()
+        if get_platform().own_display:
+            # MeshTerm draws this display itself. The emulator set its own output on the
+            # app session, and a new output would write to the terminal of the process.
+            from prompt_toolkit.application.current import get_app_session
+
+            output: Any = get_app_session().output
+        else:
+            output = create_output()
         if reclaim is None:
             reclaim = _probe_hides_last_column(output)
         if not (pin or reclaim):

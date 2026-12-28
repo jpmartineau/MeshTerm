@@ -55,6 +55,37 @@ Cell = tuple[str, Style]
 
 _BLANK: Cell = (" ", PLAIN)
 
+_ZWJ = "\u200d"
+_VS16 = "\ufe0f"
+_KEYCAP = "\u20e3"
+
+
+def _extends(char: str) -> bool:
+    """Whether ``char`` changes the emoji before it, and draws nothing of its own.
+
+    These are the selector for emoji presentation, the keycap, a skin tone, and a tag of a
+    subdivision flag.
+    """
+    code = ord(char)
+    return char in (_VS16, _KEYCAP) or 0x1F3FB <= code <= 0x1F3FF or 0xE0020 <= code <= 0xE007F
+
+
+def _indicator(text: str) -> bool:
+    """Whether ``text`` is one Regional Indicator: half of the flag of a country."""
+    return len(text) == 1 and 0x1F1E6 <= ord(text) <= 0x1F1FF
+
+
+def reserved_text() -> frozenset[str]:
+    """The symbols that are text by default, which MeshTerm gives two cells when alone.
+
+    A font can draw each of them as text or as an emoji (``☀``, ``❤``). The rule of
+    MeshTerm (:mod:`~meshterm.ui.tui.emoji_width`) gives each of them two cells.
+    """
+    from ..ui.tui.emoji_width import _reserved
+
+    return _reserved()
+
+
 #: A standard 16-colour palette, for an emulator that gives no palette of its own.
 _DEFAULT_PALETTE: tuple[RGB, ...] = (
     (0, 0, 0), (205, 0, 0), (0, 205, 0), (205, 205, 0),
@@ -227,13 +258,26 @@ class Terminal:
     def _print(self, char: str) -> None:
         width = cell_len(char)
         row = self.screen[self.y]
-        if width == 0:
-            # A combining mark goes into the cell before it.
-            if self.x > 0 or self._wrap_pending:
-                col = self.x if self._wrap_pending else self.x - 1
-                base, style = row[col]
+        # The cell of the glyph directly before the cursor, if there is one. A character
+        # that is a part of that glyph goes into that cell, and takes no cell of its own:
+        # a combining mark, a part of an emoji (:func:`_extends`), the component after a
+        # joiner, and the second half of a flag.
+        col = -1
+        if self.x > 0 or self._wrap_pending:
+            col = self.x if self._wrap_pending else self.x - 1
+            if row[col][0] == "" and col > 0:
+                col -= 1
+        if col >= 0:
+            base, style = row[col]
+            joined = base.endswith(_ZWJ) and char >= "\u2000" and not char.isspace()
+            flag = _indicator(base) and _indicator(char)
+            if width == 0 or _extends(char) or joined or flag:
                 row[col] = (base + char, style)
+                if char in (_VS16, _KEYCAP) or flag:
+                    self._widen(row, col)
                 self._dirty.add(self.y)
+                return
+        if width == 0:
             return
         if self._wrap_pending or (width == 2 and self.x == self.cols - 1):
             if self.autowrap:
@@ -255,12 +299,30 @@ class Terminal:
         else:
             self.x = x
 
+    def _widen(self, row: list[Cell], col: int) -> None:
+        """Give the glyph at ``col`` its second cell, when a part made it an emoji.
+
+        A selector, a keycap, or the second half of a flag changes a glyph of one cell
+        into an emoji of two cells. The cell after it becomes its right half. If the
+        cursor was directly after the glyph, it moves one cell forward.
+        """
+        if col + 1 >= self.cols or row[col + 1][0] == "":
+            return
+        self._unsplit(row, col + 1)
+        row[col + 1] = ("", row[col][1])
+        if not self._wrap_pending and self.x == col + 1:
+            if self.x + 1 >= self.cols:
+                self.x = self.cols - 1
+                self._wrap_pending = self.autowrap
+            else:
+                self.x += 1
+
     def _unsplit(self, row: list[Cell], x: int) -> None:
         """Before ``x`` is overwritten: if it is half of a wide character, blank the other half."""
         char, style = row[x]
         if char == "" and x > 0:
             row[x - 1] = (" ", row[x - 1][1])
-        elif x + 1 < self.cols and row[x + 1][0] == "" and cell_len(char) == 2:
+        elif x + 1 < self.cols and row[x + 1][0] == "" and char != "":
             row[x + 1] = (" ", style)
 
     def _erase_style(self) -> Style:
