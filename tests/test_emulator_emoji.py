@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -359,3 +361,51 @@ def test_a_text_symbol_of_the_font_stays_text() -> None:
     term.screen[0][0] = (sun + "\ufe0f", term.screen[0][0][1])
     raster.redraw()
     assert _pixel(raster, 0, 0) == bytes((255, 0, 0))
+
+
+# --- the script that builds the file --------------------------------------------------
+
+
+def _builder():  # noqa: ANN202 - a module
+    """The script that builds the file of tiles, loaded from its path. It needs Pillow."""
+    pytest.importorskip("PIL")
+    root = Path(__file__).resolve().parent.parent
+    script = root / "scripts" / "cardputer-zero" / "build-emoji-tiles.py"
+    spec = importlib.util.spec_from_file_location("build_emoji_tiles", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_builder_follows_a_link_that_git_wrote_as_text(tmp_path, capsys) -> None:
+    """A flag that is a link in Noto Emoji gets the tile of its target, also on Windows.
+
+    Some flags of Noto Emoji are symbolic links: the flag of Bouvet Island is the flag of
+    Norway. Git on Windows writes such a link as a small text file that has the name of its
+    target, and the script stopped at the first one. A file that is not a picture, and not
+    such a link, gets no tile, and the build continues. A name that leaves the directory is
+    not a link.
+    """
+    builder = _builder()
+    from PIL import Image
+
+    pictures = tmp_path / "pictures"
+    flags = tmp_path / "flags"
+    pictures.mkdir()
+    flags.mkdir()
+    Image.new("RGBA", (72, 72), (255, 0, 0, 255)).save(pictures / "emoji_u1f986.png")
+    Image.new("RGBA", (72, 48), (0, 0, 255, 255)).save(flags / "NO.png")
+    (flags / "BV.png").write_text("NO.png", encoding="utf-8")
+    (flags / "XX.png").write_text("not a picture", encoding="utf-8")
+    (flags / "YY.png").write_text("../flags/NO.png", encoding="utf-8")
+    output = tmp_path / EMOJI_FILE
+
+    assert builder.main([str(pictures), str(output), "--flags", str(flags)]) == 0
+
+    built = load_tiles(output)
+    norway, bouvet = "\U0001f1f3\U0001f1f4", "\U0001f1e7\U0001f1fb"
+    assert set(built) == {_DUCK, norway, bouvet}
+    assert built[bouvet] == built[norway]
+    refused = capsys.readouterr().err
+    assert "XX.png" in refused and "YY.png" in refused and "BV.png" not in refused

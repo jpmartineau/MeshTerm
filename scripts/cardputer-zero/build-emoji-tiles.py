@@ -13,6 +13,11 @@ two-letter code (``CA.png``, the ``region-flags`` of Noto Emoji).
 Each picture is made smaller to 12×12 pixels with a box filter. A source of 72 pixels
 divides by exactly six, so each pixel of a tile is the mean of a 6×6 block. This script
 needs Pillow. MeshTerm itself does not: it reads only the file that this script writes.
+
+Some flags of Noto Emoji are symbolic links: ``BV.png`` is the flag of Norway. Git on
+Windows writes such a link as a small text file that has the name of its target. The
+script reads that name and uses the picture of the target. A file that is not a picture
+gets no tile, and the script names it at the end.
 """
 
 from __future__ import annotations
@@ -21,13 +26,16 @@ import re
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from meshterm.emulator.emoji import TILE_H, TILE_W, dump_tiles  # noqa: E402
 
 _HEX = re.compile(r"[0-9a-fA-F]{2,6}")
+
+#: The largest file that can be a link that git wrote as text: one file name.
+_LINK_BYTES = 255
 
 
 def _key(stem: str) -> str | None:
@@ -47,9 +55,44 @@ def _flag_key(stem: str) -> str | None:
     return "".join(chr(0x1F1E6 + ord(letter) - ord("A")) for letter in stem.upper())
 
 
-def _tile(path: Path) -> bytes:
-    """The picture at ``path`` as one tile: 12×12 pixels of red, green, blue, alpha."""
-    picture = Image.open(path).convert("RGBA")
+def _linked(path: Path) -> Path | None:
+    """The picture that ``path`` names, if ``path`` is a link that git wrote as text.
+
+    The text must be the name of one PNG file in the same directory, and nothing else.
+    """
+    try:
+        if path.stat().st_size > _LINK_BYTES:
+            return None
+        name = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not name.endswith(".png") or Path(name).name != name or name == path.name:
+        return None
+    target = path.with_name(name)
+    return target if target.is_file() else None
+
+
+def _picture(path: Path) -> Image.Image | None:
+    """The picture at ``path``, or ``None`` if the file is not a picture."""
+    for candidate in (path, _linked(path)):
+        if candidate is None:
+            continue
+        try:
+            return Image.open(candidate).convert("RGBA")
+        except (OSError, UnidentifiedImageError):
+            continue
+    return None
+
+
+def _tile(path: Path) -> bytes | None:
+    """The picture at ``path`` as one tile: 12×12 pixels of red, green, blue, alpha.
+
+    Returns:
+        The tile, or ``None`` if the file is not a picture.
+    """
+    picture = _picture(path)
+    if picture is None:
+        return None
     width, height = picture.size
     if width != height:
         # A flag is wider than it is high. Fit the width, and put it at the centre.
@@ -73,17 +116,26 @@ def main(argv: list[str]) -> int:
         return 2
     pictures, output = Path(argv[0]), Path(argv[1])
     tiles: dict[str, bytes] = {}
+    refused: list[str] = []
+
+    def add(key: str | None, path: Path) -> None:
+        if not key or key in tiles:
+            return
+        tile = _tile(path)
+        if tile is None:
+            refused.append(path.name)
+        else:
+            tiles[key] = tile
+
     for path in sorted(pictures.glob("*.png")):
-        key = _key(path.stem)
-        if key:
-            tiles[key] = _tile(path)
+        add(_key(path.stem), path)
     if flags is not None:
         for path in sorted(flags.glob("*.png")):
-            key = _flag_key(path.stem)
-            if key and key not in tiles:
-                tiles[key] = _tile(path)
+            add(_flag_key(path.stem), path)
     output.write_bytes(dump_tiles(tiles))
     print(f"{len(tiles)} tiles -> {output} ({output.stat().st_size} bytes)")
+    if refused:
+        print(f"not a picture, no tile: {', '.join(refused)}", file=sys.stderr)
     return 0
 
 

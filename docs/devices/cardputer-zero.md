@@ -235,7 +235,8 @@ the file or without it. Those marks are a part of the design of the handheld.
 MeshTerm does not ship the file. To build it, you need a folder of emoji pictures, one PNG
 file for each emoji, named by its codepoints. The 72-pixel pictures of
 [Noto Emoji](https://github.com/googlefonts/noto-emoji) (the folder `2D/png/72`) have this
-form. Their licence is the Apache License, Version 2.0. The script needs Pillow:
+form. Noto Emoji has a licence of its own, and its flags have a different one. Read them
+before you give the file to other persons. The script needs Pillow:
 
 ```bash
 python scripts/cardputer-zero/build-emoji-tiles.py noto-emoji/2D/png/72 emoji-12.bin \
