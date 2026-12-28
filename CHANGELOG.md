@@ -11,6 +11,16 @@ version.
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-27
+
+**MeshTerm now shows which nodes route on fewer bytes of a key than your radio.** That is
+the new Hash widths page. MeshTerm also counts the free contact slots of your radio, and a
+sweep keeps more of the contacts that you need. A GPS on your computer can set the location
+of your radio. A route graph has far fewer crossings, and a channel message shows on the
+routes of its sender. This release also fixes Bluetooth with the newest MeshCore library,
+the older Cap LoRa868 of the Cardputer Zero, and a radio on the SPI bus that dropped its
+connection.
+
 ### Added
 
 - **A GPS on your computer can set the location of your radio.** Most MeshCore companions
@@ -164,6 +174,7 @@ version.
   the chip behind it, so it divides the fields without competing with them. A message you
   pick turns its name white, and the lines between the fields stay as they were: the
   selection lights the words, and not the chrome around them.
+
 - **A node that never said what kind it is now shows a ring in the lists.** A node states
   its kind in an advert: a companion, a repeater, a room server, or a sensor. A node you
   only overheard has never said, and a node you kept from a sweep may not have said since.
@@ -228,6 +239,10 @@ version.
   so it also fits the two handhelds. Only on the smallest screens can a line still touch a
   repeater that it passes. And the graph still does not move when you select another route:
   only the colours change.
+
+- The packet viewer shows the `from` row above the `to` row, because a route starts at its
+  sender. It also shows the `scope` row above the `route` row, so the word of the route is
+  directly above the chain of repeaters that it describes.
 
 ### Fixed
 
@@ -328,6 +343,7 @@ version.
   has answered. Each downloaded program is built with the exact version that was tested.
   Thus a new version of the library cannot reach you before somebody has tried it on a
   radio. Thank you to **maxlover55**, who found this and who named the version that works.
+  ([#51](https://github.com/jpmartineau/MeshTerm/issues/51))
 
 - **The older Cap LoRa868 of the Cardputer Zero connects without a profile of your own.**
   Version 1.0.0 taught MeshTerm to drive that Cap, which has no antenna switch and no
@@ -345,6 +361,7 @@ version.
 
   If you wrote a profile to work around this, you can delete it and let MeshTerm find the
   Cap. Reported on the M5Stack store by MiljanArt, who found the workaround as well.
+  ([#47](https://github.com/jpmartineau/MeshTerm/issues/47))
 
 ## [1.0.4] - 2026-12-08
 
@@ -1551,7 +1568,8 @@ commands.
 MeshTerm is free and open source, under the Apache 2.0 licence. The licence does not cover
 the name and the logo (refer to `NOTICE`). A fork is welcome under its own name.
 
-[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.4...HEAD
+[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.5...HEAD
+[1.0.5]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.5
 [1.0.4]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.4
 [1.0.3]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.3
 [1.0.2]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.2
