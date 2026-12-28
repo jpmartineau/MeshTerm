@@ -13,12 +13,13 @@ import pytest
 from prompt_toolkit.input.vt100_parser import Vt100Parser
 from prompt_toolkit.keys import Keys
 
-from meshterm.emulator.font import CELL_H, MARKS, MISSING, build_font, load_bdf
+from meshterm.emulator import raster as raster_module
+from meshterm.emulator.font import CELL_H, CELL_W, MARKS, MISSING, build_font, load_bdf
 from meshterm.emulator.framebuffer import Device, Framebuffer, KeyState
 from meshterm.emulator.keys import Key, encode
-from meshterm.emulator.raster import PANEL_H, PANEL_W, Raster, rgb565
+from meshterm.emulator.raster import PANEL_H, PANEL_W, Raster, rgb565, rgb888
 from meshterm.emulator.run import panel_output, run
-from meshterm.emulator.vt import BOLD, REVERSE, UNDERLINE, Terminal
+from meshterm.emulator.vt import BOLD, DIM, HIDDEN, REVERSE, STRIKE, UNDERLINE, Terminal
 from meshterm.emulator.window import key_from_tk
 from meshterm.ui.tui.fkeys import CARDPUTER_ZERO_DECK
 
@@ -257,6 +258,99 @@ def test_the_raster_draws_a_cell_in_its_colours() -> None:
     assert pixel(0, 2) == rgb565((0, 0, 255))  # paper beside it
     term.feed("\x1b[14;1Hz")
     assert raster.update() == [(raster.top + 13 * 12, raster.top + 14 * 12)]
+
+
+_A = bytes([0, 0, 0x70, 0x88, 0x88, 0x88, 0xF8, 0x88, 0x88, 0x88, 0, 0])
+_BOLD_A = bytes([0, 0, 0xF8] * 4)
+
+
+def _painted_by_pixel(raster: Raster, *, console: bool) -> bytes:
+    """The display of ``raster``, painted one pixel at a time from the rules of a cell.
+
+    This is the slow painter that the tests compare the real one with. It knows the rules
+    (bold, reverse, dim, underline, strike, hidden) and nothing of blocks or joins.
+    """
+    term, font, pack = raster.terminal, raster.font, raster.pack
+    palette = term.palette
+    bright = {palette[n]: palette[n + 8] for n in range(8)} if console else {}
+    image = bytearray(pack(raster.default_bg) * (raster.width * raster.height))
+    for row, cells in enumerate(term.screen):
+        for col, (char, style) in enumerate(cells):
+            fg, bg = style.fg or raster.default_fg, style.bg or raster.default_bg
+            bold = bool(style.flags & BOLD)
+            if bold and console:
+                fg, bold = bright.get(fg, fg), False
+            if style.flags & REVERSE:
+                fg, bg = bg, fg
+            if style.flags & DIM:
+                fg = ((fg[0] + bg[0]) // 2, (fg[1] + bg[1]) // 2, (fg[2] + bg[2]) // 2)
+            hidden = bool(style.flags & HIDDEN) or char == ""
+            glyph = bytes(CELL_H) if hidden else font.glyph(char, bold=bold)
+            for y in range(CELL_H):
+                bits = glyph[y]
+                if style.flags & UNDERLINE and y == CELL_H - 2:
+                    bits = 0xFC
+                if style.flags & STRIKE and y == 6:
+                    bits = 0xFC
+                for x in range(CELL_W):
+                    pixel = (raster.top + row * CELL_H + y) * raster.width
+                    at = (pixel + raster.left + col * CELL_W + x) * raster.bpp
+                    image[at : at + raster.bpp] = pack(fg if bits & (0x80 >> x) else bg)
+    return bytes(image)
+
+
+@pytest.mark.parametrize("console", [False, True], ids=["panel", "console"])
+@pytest.mark.parametrize("pack", [rgb565, rgb888], ids=["rgb565", "rgb888"])
+def test_the_raster_paints_the_same_pixels_as_a_painter_of_single_pixels(pack, console) -> None:
+    """Each style of a cell gives the pixels that the rules of a cell give.
+
+    The raster keeps the pixel rows of a cell as a block, and joins the blocks of a text
+    row. A slow painter with no blocks must give the same display: on the centred grid of
+    the Cardputer and on the grid of a console, in both pixel formats, after the first
+    paint and after a change to one cell.
+    """
+    from meshterm.emulator.run import _palette
+
+    term = Terminal(12, 3, palette=_palette())
+    term.feed(
+        "A\x1b[1mA\x1b[0;7mA\x1b[0;2mA\x1b[0;4mA\x1b[0;9mA\x1b[0;8mA"  # each flag alone
+        "\x1b[0;38;2;10;200;30;48;2;40;0;90mA"  # ink and paper by value
+        "\x1b[0;1;31mA"  # bold on a dim slot: bright on a console
+        "\x1b[0;1;2;4;7;9;34;43mA"  # each flag together
+        "\r\n\x1b[0mA A"
+    )
+    raster = Raster(
+        term,
+        build_font({0x41: _A}, {0x41: _BOLD_A}),
+        pack=pack,
+        default_fg=(204, 204, 204),
+        default_bg=(0, 0, 0),
+        width=80,
+        height=40,
+        top_left=console,
+        bold_is_bright=console,
+    )
+    raster.update()
+    assert bytes(raster.pixels) == _painted_by_pixel(raster, console=console)
+    term.feed("\x1b[2;2H\x1b[0;7;32mA")  # one cell of the second row changes
+    assert raster.update() == [(raster.top + CELL_H, raster.top + 2 * CELL_H)]
+    assert bytes(raster.pixels) == _painted_by_pixel(raster, console=console)
+
+
+def test_the_raster_keeps_a_limited_number_of_blocks(monkeypatch) -> None:
+    """The kept blocks of the raster stay under their limit, and the display stays correct.
+
+    A map gives each cell its own pair of colours, so the blocks could grow without an end.
+    At the limit the raster starts again. A row that is drawn at that moment keeps the
+    blocks that it collected, so its pixels are complete.
+    """
+    monkeypatch.setattr(raster_module, "_BLOCK_LIMIT", 8)
+    term = Terminal(40, 1)
+    term.feed("".join(f"\x1b[38;2;{6 * n};0;{255 - 6 * n}mA" for n in range(40)))
+    raster = Raster(term, build_font({0x41: _A}), pack=rgb565, width=240, height=12)
+    raster.update()
+    assert 0 < len(raster._blocks) <= 8
+    assert bytes(raster.pixels) == _painted_by_pixel(raster, console=False)
 
 
 @pytest.mark.skipif(not hasattr(mmap, "MAP_SHARED"), reason="the panel is Linux's")

@@ -31,6 +31,13 @@ version.
   The emulator on the desktop draws them too. Thank you to **Hao Liu** (@TheRealHaoLiu),
   who wrote it.
 
+### Changed
+
+- **The Cardputer Zero paints its display faster.** MeshTerm draws that display itself,
+  one cell at a time. The step that paints the pixels is now several times faster, so a
+  change of screen has less delay. Each pixel is the same as before. The emulator on the
+  desktop is faster in the same way.
+
 ## [1.0.5] - 2026-12-27
 
 **MeshTerm now shows which nodes route on fewer bytes of a key than your radio.** That is
