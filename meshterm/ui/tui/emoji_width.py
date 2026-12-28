@@ -42,7 +42,7 @@ decided when to apply them.
 
 **Two exceptions, both measured at their one cell.** A fast path measures the single-cell ranges
 of Rich itself (``©``, ``▶``, box drawing), and that path never examines a patch. Thus all the
-other parts must agree with it. Also, :data:`_APP_TEXT_MARKS` is the small set of text-default
+other parts must agree with it. Also, :data:`APP_TEXT_MARKS` is the small set of text-default
 emoji that MeshTerm draws itself, as one-cell marks in its own lexicon (``⚠``, ``↕``, ``🗑``).
 These marks are a closed vocabulary, not content. The app draws each glyph in the list, the app
 checks them (``meshterm specimen``), and a test makes sure that each such glyph in the source is
@@ -127,7 +127,7 @@ _UNDRAWABLE = frozenset(("Cc", "Cf", "Cs", "Zl", "Zp"))
 #: that is not here is reserved two cells. This costs a blank next to the glyph, and never a row
 #: that is not aligned. For this reason, this list can be short, but the sets that it replaced
 #: had to be complete.
-_APP_TEXT_MARKS = frozenset(
+APP_TEXT_MARKS = frozenset(
     (
         "⚠",  # ⚠ the warning mark
         "↔",  # ↔ a two-way link: the path composer, the key legend
@@ -178,7 +178,7 @@ def _joins(char: str) -> bool:
 
 
 @lru_cache(maxsize=1)
-def _reserved() -> frozenset[str]:
+def reserved() -> frozenset[str]:
     """All the lone codepoints that are reserved two cells, read from Unicode one time.
 
     The set starts with the text-default emoji that the table of Rich itself lists
@@ -192,7 +192,7 @@ def _reserved() -> frozenset[str]:
     text_default = frozenset(
         char
         for char in load("auto").narrow_to_wide
-        if not char.isascii() and char not in _SINGLE_CELLS and char not in _APP_TEXT_MARKS
+        if not char.isascii() and char not in _SINGLE_CELLS and char not in APP_TEXT_MARKS
     )
     return text_default | frozenset(chr(cp) for cp in range(0x1F1E6, 0x1F200))
 
@@ -205,19 +205,19 @@ def _probe() -> re.Pattern[str]:
     string goes to them with no change: one scan at C speed instead of a cluster walk. Nearly
     every string takes this path.
     """
-    chars = {_ZWJ, _VS16, _KEYCAP, *_MODIFIERS, *_reserved()}
+    chars = {_ZWJ, _VS16, _KEYCAP, *_MODIFIERS, *reserved()}
     return re.compile("[" + "".join(re.escape(char) for char in sorted(chars)) + "]")
 
 
 def _override(char: str) -> int | None:
     """The width that this module gives a lone codepoint, or ``None`` for the stock answer.
 
-    A skin tone takes no cell (wcwidth gives it two). A reserved codepoint (:func:`_reserved`)
+    A skin tone takes no cell (wcwidth gives it two). A reserved codepoint (:func:`reserved`)
     takes two. For all other codepoints, the stock table decides.
     """
     if char in _MODIFIERS:
         return 0
-    if char in _reserved():
+    if char in reserved():
         return 2
     return None
 
@@ -279,6 +279,32 @@ def clusters(text: str) -> Iterator[str]:
             while index < count and text[index] in _EXTENDERS:
                 index += 1
         yield text[start:index]
+
+
+def continues(glyph: str, char: str) -> bool:
+    """Whether ``char``, written directly after ``glyph``, is a part of that same glyph.
+
+    This is the rule of :func:`clusters`, asked one codepoint at a time. A terminal gets its
+    text in that form, and the terminal of the emulator (:mod:`meshterm.emulator.vt`) must
+    join a glyph exactly as the app measured it. Thus that terminal asks this function, and
+    has no rule of its own.
+
+    A terminal keeps a codepoint that has no width in the cell before it, and does not ask.
+    Thus a joiner is already at the end of ``glyph`` when its component arrives.
+
+    Args:
+        glyph: The glyph that is already written, with all its parts.
+        char: The next codepoint.
+
+    Returns:
+        ``True`` if ``glyph`` and ``char`` together are one cluster.
+    """
+    # Only an extender, a codepoint after a joiner, or the second half of a flag can
+    # continue a glyph. Almost every character stops here.
+    if not (char in _EXTENDERS or glyph[-1:] == _ZWJ or _is_regional_indicator(char)):
+        return False
+    whole = glyph + char
+    return next(clusters(whole)) == whole
 
 
 def cut_cells(text: str, width: int) -> str:
@@ -459,8 +485,11 @@ class _Cluster(str):
         yield str(self)
 
 
-#: If one of these codepoints is in a laid-out line, a glyph on that line is built from several.
-_JOINERS = frozenset((_ZWJ, *_EXTENDERS))
+#: The codepoints that build one glyph from several, and that draw nothing alone: the joiner,
+#: and what extends a base (:data:`_EXTENDERS`). If one of them is in a laid-out line, a glyph
+#: on that line is built from several codepoints. The emulator lets these codepoints through
+#: its fold where it draws emoji (:func:`meshterm.emulator.emoji.inventory`).
+PARTS = frozenset((_ZWJ, *_EXTENDERS))
 
 
 def _join_clusters(line: list) -> list:
@@ -485,7 +514,7 @@ def _join_clusters(line: list) -> list:
     line is returned with no change. That is true of almost every line. The scan runs only when
     the content of a control changes.
     """
-    if not any(item[1] in _JOINERS or _is_regional_indicator(item[1]) for item in line):
+    if not any(item[1] in PARTS or _is_regional_indicator(item[1]) for item in line):
         return line
     merged: list = []
     index = 0
@@ -556,4 +585,14 @@ class ClusterTextControl(FormattedTextControl):
         return content
 
 
-__all__ = ["ClusterTextControl", "clusters", "cut_cells", "drawable", "install"]
+__all__ = [
+    "APP_TEXT_MARKS",
+    "PARTS",
+    "ClusterTextControl",
+    "clusters",
+    "continues",
+    "cut_cells",
+    "drawable",
+    "install",
+    "reserved",
+]

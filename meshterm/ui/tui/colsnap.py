@@ -180,8 +180,11 @@ def enabled() -> bool:
     them off for one run. A terminal that handles the pins incorrectly must have this way out.
     This value also shows how the alignment looks without the pins. The pins are off on a
     platform that draws no emoji, because there each glyph is in the platform's own font, and
-    that font is already checked. The value is read when MeshTerm builds the session, the same
-    as the values of its neighbours.
+    that font is already checked. They are also off on a display that draws the emoji of
+    content from pictures (``Platform.emoji_tiles``). MeshTerm's own terminal draws that
+    display, and it gives each glyph the cells that the app measured, so there is no width to
+    pin. The value is read when MeshTerm builds the session, the same as the values of its
+    neighbours.
     """
     return os.environ.get("MESHTERM_COLUMN_SNAP") != "0" and get_platform().emoji
 

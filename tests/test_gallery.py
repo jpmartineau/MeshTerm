@@ -11,7 +11,8 @@ test renders the screen two ways: directly (``render_body``), and through the re
 compositor (``compose_base``). It does this at 72x24 for REGULAR. It does this at the two
 live row counts of PICOCALC_LYRA (53x26, which is the real floor on the handheld, and 53x40,
 which is the case of the boot font and the 6x8 font B). It also does this at 53x14 for
-CARDPUTER_ZERO. No rendered line can be wider than its terminal.
+CARDPUTER_ZERO, with and without the pictures for its emoji. No rendered line can be wider
+than its terminal.
 
 This is the harness for platform parity, and the work on the PicoCalc was built around it.
 If a screen is added here and does not work on both platforms, CI fails by default. Thus
@@ -60,6 +61,7 @@ from meshterm.core.preferences import Preferences
 from meshterm.core.regions import frame_scope, region_key, scope_body, transport_code
 from meshterm.core.remote_store import CachedValue
 from meshterm.core.watch_store import WatchStore
+from meshterm.emulator import emoji as emulator_emoji
 from meshterm.persistence.repository import DiscoveredPath
 from meshterm.platforms import (
     CARDPUTER_ZERO,
@@ -68,6 +70,7 @@ from meshterm.platforms import (
     Platform,
     get_platform,
     set_platform,
+    with_emoji_tiles,
 )
 from meshterm.services.courier import CourierService
 from meshterm.services.heard_by import HEARD, UNHEARD, WAITING, HeardBy
@@ -104,7 +107,7 @@ from meshterm.ui.records_screen import RecordScreen, WalkVertex
 from meshterm.ui.remote_cli import RemoteCliScreen
 from meshterm.ui.repeater_admin import AdminMenu, neighbours_picker
 from meshterm.ui.repeater_admin import _menu_items as _admin_menu_items
-from meshterm.ui.theme import name_style
+from meshterm.ui.theme import _GLYPH_MAP, name_style
 from meshterm.ui.timemachine_screen import TimeMachineScreen
 from meshterm.ui.trace_screen import TraceScreen
 from meshterm.ui.tui import Screen, SelectScreen, fkeys, frame
@@ -2435,6 +2438,26 @@ _COMBOS: list[tuple[Platform, int, int]] = [
     (CARDPUTER_ZERO, CARDPUTER_ZERO.readable_cols, CARDPUTER_ZERO.readable_rows),
 ]
 
+#: The Cardputer Zero with the pictures for its emoji (``Platform.emoji_tiles``). The fit
+#: test draws each specimen on it too, with :data:`_ICON_TILES` as the file of pictures.
+_TILED = with_emoji_tiles(CARDPUTER_ZERO)
+
+#: A picture for each emoji that is an icon of MeshTerm. This is the worst case for the rule
+#: that the pictures are for content: the display can draw each icon as an emoji. Thus an
+#: icon that did not go through :func:`~meshterm.ui.theme.glyph` shows in the frame as an
+#: emoji, and the font gate of the fit test finds it. The pixels do not matter here.
+_ICON_TILES: dict[str, bytes] = {
+    icon: bytes(emulator_emoji.TILE_W * emulator_emoji.TILE_H * 4)
+    for icon in _GLYPH_MAP
+    if ord(icon) not in FONTS[CARDPUTER_ZERO.font]
+}
+
+#: The emoji that are the content of a specimen, by entry: words that a person wrote, which
+#: the pictures are for. ``support_project`` is a written page, and its star is prose.
+_CONTENT_EMOJI: dict[str, frozenset[str]] = {
+    "support_project": frozenset("⭐"),
+}
+
 #: Entries that are wider than the 53 columns of PICOCALC_LYRA today. (A width overflow does
 #: not depend on the row count, so one entry here covers both picocalc-lyra combinations.)
 #: P6 emptied this set. The whole P1 worklist left it when the F-key lane replaced the hint
@@ -2503,6 +2526,13 @@ def _cases():
                     )
                 )
             yield pytest.param(entry, platform, cols, rows, id=case_id, marks=marks)
+        yield pytest.param(
+            entry,
+            _TILED,
+            _TILED.readable_cols,
+            _TILED.readable_rows,
+            id=f"{entry.name}-{_TILED.name}-tiles",
+        )
 
 
 def _assert_fits(lines: list[str], cols: int, where: str) -> None:
@@ -2518,8 +2548,13 @@ def test_gallery_screen_fits_its_platform(
     platform: Platform,
     cols: int,
     rows: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each gallery specimen renders within the width of its platform, raw and with the frame."""
+    if platform.emoji_tiles:
+        # The display has a picture for each icon (refer to _ICON_TILES). The patch goes in
+        # before the switch, because the theme reads the pictures when the platform binds.
+        monkeypatch.setattr(emulator_emoji, "find_tiles", lambda: _ICON_TILES)
     set_platform(platform)
     screen = entry.factory(cols, rows)
     screen.note_viewport(max(1, rows - 4))  # the same viewport math as compose_base
@@ -2566,8 +2601,13 @@ def test_gallery_screen_fits_its_platform(
     # or 256-colour SGR. Together these are the parity gate. It finds a stray emoji or hex
     # colour when a screen gets one. Without it, the first sign is a tofu box that someone
     # finds on the handheld.
+    #
+    # With the pictures for emoji, the gate stays the font of the cells. An emoji of content
+    # is the one thing that can be outside it (refer to _CONTENT_EMOJI). An icon of the app
+    # stays a mark of the font, also where the display has a picture for it.
     if platform.font:
         font = FONTS[platform.font]
+        content = _CONTENT_EMOJI.get(entry.name, frozenset()) if platform.emoji_tiles else ()
         for where, ansi_lines in (
             ("render_body", screen.render_body(cols)),
             ("compose_base", composed.split("\n")),
@@ -2581,6 +2621,7 @@ def test_gallery_screen_fits_its_platform(
                         f"{entry.name} {where} line {i} emits 256-colour SGR: {line!r}"
                     )
                 strays = {ch for ch in line if ord(ch) >= 0x20 and ord(ch) not in font}
+                strays.difference_update(content)
                 assert not strays, (
                     f"{entry.name} {where} line {i} has characters outside the "
                     f"{platform.name} font: {sorted(strays)!r} in {line!r}"

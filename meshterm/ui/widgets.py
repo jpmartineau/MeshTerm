@@ -135,28 +135,49 @@ def pixel_image_text(image: PixelImage, *, style: str | None = "muted") -> Text:
     return Text(" · ".join(parts), style=style)
 
 
-#: Whether the screen draws emoji (``Platform.emoji``). Bound for each platform, and never
-#: asked at each frame.
-_EMOJI = True
+def _each_emoji(emoji: str) -> bool:
+    """A terminal draws each emoji (``Platform.emoji``)."""
+    return True
+
+
+def _no_emoji(emoji: str) -> bool:
+    """A display with no emoji draws none."""
+    return False
+
+
+#: Whether the screen draws one emoji of content. A terminal draws each one. A display
+#: with pictures for emoji (``Platform.emoji_tiles``) draws those that have a picture.
+#: Bound for each platform, and never chosen at each frame.
+_draws_emoji: Callable[[str], bool] = _each_emoji
 
 
 @on_platform
 def _bind_reaction(platform: Platform) -> None:
     """Bind the mark of a reaction to the platform (runs now and at each switch)."""
-    global _EMOJI
-    _EMOJI = platform.emoji
+    global _draws_emoji
+    if platform.emoji:
+        _draws_emoji = _each_emoji
+    elif platform.emoji_tiles:
+        from ..emulator.emoji import has_tile
+
+        _draws_emoji = has_tile
+    else:
+        _draws_emoji = _no_emoji
 
 
 def reaction_mark(reaction: Reaction) -> str:
     """The emoji of ``reaction``, or its stand-in in ASCII where the screen draws no emoji.
 
-    The PicoCalc and the Cardputer Zero draw no emoji, and a terminal can be set that way
-    too (refer to :func:`~meshterm.platforms.without_emoji`). On those screens a heart is
-    ``<3`` and a thumbs up is ``+1`` (JP, 2026-11-28, and refer to
+    The PicoCalc draws no emoji, and neither does the Cardputer Zero without its file of
+    pictures. A terminal can be set that way too (refer to
+    :func:`~meshterm.platforms.without_emoji`). On those screens a heart is ``<3`` and a
+    thumbs up is ``+1`` (JP, 2026-11-28, and refer to
     :func:`~meshterm.core.reactions.plain_mark`). A screen that draws emoji shows the
-    emoji itself, whatever the sender picked.
+    emoji itself, whatever the sender picked. A reaction is content, not an icon of
+    MeshTerm, so the pictures of the Cardputer Zero draw it. An emoji that has no picture
+    there keeps its stand-in, because the display can only draw it as ``?``.
     """
-    return reaction.emoji if _EMOJI else reaction.plain
+    return reaction.emoji if _draws_emoji(reaction.emoji) else reaction.plain
 
 
 def reaction_text(reaction: Reaction, *, style: str | None = "muted") -> Text:

@@ -11,6 +11,10 @@ The tiles are in one file, :data:`EMOJI_FILE`, next to the font of the emulator
 file from a directory of emoji pictures. When the file is absent, the emulator draws no
 emoji, and the fold of the platform changes each emoji to a mark of the cell font.
 
+The tiles are for the emoji of content: a node name, a message, a reaction. The icons of
+MeshTerm itself stay the marks of the cell font, because those marks are the design of the
+handheld (refer to :attr:`~meshterm.platforms.Platform.emoji_tiles`).
+
 The layout of the file is: the 8 bytes of :data:`MAGIC`, then the number of tiles (4
 bytes, little-endian), then each tile. A tile is the length of its key (1 byte), the key
 (UTF-8), and ``TILE_W × TILE_H`` pixels of 4 bytes (red, green, blue, alpha), row by row.
@@ -19,6 +23,7 @@ The key is the emoji with each variation selector removed (:func:`tile_key`).
 
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -38,15 +43,12 @@ MAGIC = b"MTEMOJI1"
 
 _TILE_BYTES = TILE_W * TILE_H * 4
 
-_VS16 = "️"
-_VS15 = "︎"
+#: Variation selector 16, the request for emoji presentation. No key of a tile has it.
+_VS16 = "\ufe0f"
 
-#: The codepoints that build an emoji from several parts, and draw nothing alone: the
-#: joiner, the selector for emoji presentation, the keycap, the five skin tones, and the
-#: tag characters of the subdivision flags.
-PARTS: frozenset[int] = frozenset(
-    (0x200D, 0xFE0F, 0x20E3, *range(0x1F3FB, 0x1F400), *range(0xE0020, 0xE0080))
-)
+#: Why the file of tiles gave no tiles, when the file is there and MeshTerm cannot read
+#: it. :func:`find_tiles` sets it, and :func:`report_damage` writes it to the log.
+_damage: str | None = None
 
 
 def tile_key(cluster: str) -> str:
@@ -92,35 +94,73 @@ def dump_tiles(tiles: dict[str, bytes]) -> bytes:
 
 @lru_cache(maxsize=1)
 def find_tiles() -> dict[str, bytes]:
-    """The tiles of the emulator, or an empty table when the file is absent or damaged."""
+    """The tiles of the emulator, or an empty table when the file is absent or damaged.
+
+    An absent file is the usual state, and it has no message. A file that is there, but that
+    MeshTerm cannot read, is damage, and the function keeps the reason for
+    :func:`report_damage`. It does not write the reason to the log itself, because the
+    first read is while MeshTerm chooses its platform, and MeshTerm has no log then.
+    """
+    global _damage
     from .font import font_dir
 
+    _damage = None
+    path = font_dir() / EMOJI_FILE
+    if not path.is_file():
+        return {}
     try:
-        return load_tiles(font_dir() / EMOJI_FILE)
-    except (OSError, ValueError):
+        return load_tiles(path)
+    except (OSError, ValueError) as error:
+        _damage = f"cannot read the emoji tiles in {path}, so no emoji is drawn: {error}"
         return {}
 
 
-def drawn_platform(platform: Platform) -> Platform:
-    """``platform`` as the emulator draws it: with emoji, if the emulator has their tiles.
+def has_tile(cluster: str) -> bool:
+    """Whether the emulator has a tile for the emoji ``cluster``, and thus can draw it."""
+    return tile_key(cluster) in find_tiles()
+
+
+def _takes_tiles(platform: Platform) -> bool:
+    """Whether the emulator draws emoji tiles on the display of ``platform``.
 
     Only a display in full colour gets them. The PicoCalc has 16 colours, and its real
     console draws no emoji, so its emulated display draws none either.
     """
-    from ..platforms import with_emoji
+    return bool(platform.truecolor and platform.font)
 
-    if platform.truecolor and platform.font and find_tiles():
-        return with_emoji(platform)
+
+def drawn_platform(platform: Platform) -> Platform:
+    """``platform`` as the emulator draws it: with emoji tiles, if the emulator has them."""
+    from ..platforms import with_emoji_tiles
+
+    if _takes_tiles(platform) and find_tiles():
+        return with_emoji_tiles(platform)
     return platform
+
+
+def report_damage(platform: Platform, log: logging.Logger) -> None:
+    """Write to ``log`` why the display of ``platform`` has no emoji, if a file is damaged.
+
+    An absent file gets no line, and neither does a display that takes no tiles. A file
+    that MeshTerm cannot read gets one warning. Without that line, a damaged file and an
+    absent file look the same to the user: no emoji, and no reason. The command line
+    calls this function when the log is ready (refer to :func:`find_tiles`).
+    """
+    if _takes_tiles(platform) and not find_tiles() and _damage is not None:
+        log.warning("%s", _damage)
 
 
 def inventory() -> frozenset[int]:
     """Each codepoint that is in an emoji with a tile, and the parts that join them.
 
     The fold of the platform lets these codepoints pass. With no file of tiles, the result
-    is empty, and the fold changes each emoji as it does on a display with no emoji.
+    is empty, and the fold changes each emoji as it does on a display with no emoji. The
+    parts are those of the app's own rule for a glyph
+    (:data:`~meshterm.ui.tui.emoji_width.PARTS`).
     """
     tiles = find_tiles()
     if not tiles:
         return frozenset()
-    return frozenset(ord(char) for key in tiles for char in key) | PARTS
+    from ..ui.tui.emoji_width import PARTS
+
+    return frozenset(ord(char) for key in tiles for char in key) | {ord(part) for part in PARTS}

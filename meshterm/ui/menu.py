@@ -471,8 +471,11 @@ async def run_menu(ctx: AppContext) -> None:
     # before prompt_toolkit lays out its first frame. The session pins each of these glyphs
     # into its reservation, so the rows stay aligned whatever the terminal font does with
     # the glyph. Skip this step on a platform that never draws emoji (the PicoCalc). There,
-    # its own font verified each glyph, and the standard widths are already exact.
-    if get_platform().emoji:
+    # its own font verified each glyph, and the standard widths are already exact. A display
+    # that draws the emoji of content from pictures needs the measurement too, but no pins
+    # (refer to ``Platform.emoji_tiles``).
+    platform = get_platform()
+    if platform.emoji or platform.emoji_tiles:
         install_emoji_widths()
 
     header_cache: dict = {}

@@ -239,7 +239,7 @@ def test_install_happens_once(installed) -> None:  # noqa: ANN001
 def test_the_app_draws_no_text_default_emoji_its_vocabulary_does_not_name() -> None:
     """Each text-default emoji that the package draws is one of its marks, and each mark is used.
 
-    This test keeps :data:`~meshterm.ui.tui.emoji_width._APP_TEXT_MARKS` a closed vocabulary.
+    This test keeps :data:`~meshterm.ui.tui.emoji_width.APP_TEXT_MARKS` a closed vocabulary.
     Without it, the list would depend on care. A new one-cell mark that a developer adds to a
     screen, and does not name in the list, fails here. Without the test, the mark would get
     a blank cell next to it with no warning. The test skips prose, because MeshTerm reads
@@ -280,11 +280,11 @@ def test_the_app_draws_no_text_default_emoji_its_vocabulary_does_not_name() -> N
                 if id(node) not in prose:
                     drawn |= set(node.value) & text_default
 
-    assert drawn - fold_inputs <= ew._APP_TEXT_MARKS, (
-        f"name these in _APP_TEXT_MARKS: {sorted(drawn - fold_inputs - ew._APP_TEXT_MARKS)}"
+    assert drawn - fold_inputs <= ew.APP_TEXT_MARKS, (
+        f"name these in APP_TEXT_MARKS: {sorted(drawn - fold_inputs - ew.APP_TEXT_MARKS)}"
     )
-    assert ew._APP_TEXT_MARKS <= drawn, (
-        f"no longer drawn anywhere: {sorted(ew._APP_TEXT_MARKS - drawn)}"
+    assert ew.APP_TEXT_MARKS <= drawn, (
+        f"no longer drawn anywhere: {sorted(ew.APP_TEXT_MARKS - drawn)}"
     )
 
 
@@ -304,6 +304,34 @@ def test_clusters_split_between_glyphs_and_never_inside_one() -> None:
     assert list(ew.clusters(_STRANDED)) == [_FLAG, _ZWJ]
     # A joiner between letters joins nothing that a font draws as one emoji.
     assert list(ew.clusters(f"a{_ZWJ}b")) == ["a", _ZWJ, "b"]
+
+
+def test_continues_is_the_rule_of_clusters_one_codepoint_at_a_time() -> None:
+    """A terminal gets its text one codepoint at a time, and asks the same rule in that form."""
+    assert ew.continues(_PLANE, _VS16)  # a selector
+    assert ew.continues(_THUMB[0], _THUMB[1])  # a skin tone
+    assert ew.continues(_CA[0], _CA[1])  # the second half of a flag
+    assert not ew.continues(_CA, _CN[0])  # a third indicator starts the next flag
+    assert ew.continues(f"\U0001f468{_ZWJ}", "\U0001f469")  # the component after a joiner
+    assert not ew.continues(_STRANDED, " ")  # a stranded joiner joins nothing
+    assert not ew.continues(_STRANDED, "x")
+    assert not ew.continues("a", "b")
+    assert not ew.continues(_SUN, _HEART)
+
+
+def test_the_terminal_of_the_emulator_gives_each_glyph_its_measured_cells(installed) -> None:  # noqa: ANN001
+    """MeshTerm's own terminal moves its cursor by the width that the app measured.
+
+    The emulator draws the display of the Cardputer Zero with no pins (refer to
+    ``Platform.emoji_tiles``). Thus nothing corrects a width there, and the terminal must
+    agree with the measurement for each string, or the rest of the row moves.
+    """
+    from meshterm.emulator.vt import Terminal
+
+    for sample in _SAMPLES:
+        term = Terminal(80, 2)
+        term.feed(sample)
+        assert term.x == cells.cell_len(sample), repr(sample)
 
 
 def test_cut_cells_keeps_every_glyph_whole_and_strands_no_joiner() -> None:

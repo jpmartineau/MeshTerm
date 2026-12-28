@@ -55,35 +55,11 @@ Cell = tuple[str, Style]
 
 _BLANK: Cell = (" ", PLAIN)
 
-_ZWJ = "\u200d"
-_VS16 = "\ufe0f"
-_KEYCAP = "\u20e3"
-
-
-def _extends(char: str) -> bool:
-    """Whether ``char`` changes the emoji before it, and draws nothing of its own.
-
-    These are the selector for emoji presentation, the keycap, a skin tone, and a tag of a
-    subdivision flag.
-    """
-    code = ord(char)
-    return char in (_VS16, _KEYCAP) or 0x1F3FB <= code <= 0x1F3FF or 0xE0020 <= code <= 0xE007F
-
-
-def _indicator(text: str) -> bool:
-    """Whether ``text`` is one Regional Indicator: half of the flag of a country."""
-    return len(text) == 1 and 0x1F1E6 <= ord(text) <= 0x1F1FF
-
-
-def reserved_text() -> frozenset[str]:
-    """The symbols that are text by default, which MeshTerm gives two cells when alone.
-
-    A font can draw each of them as text or as an emoji (``☀``, ``❤``). The rule of
-    MeshTerm (:mod:`~meshterm.ui.tui.emoji_width`) gives each of them two cells.
-    """
-    from ..ui.tui.emoji_width import _reserved
-
-    return _reserved()
+#: The first codepoint that can be a part of an emoji and still have a width: the component
+#: after a joiner, or the second half of a flag. Each character below it that joins the
+#: glyph before it is a combining mark, which has no width. Thus the plain text of a frame
+#: never asks the rule of the app (refer to :meth:`Terminal._print`).
+_FIRST_PART = "\u2000"
 
 
 #: A standard 16-colour palette, for an emulator that gives no palette of its own.
@@ -155,6 +131,12 @@ class Terminal:
         self._state = _GROUND
         self._params = ""
         self._dirty: set[int] = set(range(rows))
+        # The app decides which codepoints are one glyph, and this terminal has no rule of
+        # its own. The import is here, and not at the top of the module, because it loads
+        # the TUI.
+        from ..ui.tui.emoji_width import continues
+
+        self._continues: Callable[[str, str], bool] = continues
 
     # --- the grid, as the emulator reads it ------------------------------------------------
 
@@ -258,22 +240,21 @@ class Terminal:
     def _print(self, char: str) -> None:
         width = cell_len(char)
         row = self.screen[self.y]
-        # The cell of the glyph directly before the cursor, if there is one. A character
-        # that is a part of that glyph goes into that cell, and takes no cell of its own:
-        # a combining mark, a part of an emoji (:func:`_extends`), the component after a
-        # joiner, and the second half of a flag.
-        col = -1
-        if self.x > 0 or self._wrap_pending:
+        if (width == 0 or char >= _FIRST_PART) and (self.x > 0 or self._wrap_pending):
+            # A character can be a part of the glyph directly before the cursor: a combining
+            # mark, or a part of an emoji. Then it goes into the cell of that glyph, and it
+            # takes no cell of its own. The rule of the app decides
+            # (:func:`~meshterm.ui.tui.emoji_width.continues`), and the measured width of
+            # the whole glyph says if it has two cells now. Thus the terminal joins a glyph
+            # exactly as the app measured it.
             col = self.x if self._wrap_pending else self.x - 1
             if row[col][0] == "" and col > 0:
                 col -= 1
-        if col >= 0:
             base, style = row[col]
-            joined = base.endswith(_ZWJ) and char >= "\u2000" and not char.isspace()
-            flag = _indicator(base) and _indicator(char)
-            if width == 0 or _extends(char) or joined or flag:
-                row[col] = (base + char, style)
-                if char in (_VS16, _KEYCAP) or flag:
+            if width == 0 or self._continues(base, char):
+                whole = base + char
+                row[col] = (whole, style)
+                if cell_len(whole) > 1:
                     self._widen(row, col)
                 self._dirty.add(self.y)
                 return
@@ -302,9 +283,9 @@ class Terminal:
     def _widen(self, row: list[Cell], col: int) -> None:
         """Give the glyph at ``col`` its second cell, when a part made it an emoji.
 
-        A selector, a keycap, or the second half of a flag changes a glyph of one cell
-        into an emoji of two cells. The cell after it becomes its right half. If the
-        cursor was directly after the glyph, it moves one cell forward.
+        A selector, a keycap, the second half of a flag, or a joined component can change
+        a glyph of one cell into an emoji of two cells. The cell after it becomes its right
+        half. If the cursor was directly after the glyph, it moves one cell forward.
         """
         if col + 1 >= self.cols or row[col + 1][0] == "":
             return

@@ -24,7 +24,7 @@ from collections.abc import Callable
 
 from .emoji import TILE_H, TILE_W, tile_key
 from .font import CELL_H, CELL_W, Font
-from .vt import BOLD, DIM, HIDDEN, REVERSE, RGB, STRIKE, UNDERLINE, Terminal, reserved_text
+from .vt import BOLD, DIM, HIDDEN, REVERSE, RGB, STRIKE, UNDERLINE, Terminal
 
 #: The size of the Cardputer Zero's display, in pixels.
 PANEL_W = 320
@@ -99,7 +99,14 @@ class Raster:
         self.pixels = bytearray(pack(default_bg) * (width * height))
         self._spans: dict[tuple[int, RGB, RGB], bytes] = {}
         self._tiles: dict[tuple[str, RGB, bool], tuple[bytes, ...] | None] = {}
-        self._text = reserved_text() if font.emoji else frozenset()
+        # The symbols that are text by default, which the app gives two cells when alone
+        # (``☀``, ``❤``). With no request for an emoji, such a symbol stays the glyph of
+        # the cell font, if the font has it. The import loads the TUI, so it is here.
+        self._text: frozenset[str] = frozenset()
+        if font.emoji:
+            from ..ui.tui.emoji_width import reserved
+
+            self._text = reserved()
 
     def _span(self, bits: int, fg: RGB, bg: RGB) -> bytes:
         """The six pixels of one glyph row, packed (cached by pattern and colours)."""

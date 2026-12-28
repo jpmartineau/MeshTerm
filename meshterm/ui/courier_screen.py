@@ -51,6 +51,7 @@ from .menus import (
     section_heading,
 )
 from .pathline import PathHop
+from .theme import glyph
 from .tui import CANCEL, DM_BYTE_LIMIT, Choice, DeleteRequest, SelectScreen, Separator
 from .watchtower_screen import contact_watch_key
 from .widgets import (
@@ -75,8 +76,9 @@ _SEND = "send"
 
 #: The status marks that an outbox entry starts with: waiting, delivered, gave up. They are
 #: the outcome of the row and not decoration. Thus, unlike the icon of a command row, they
-#: are drawn on each platform. The code measures them raw, because the render fold of the
-#: PicoCalc pads a folded mark again to the width that the emoji measured.
+#: are drawn on each platform. The code measures them raw, so the column has the same width
+#: on each platform. :func:`_entry_mark` draws each one through the icon table of the
+#: platform, and pads it to that column.
 _ENTRY_MARKS = ("⏳", "✓", "✗")
 
 #: The width of the widest entry mark in cells. This is the part of the icon column of the
@@ -484,6 +486,11 @@ def _entry_mark(mark: str, style: str, lane: int) -> Text:
         style is a span on the mark only. As the base style of the row, it made each lane
         after the mark bold.
     """
+    # A mark is an icon of MeshTerm, so it goes through the icon table. On a handheld, the
+    # hourglass is then a glyph of the font before the fold gets it. The fold alone made it
+    # the same glyph, but only where the display has no picture for the emoji (refer to
+    # ``Platform.emoji_tiles``).
+    mark = glyph(mark)
     text = Text()
     text.append(mark, style=style)
     text.append(" " * (lane - cell_len(mark) + 1))

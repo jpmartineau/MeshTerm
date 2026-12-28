@@ -821,15 +821,18 @@ def test_courier_command_rows_go_bare_where_the_platform_draws_no_icons(
 
     The ✓, ✗, or ⏳ of an entry is its outcome, not decoration. Thus the PicoCalc keeps it,
     and it keeps those rows in line with each other. The queue and clear rows lose their
-    icons in the same way as each other command row there.
+    icons in the same way as each other command row there. The ⏳ is an icon of MeshTerm,
+    so the row has it as the glyph that the icon table of the platform gives.
     """
     from meshterm.platforms import PICOCALC_LYRA, REGULAR, set_platform
+    from meshterm.ui.theme import glyph
 
     set_platform(PICOCALC_LYRA)
     try:
         rows = _outbox_titles(tmp_path / "outbox")
         assert "Queue a message…" in rows and "Clear finished" in rows
-        marks = {"Waiting": "⏳", "Landed": "✓", "Lost": "✗"}
+        assert glyph("⏳") != "⏳", "the handheld has a glyph of its font for the hourglass"
+        marks = {"Waiting": glyph("⏳"), "Landed": "✓", "Lost": "✗"}
         assert len(_word_starts(rows, marks)) == 1
     finally:
         set_platform(REGULAR)

@@ -126,7 +126,23 @@ class Platform:
             (:func:`~meshterm.ui.tui.emoji_width.install`) and the column pinning
             (:mod:`~meshterm.ui.tui.colsnap`). When MeshTerm never draws emoji, each glyph on
             the screen is a glyph that the console font was checked for, and the stock widths
-            are exact.
+            are exact. :attr:`emoji_tiles` is the one exception: it brings the measurement
+            back, and nothing else.
+        emoji_tiles: Whether the display draws the emoji of content from colour pictures
+            (:mod:`meshterm.emulator.emoji`). Content is what a person wrote: a node name, a
+            message, a reaction. This flag is for a display that MeshTerm draws itself, in
+            full colour, in a font that has no emoji (the Cardputer Zero). The icons of
+            MeshTerm are not content. They stay the compact glyphs that :attr:`emoji` gives,
+            because those marks are the design of the handheld (JP, 2026-12-28). Three things
+            follow from this flag. The fold lets an emoji that has a picture through. The
+            reserve-two measurement runs, because such an emoji has two cells. The column
+            pinning stays off, because MeshTerm's own terminal joins and measures a glyph by
+            the same rule as the app, so no width is in doubt. The fold cannot tell an icon
+            from content. Thus an icon must go through :func:`~meshterm.ui.theme.glyph`, or it
+            becomes a picture where its neighbours are marks. The pictures are a file that
+            can be absent. Thus this flag is clear in each platform below, and the session
+            sets it at the start, only when the emulator draws the display and has the file
+            (:func:`with_emoji_tiles`).
         font: The name of the glyph inventory that the screen is drawn in (refer to
             :data:`~meshterm.ui.fontset.FONTS`). It is ``""`` where a terminal draws all that
             it receives. At the render boundary, MeshTerm folds each frame of a handheld down
@@ -213,6 +229,7 @@ class Platform:
     fn_layer: str
     width_reclaim: bool
     emoji: bool
+    emoji_tiles: bool
     font: str
     truecolor: bool
     solid_braille: bool
@@ -247,6 +264,7 @@ REGULAR = Platform(
     fn_layer="",
     width_reclaim=True,
     emoji=True,
+    emoji_tiles=False,
     font="",
     truecolor=True,
     solid_braille=False,
@@ -281,6 +299,7 @@ PICOCALC_LYRA = Platform(
     fn_layer="",
     width_reclaim=False,
     emoji=False,
+    emoji_tiles=False,
     font="picocalc-lyra",
     truecolor=False,
     solid_braille=True,
@@ -331,6 +350,9 @@ CARDPUTER_ZERO = Platform(
     fn_layer="cardputer-zero",
     width_reclaim=False,
     emoji=False,
+    # Clear here on purpose. The session sets it when the emulator has the file of
+    # pictures (refer to ``with_emoji_tiles``).
+    emoji_tiles=False,
     font="cardputer-zero",
     truecolor=True,
     # The emulator draws its own braille, the same as the built fonts of the PicoCalc: solid
@@ -556,22 +578,27 @@ def drawing_itself() -> bool:
     return _DRAWN_BY_MESHTERM
 
 
-def with_emoji(platform: Platform) -> Platform:
-    """The same platform, with its emoji drawn as emoji.
+def with_emoji_tiles(platform: Platform) -> Platform:
+    """The same platform, with the emoji of its content drawn from colour pictures.
 
     The Cardputer Zero has no emoji in its cell font. But MeshTerm draws that display
     itself, in full colour, and its emulator can draw each emoji from a small colour
     picture (:mod:`meshterm.emulator.emoji`). Those pictures are a file that can be
     absent. Thus the flag of the platform stays clear, and the session sets it at the
-    start only when the emulator draws the display and has the pictures.
+    start only when the emulator draws the display and has the pictures. The icons of
+    MeshTerm do not change: ``emoji`` stays as it is (refer to
+    :attr:`Platform.emoji_tiles`).
 
     Args:
         platform: The resolved platform.
 
     Returns:
-        ``platform`` itself if it draws emoji already. If not, a copy with ``emoji`` set.
+        ``platform`` itself if the flag is set already, or if a terminal draws its emoji.
+        If not, a copy with ``emoji_tiles`` set.
     """
-    return platform if platform.emoji else replace(platform, emoji=True)
+    if platform.emoji or platform.emoji_tiles:
+        return platform
+    return replace(platform, emoji_tiles=True)
 
 
 def without_emoji(platform: Platform) -> Platform:
@@ -598,7 +625,7 @@ __all__ = [
     "REGULAR",
     "PICOCALC_LYRA",
     "CARDPUTER_ZERO",
-    "with_emoji",
+    "with_emoji_tiles",
     "without_emoji",
     "PLATFORM",
     "get_platform",

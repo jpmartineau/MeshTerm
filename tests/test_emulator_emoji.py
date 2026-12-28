@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
+import logging
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.application.current import create_app_session
 from prompt_toolkit.data_structures import Size
 
-from meshterm import platforms
 from meshterm.emulator import emoji
 from meshterm.emulator.emoji import (
     EMOJI_FILE,
@@ -24,10 +25,17 @@ from meshterm.emulator.emoji import (
 from meshterm.emulator.font import MISSING, build_font
 from meshterm.emulator.raster import Raster
 from meshterm.emulator.vt import Terminal
-from meshterm.platforms import CARDPUTER_ZERO, PICOCALC_LYRA, REGULAR, set_platform, with_emoji
+from meshterm.platforms import (
+    CARDPUTER_ZERO,
+    PICOCALC_LYRA,
+    REGULAR,
+    set_platform,
+    with_emoji_tiles,
+)
 
 _DUCK = "\U0001f986"
 _CAT = "\U0001f431"
+_KEY = "\U0001f511"
 _RED = (255, 0, 0, 255)
 _CLEAR = (0, 0, 0, 0)
 
@@ -81,9 +89,38 @@ def test_an_absent_or_damaged_file_gives_no_tiles(tmp_path, monkeypatch) -> None
         emoji.find_tiles.cache_clear()
 
 
+def test_a_damaged_file_gets_a_warning_and_an_absent_file_gets_none(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    """A file that MeshTerm cannot read is named in the log. No file is the usual state.
+
+    The read itself writes nothing, because MeshTerm has no log at that time. The report
+    writes the line later, and only for a display that takes the tiles.
+    """
+    monkeypatch.setenv("MESHTERM_EMULATOR_FONTS", str(tmp_path))
+    log = logging.getLogger("meshterm")
+    emoji.find_tiles.cache_clear()
+    try:
+        with caplog.at_level(logging.WARNING, logger="meshterm"):
+            assert emoji.find_tiles() == {}
+            emoji.report_damage(CARDPUTER_ZERO, log)
+            assert not caplog.records
+            (tmp_path / EMOJI_FILE).write_bytes(b"not a file of tiles")
+            emoji.find_tiles.cache_clear()
+            assert emoji.find_tiles() == {}
+            assert not caplog.records
+            emoji.report_damage(PICOCALC_LYRA, log)
+            assert not caplog.records
+            emoji.report_damage(CARDPUTER_ZERO, log)
+        assert [record.levelname for record in caplog.records] == ["WARNING"]
+        assert EMOJI_FILE in caplog.records[0].getMessage()
+    finally:
+        emoji.find_tiles.cache_clear()
+
+
 def test_the_key_of_a_tile_has_no_variation_selector() -> None:
     """A satellite with the selector for emoji presentation has the key of the bare satellite."""
-    assert tile_key("\U0001f6f0️") == "\U0001f6f0"
+    assert tile_key("\U0001f6f0\ufe0f") == "\U0001f6f0"
 
 
 def test_the_inventory_has_each_codepoint_of_a_tile_and_the_parts(tiles) -> None:
@@ -97,17 +134,20 @@ def test_the_inventory_has_each_codepoint_of_a_tile_and_the_parts(tiles) -> None
 # --- the platform ---------------------------------------------------------------------
 
 
-def test_with_emoji_moves_one_flag_and_nothing_else() -> None:
-    """``with_emoji`` sets the one flag. A platform that draws emoji already is not copied."""
-    drawn = with_emoji(CARDPUTER_ZERO)
-    assert drawn.emoji is True
-    assert platforms.without_emoji(drawn) == CARDPUTER_ZERO
-    assert with_emoji(REGULAR) is REGULAR
+def test_with_emoji_tiles_moves_one_flag_and_nothing_else() -> None:
+    """``with_emoji_tiles`` sets the one flag. The icons of the platform stay compact."""
+    drawn = with_emoji_tiles(CARDPUTER_ZERO)
+    assert drawn.emoji_tiles is True
+    assert drawn.emoji is False
+    assert replace(drawn, emoji_tiles=False) == CARDPUTER_ZERO
+    assert with_emoji_tiles(drawn) is drawn
+    # A terminal draws the emoji of the regular platform, so it has no use for pictures.
+    assert with_emoji_tiles(REGULAR) is REGULAR
 
 
 def test_the_emulator_draws_emoji_only_with_tiles_and_in_full_colour(tiles) -> None:
     """The Cardputer gets emoji when it has the tiles. The PicoCalc has 16 colours and gets none."""
-    assert drawn_platform(CARDPUTER_ZERO).emoji is True
+    assert drawn_platform(CARDPUTER_ZERO).emoji_tiles is True
     assert drawn_platform(PICOCALC_LYRA) is PICOCALC_LYRA
     tiles.clear()
     assert drawn_platform(CARDPUTER_ZERO) is CARDPUTER_ZERO
@@ -117,7 +157,7 @@ def test_the_fold_lets_an_emoji_with_a_tile_pass(tiles) -> None:
     """An emoji with a tile stays. An emoji with no tile is ``?`` at its width, as before."""
     from meshterm.ui.theme import fold_text
 
-    set_platform(with_emoji(CARDPUTER_ZERO))
+    set_platform(with_emoji_tiles(CARDPUTER_ZERO))
     try:
         assert fold_text(f"{_DUCK}Steve {_CAT}") == f"{_DUCK}Steve ??"
         # A text mark of the app keeps its glyph of one cell.
@@ -126,11 +166,77 @@ def test_the_fold_lets_an_emoji_with_a_tile_pass(tiles) -> None:
         set_platform(REGULAR)
 
 
+def test_an_icon_of_the_app_stays_a_mark_where_content_gets_its_tile(tiles) -> None:
+    """The tiles are for content. An icon of MeshTerm is still its glyph of the cell font.
+
+    The key is an icon of MeshTerm (a managed node), and a person can also write it in a
+    message. With a tile for it, the message shows the emoji, and the icon does not change.
+    """
+    from meshterm.ui.fontset import FONTS
+    from meshterm.ui.theme import fold_text, glyph
+
+    tiles[_KEY] = _tile()
+    set_platform(CARDPUTER_ZERO)
+    try:
+        compact = glyph(_KEY)
+        assert compact != _KEY
+        set_platform(with_emoji_tiles(CARDPUTER_ZERO))
+        assert glyph(_KEY) == compact
+        assert all(ord(char) in FONTS[CARDPUTER_ZERO.font] for char in fold_text(glyph(_KEY)))
+        assert fold_text(f"the {_KEY} is here") == f"the {_KEY} is here"
+    finally:
+        set_platform(REGULAR)
+
+
+def test_a_reaction_shows_its_emoji_where_the_display_has_tiles(tiles) -> None:
+    """A reaction is content. With its tile it is the emoji, and without it its stand-in.
+
+    The display has a tile for the duck only. A reaction with the cat keeps its stand-in
+    there, because the display can only draw the cat as ``?``.
+    """
+    from meshterm.ui import widgets
+
+    reaction = SimpleNamespace(emoji=_DUCK, plain="duck")
+    no_tile = SimpleNamespace(emoji=_CAT, plain="cat")
+    set_platform(CARDPUTER_ZERO)
+    try:
+        assert widgets.reaction_mark(reaction) == "duck"  # type: ignore[arg-type]
+        set_platform(with_emoji_tiles(CARDPUTER_ZERO))
+        assert widgets.reaction_mark(reaction) == _DUCK  # type: ignore[arg-type]
+        assert widgets.reaction_mark(no_tile) == "cat"  # type: ignore[arg-type]
+        set_platform(REGULAR)
+        assert widgets.reaction_mark(no_tile) == _CAT  # type: ignore[arg-type]
+    finally:
+        set_platform(REGULAR)
+
+
+def test_the_tiles_need_no_pins(monkeypatch) -> None:
+    """With the tiles, the session wraps no output: the pins stay off.
+
+    MeshTerm's own terminal gives each glyph the cells that the app measured. Thus the
+    session uses the output that the emulator set on the app session, with no wrapper.
+    """
+    from meshterm.ui.tui import colsnap
+    from meshterm.ui.tui.session import TuiSession
+
+    panel = SimpleNamespace(get_size=lambda: Size(rows=14, columns=53))
+    monkeypatch.delenv("MESHTERM_COLUMN_SNAP", raising=False)
+    monkeypatch.setenv("MESHTERM_FULL_WIDTH", "0")
+    set_platform(with_emoji_tiles(CARDPUTER_ZERO))
+    try:
+        assert colsnap.enabled() is False
+        with create_app_session(output=panel):  # type: ignore[arg-type]
+            assert TuiSession()._resolve_output() is None
+    finally:
+        set_platform(REGULAR)
+
+
 def test_the_pinned_output_is_the_display_of_the_emulator(monkeypatch) -> None:
-    """With emoji on, the session pins the output of the app session, not a new terminal.
+    """Where the pins are on, the session pins the output of the app session, not a new terminal.
 
     The emulator sets its own output on the app session. A new output would write the
-    frames to the terminal that started the emulator.
+    frames to the terminal that started the emulator. The pins are on for a display of
+    MeshTerm's own only where the platform itself draws emoji.
     """
     from meshterm.ui.tui.colsnap import PinnedOutput
     from meshterm.ui.tui.session import TuiSession
@@ -138,7 +244,7 @@ def test_the_pinned_output_is_the_display_of_the_emulator(monkeypatch) -> None:
     panel = SimpleNamespace(get_size=lambda: Size(rows=14, columns=53))
     monkeypatch.delenv("MESHTERM_COLUMN_SNAP", raising=False)
     monkeypatch.setenv("MESHTERM_FULL_WIDTH", "0")
-    set_platform(with_emoji(CARDPUTER_ZERO))
+    set_platform(replace(CARDPUTER_ZERO, emoji=True))
     try:
         with create_app_session(output=panel):  # type: ignore[arg-type]
             out = TuiSession()._resolve_output()
@@ -154,11 +260,11 @@ def test_the_pinned_output_is_the_display_of_the_emulator(monkeypatch) -> None:
     "glyph",
     [
         _DUCK,
-        "\U0001f6f0️",  # a satellite, with the selector for emoji presentation
+        "\U0001f6f0\ufe0f",  # a satellite, with the selector for emoji presentation
         "\U0001f44b\U0001f3fd",  # a hand, with a skin tone
-        "\U0001f469‍\U0001f4bb",  # a woman and a computer, joined
+        "\U0001f469\u200d\U0001f4bb",  # a woman and a computer, joined
         "\U0001f1e8\U0001f1e6",  # the two halves of a flag
-        "1️⃣",  # a keycap
+        "1\ufe0f\u20e3",  # a keycap
     ],
 )
 def test_an_emoji_of_several_parts_is_one_glyph_of_two_cells(glyph: str) -> None:
@@ -174,9 +280,9 @@ def test_an_emoji_of_several_parts_is_one_glyph_of_two_cells(glyph: str) -> None
 def test_a_stranded_joiner_does_not_take_the_text_after_it() -> None:
     """A name that was cut after a joiner keeps the space and the text that follow it."""
     term = Terminal(8, 2)
-    term.feed("\U0001f468‍ ab")
+    term.feed("\U0001f468\u200d ab")
     row = term.screen[0]
-    assert row[0][0] == "\U0001f468‍"
+    assert row[0][0] == "\U0001f468\u200d"
     assert [cell[0] for cell in row[2:5]] == [" ", "a", "b"]
 
 
@@ -233,10 +339,10 @@ def test_an_emoji_with_no_tile_shows_as_a_gap() -> None:
 
 def test_a_text_symbol_of_the_font_stays_text() -> None:
     """A sun with no request for an emoji is the glyph of the cell font, in the ink of its cell."""
-    from meshterm.ui.tui.emoji_width import _reserved
+    from meshterm.ui.tui.emoji_width import reserved
 
     sun = "☀"
-    assert sun in _reserved()
+    assert sun in reserved()
     solid = bytes([0xFC] * 12)
     font = build_font({ord(sun): solid}, emoji={sun: _tile()})
 
@@ -250,6 +356,6 @@ def test_a_text_symbol_of_the_font_stays_text() -> None:
     assert _pixel(raster, 0, 0) == bytes(ink)
 
     # With the selector, the same sun is an emoji, and its tile is drawn.
-    term.screen[0][0] = (sun + "️", term.screen[0][0][1])
+    term.screen[0][0] = (sun + "\ufe0f", term.screen[0][0][1])
     raster.redraw()
     assert _pixel(raster, 0, 0) == bytes((255, 0, 0))

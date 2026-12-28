@@ -253,11 +253,15 @@ def main_callback(
     # tree, and it must stay that pure. This is a limit of the terminal, and it applies to
     # the flavour that those three inputs chose. Refer to meshterm.ui.termfont.emoji_support.
     active = _platform_resolution.platform
-    if not emoji_support().supported:
+    support = emoji_support()
+    if not support.supported:
         active = without_emoji(active)
-    elif drawing_itself():
-        # MeshTerm draws this display itself. Its emulator draws emoji on a display in
-        # full colour (the Cardputer Zero) when it has the file of pictures for them.
+    tiles_wanted = drawing_itself() and (support.supported or support.source != "env")
+    if tiles_wanted:
+        # MeshTerm draws this display itself. Its emulator draws the emoji of content on a
+        # display in full colour (the Cardputer Zero) when it has the file of pictures for
+        # them. The terminal that started the emulator has no say in this. The user has:
+        # ``MESHTERM_EMOJI=0`` switches the pictures off.
         from .emulator.emoji import drawn_platform
 
         active = drawn_platform(active)
@@ -359,6 +363,11 @@ def main_callback(
     # The file can hold values that no preference takes now. MeshTerm reports them only at
     # this point, because it read the file before there was a log to report them to.
     report_dropped(prefs, get_logger())
+    if tiles_wanted:
+        # The same rule: MeshTerm read the file of emoji pictures before there was a log.
+        from .emulator.emoji import report_damage
+
+        report_damage(active, get_logger())
 
     if profile is not None and settings.resolve_profile(profile) is None:
         # If MeshTerm continued to the ordinary discovery, it would pick the radio that is

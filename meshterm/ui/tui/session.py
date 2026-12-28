@@ -458,6 +458,11 @@ def _has_wide_glyph(text: str) -> bool:
     It also skips the scrub machinery that a ``True`` result arms, so the cheap differential
     paint always stays in use.
 
+    The Cardputer Zero with its emoji pictures (``Platform.emoji_tiles``) does draw wide
+    glyphs, and the answer there is still ``False``. The scrub is for a terminal that can
+    disagree with the renderer about a width. MeshTerm's own terminal draws that display,
+    and it measures a glyph by the same rule as the renderer, so the two cannot disagree.
+
     The fold gives this guarantee, not the icon table. A terminal that cannot draw emoji (the
     classic Windows console, refer to :func:`meshterm.ui.termfont.emoji_support`) still
     renders the rest of the BMP. A contact with a CJK name is two cells wide there, the same
