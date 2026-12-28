@@ -16,7 +16,15 @@ from prompt_toolkit.keys import Keys
 
 from meshterm.emulator import raster as raster_module
 from meshterm.emulator.font import CELL_H, CELL_W, MARKS, MISSING, build_font, load_bdf
-from meshterm.emulator.framebuffer import Device, Framebuffer, KeyState
+from meshterm.emulator.framebuffer import (
+    CARDPUTER,
+    PICOCALC,
+    PICOCALC_LAYOUT,
+    Device,
+    Framebuffer,
+    KeyState,
+    WrittenFramebuffer,
+)
 from meshterm.emulator.keys import Key, encode
 from meshterm.emulator.raster import PANEL_H, PANEL_W, Raster, rgb565, rgb888
 from meshterm.emulator.run import panel_output, run
@@ -372,6 +380,80 @@ def test_the_device_keyboard_reports_the_fn_key_that_it_types_nothing_from() -> 
     assert keys.event(389, 0) is None and not keys.fn
 
 
+def test_the_picocalc_keyboard_types_the_us_layout() -> None:
+    """The keyboard of the PicoCalc types what the console of the handheld types from it.
+
+    The console keymap of the handheld is the US table (read from it with ``KDGKBENT``,
+    2026-12-28). On the Cardputer Zero, the same key codes are the placeholders of the
+    Sym layer: ``KEY_LEFTBRACE`` is ``!`` there, and it is ``[`` here.
+    """
+    keys = KeyState(PICOCALC_LAYOUT)
+    assert keys.event(30, 1) == Key(text="a")
+    assert keys.event(26, 1) == Key(text="[")  # KEY_LEFTBRACE is itself
+    assert keys.event(2, 1) == Key(text="1")
+    assert keys.event(43, 1) == Key(text="\\")
+    keys.event(42, 1)  # Shift stays down for a capital letter and for a symbol
+    assert keys.event(30, 1) == Key(text="A")
+    assert keys.event(26, 1) == Key(text="{")
+    assert keys.event(2, 1) == Key(text="!")
+    assert keys.event(3, 1) == Key(text="@")
+    assert keys.event(40, 1) == Key(text='"')
+    assert keys.event(53, 1) == Key(text="?")
+    assert keys.event(57, 1) == Key(text=" ")  # Shift changes no space
+    keys.event(42, 0)
+    assert keys.event(53, 1) == Key(text="/")
+    assert keys.event(30, 2) == Key(text="a")  # a held key types again
+    keys.event(29, 1)  # Ctrl
+    assert keys.event(25, 1) == Key(text="p", ctrl=True)
+    keys.event(29, 0)
+    assert keys.event(119, 1) is None  # Pause, which Shift+Esc sends, types nothing
+
+
+def test_the_picocalc_keyboard_sends_its_shift_bank_with_no_shift() -> None:
+    """Shift with F1 to F5 arrives as F6 to F10, after the release of Shift.
+
+    The microcontroller of the keyboard makes the chord. It sends the release of Shift,
+    then the changed key, and no Shift event after that while the user holds Shift.
+    These are the events of one such chord, and of Shift with ↑, as the handheld sent
+    them on 2026-12-28. The key arrives with no Shift, which is what the F-key lane of
+    the PicoCalc expects: F7 is the name of the chord.
+    """
+    keys = KeyState(PICOCALC_LAYOUT)
+    assert keys.event(42, 1) is None and keys.shift
+    assert keys.event(42, 0) is None and not keys.shift
+    assert keys.event(65, 1) == Key(name="f7")
+    assert keys.event(65, 0) is None
+    keys.event(42, 1)
+    keys.event(42, 0)
+    assert keys.event(104, 1) == Key(name="pageup")
+    assert encode(Key(name="f7")) == "\x1b[18~"
+
+
+def test_caps_lock_turns_shift_over_for_a_letter_and_for_nothing_else() -> None:
+    """MeshTerm keeps the state of Caps Lock, because no console keeps it for these keys.
+
+    Caps Lock is a plain key event on the PicoCalc. A press turns it over, and a held
+    key does not turn it again. With Caps Lock on, a letter is a capital and Shift
+    makes it small again, as on a console. A digit and a symbol do not change.
+    """
+    keys = KeyState(PICOCALC_LAYOUT)
+    assert keys.event(58, 1) is None
+    assert keys.event(58, 2) is None  # the repeat of the held key
+    assert keys.event(58, 0) is None
+    assert keys.event(30, 1) == Key(text="A")
+    assert keys.event(2, 1) == Key(text="1")
+    keys.event(42, 1)
+    assert keys.event(30, 1) == Key(text="a")
+    assert keys.event(2, 1) == Key(text="!")
+    keys.event(42, 0)
+    keys.event(58, 1)
+    assert keys.event(30, 1) == Key(text="a")
+    # The Cardputer Zero has no Caps Lock, and the same code types nothing there.
+    cardputer = KeyState()
+    assert cardputer.event(58, 1) is None
+    assert cardputer.event(30, 1) == Key(text="a")
+
+
 # --- the font and the pixels ------------------------------------------------------------
 
 
@@ -555,6 +637,108 @@ def test_the_panel_is_written_through_its_mapping(tmp_path, monkeypatch) -> None
     assert path.read_bytes() == bytes(8) + image[8:24] + bytes(8)
 
 
+def test_the_picocalc_panel_is_written_and_never_mapped(tmp_path, monkeypatch) -> None:
+    """The rows go to their stride with a write, because that is what this display draws at once.
+
+    The PicoCalc is the opposite of the Cardputer Zero. Its display draws a band when a
+    write to ``/dev/fb0`` ends, and it draws a change of a memory mapping 50 ms later.
+    A plain file is a stand-in for the device. One band of an image that is as wide as
+    the framebuffer goes out in one write.
+    """
+    monkeypatch.setattr(mmap, "mmap", lambda *a, **k: pytest.fail("this panel is not mapped"))
+    path = tmp_path / "fb0"
+    path.write_bytes(bytes(8 * 4))
+    fb = WrittenFramebuffer(str(path), width=4, height=4)  # no sysfs: the stride is width * 2
+    writes: list[int] = []
+    put = fb._put
+    monkeypatch.setattr(fb, "_put", lambda offset, data: (writes.append(offset), put(offset, data)))
+    image = bytes(range(32))
+    fb.write(image, 8, 1, 3)
+    fb.write(image, 8, 3, 9)  # a band that runs off the display stops at its last row
+    fb.write(image, 8, 4, 9)  # and a band that starts off the display writes nothing
+    fb.close()
+    assert writes == [8, 24]
+    assert path.read_bytes() == bytes(8) + image[8:32]
+
+
+def test_a_written_panel_puts_each_row_at_a_stride_that_is_wider_than_the_image(tmp_path) -> None:
+    """A framebuffer whose rows are longer than the rows of the image gets each row alone."""
+    path = tmp_path / "fb0"
+    path.write_bytes(bytes(12 * 3))
+    fb = WrittenFramebuffer(str(path), width=4, height=3)
+    fb.stride = 12  # what sysfs says on a display that pads its rows
+    image = bytes(range(1, 25))
+    fb.write(image, 8, 0, 3)
+    fb.close()
+    pad = bytes(4)
+    assert path.read_bytes() == image[0:8] + pad + image[8:16] + pad + image[16:24] + pad
+
+
+def test_a_written_panel_refuses_a_depth_that_meshterm_does_not_draw(tmp_path, monkeypatch) -> None:
+    """A framebuffer that is not 16 bits a pixel stops the start, with the reason in words."""
+    from meshterm.emulator import framebuffer
+
+    monkeypatch.setattr(
+        framebuffer, "_sysfs", lambda path, name: {"bits_per_pixel": "32"}.get(name)
+    )
+    path = tmp_path / "fb0"
+    path.write_bytes(bytes(16))
+    with pytest.raises(RuntimeError, match="32 bits a pixel"):
+        WrittenFramebuffer(str(path), width=2, height=2)
+
+
+def test_each_handheld_opens_its_display_in_its_own_way(tmp_path, monkeypatch) -> None:
+    """The PicoCalc writes, the Cardputer Zero maps, and each has the size of its display."""
+    from meshterm.emulator import framebuffer
+
+    opened: list[tuple[str, int, int]] = []
+
+    def opener(kind: str):
+        return lambda path, *, width, height: opened.append((kind, width, height))
+
+    monkeypatch.setattr(framebuffer, "Framebuffer", opener("mapped"))
+    monkeypatch.setattr(framebuffer, "WrittenFramebuffer", opener("written"))
+    CARDPUTER.open("fb")
+    PICOCALC.open("fb")
+    assert opened == [("mapped", 320, 170), ("written", 320, 320)]
+
+
+class _Recorded:
+    """A display that keeps the bands that it was given."""
+
+    def __init__(self) -> None:
+        self.bands: list[tuple[int, int]] = []
+
+    def write(self, pixels, row_bytes: int, first: int, last: int) -> None:
+        self.bands.append((first, last))
+
+    def close(self) -> None:
+        pass
+
+
+def test_the_first_frame_goes_out_whole_and_the_next_ones_in_bands() -> None:
+    """The first frame clears the margin around the grid, which no row of the grid draws.
+
+    The grid of the PicoCalc is 318 by 312 pixels at the centre of a display of 320 by
+    320. The rows above and below the grid kept a line of the console that was there
+    before, because a band is only ever the rows of a text row. Thus the first frame is
+    all the rows of the display, and each later frame is only the rows that changed.
+    """
+    term = Terminal(53, 26)
+    device = object.__new__(Device)
+    device._lock = threading.Lock()
+    device._raster = Raster(term, build_font({0x41: _A}), pack=rgb565, width=320, height=320)
+    device._fb = shown = _Recorded()
+    device._whole = True
+    term.feed("A")
+    device._paint()
+    assert shown.bands == [(0, 320)]
+    assert device._raster.top == 4 and device._raster.left == 1  # the margin that it clears
+    term.feed("\x1b[3;1HA")
+    device._paint()
+    assert shown.bands == [(0, 320), (4 + 2 * CELL_H, 4 + 3 * CELL_H)]
+
+
 # --- the keyboard reader --------------------------------------------------------------
 
 
@@ -568,8 +752,9 @@ def test_the_reader_says_so_when_the_keyboard_ends(tmp_path, caplog):
     """
     keyboard = tmp_path / "event"
     keyboard.write_bytes(b"")  # an empty device file: the first read ends at once
-    device = object.__new__(Device)  # only the three fields that the reader touches
+    device = object.__new__(Device)  # only the four fields that the reader touches
     device._closing = False
+    device._handheld = CARDPUTER
     device._keyboard = str(keyboard)
     device._type = lambda text: None
     with caplog.at_level(logging.WARNING, logger="meshterm.emulator.framebuffer"):

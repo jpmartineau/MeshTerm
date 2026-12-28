@@ -550,6 +550,7 @@ def _events(path, *events: tuple[int, int]) -> None:
 
 def _reader(path, typed: list[str]):
     device = object.__new__(framebuffer.Device)
+    device._handheld = framebuffer.CARDPUTER
     device._keyboard = str(path)
     device._closing = False
     device._type = typed.append

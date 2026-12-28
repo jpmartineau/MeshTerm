@@ -1,5 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""On the Cardputer Zero: pixels to the framebuffer, key events from the keyboard's device file.
+"""On a handheld: pixels to the framebuffer, key events from the keyboard's device file.
+
+MeshTerm draws the display of two handhelds itself, and this module is their front end.
+The two differ in three things only, which a :class:`Handheld` records: the size of the
+display, how the pixels get to it, and what the keyboard types (a :class:`Layout`). The
+rest is the same code.
+
+**The Cardputer Zero.**
 
 The launcher starts an app with the screen for that app only, and tells it where things
 are. ``APPLAUNCH_LINUX_FBDEV_DEVICE`` names the framebuffer of the display, and
@@ -35,6 +42,21 @@ arrows while the navigation keys are live (refer to :mod:`meshterm.ui.tui.barena
 is the exception. Its layer sends placeholder key codes (``KEY_LEFTBRACE`` for ``!``, …),
 and the keymap of M5 gives them their symbols. This module gives them the same symbols,
 and it is the only place in MeshTerm that knows them.
+
+**The PicoCalc (Luckfox Lyra).** The handheld has a Linux console, and MeshTerm draws
+over it only when the user asks. We measured these facts on the handheld, 2026-12-28:
+
+* The display is 320×320 pixels in RGB565, and its ``/dev/fb0`` takes the pixels with a
+  ``write``. A memory mapping also gets them there, but 50 ms later
+  (:class:`WrittenFramebuffer`).
+* The keyboard is a plain keyboard in the US layout. Shift stays down while the user
+  types a capital letter or a symbol, and Caps Lock is a key event like each other one.
+  The console keymap of the handheld gives each key code the character that
+  :data:`PICOCALC_LAYOUT` gives it (read from the console with ``KDGKBENT``).
+* The microcontroller of the keyboard changes some chords before the kernel sees them.
+  Shift+F1…F5 arrive as F6…F10, Shift+↑ and Shift+↓ as PgUp and PgDn, Shift+Tab as Home,
+  and Shift+Del as End. It sends the release of Shift first each time. Thus these keys
+  arrive with no Shift, and that is correct: the chord is the name of the key.
 """
 
 from __future__ import annotations
@@ -44,8 +66,10 @@ import mmap
 import os
 import struct
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO, Protocol
 
 from ..services import hold_to_quit, modifier_watch
 from .font import Font
@@ -61,7 +85,9 @@ KEYBOARD_ENV = "APPLAUNCH_LINUX_KEYBOARD_DEVICE"
 #: The keyboard device file in the launcher's own default, when no variable names one.
 DEFAULT_KEYBOARD = "/dev/input/by-path/platform-3f804000.i2c-event"
 
-#: ``struct input_event`` on a 64-bit kernel: timeval, then type, code, and value.
+#: ``struct input_event``: timeval, then type, code, and value. The two longs of the
+#: timeval have the size of the machine, so the record is 24 bytes on the Cardputer Zero
+#: (64-bit) and 16 bytes on the PicoCalc (32-bit).
 _EVENT = struct.Struct("llHHi")
 _EV_KEY = 0x01
 
@@ -122,13 +148,64 @@ _SYM: dict[int, str] = {
     83: "<", 85: ">", 86: "\\", 89: "|", 90: ",", 91: ".", 92: "/", 93: "?",
 }  # fmt: skip
 
+#: The symbol keys of a keyboard in the US layout: what each one types alone, and what it
+#: types with Shift.
+_US_SYMBOLS: dict[int, tuple[str, str]] = {
+    2: ("1", "!"), 3: ("2", "@"), 4: ("3", "#"), 5: ("4", "$"), 6: ("5", "%"),
+    7: ("6", "^"), 8: ("7", "&"), 9: ("8", "*"), 10: ("9", "("), 11: ("0", ")"),
+    12: ("-", "_"), 13: ("=", "+"), 26: ("[", "{"), 27: ("]", "}"), 39: (";", ":"),
+    40: ("'", '"'), 41: ("`", "~"), 43: ("\\", "|"), 51: (",", "<"), 52: (".", ">"),
+    53: ("/", "?"),
+}  # fmt: skip
+
+#: ``KEY_CAPSLOCK``.
+_CAPS_LOCK = 58
+
+
+@dataclass(frozen=True)
+class Layout:
+    """What the keyboard of one handheld types.
+
+    Attributes:
+        named: The key codes that are not text, mapped to the names that :mod:`.keys`
+            spells them with.
+        text: The character that each other key code types with no modifier.
+        shifted: The character that a key code types while Shift is held, where that
+            character is not the capital of its letter. Empty for a keyboard that sends
+            a key code of its own for each symbol.
+        fn: The key code of the Fn key, or ``None`` for a keyboard that reports none.
+        caps_lock: The key code of Caps Lock, or ``None`` for a keyboard that has none.
+            A console keeps the state of Caps Lock for its keyboard. MeshTerm reads the
+            key events itself, so it keeps that state itself.
+    """
+
+    named: Mapping[int, str]
+    text: Mapping[int, str]
+    shifted: Mapping[int, str] = field(default_factory=dict)
+    fn: int | None = None
+    caps_lock: int | None = None
+
+
+#: The keyboard of the Cardputer Zero. Its Sym layer sends a key code for each symbol.
+CARDPUTER_LAYOUT = Layout(named=_NAMED, text={**_TEXT, **_SYM}, fn=_FN)
+
+#: The keyboard of the PicoCalc: the same key codes, in the US layout, with a Caps Lock.
+PICOCALC_LAYOUT = Layout(
+    named=_NAMED,
+    text={**_TEXT, **{code: plain for code, (plain, _) in _US_SYMBOLS.items()}},
+    shifted={code: shifted for code, (_, shifted) in _US_SYMBOLS.items()},
+    caps_lock=_CAPS_LOCK,
+)
+
 
 class KeyState:
     """Changes keyboard events into :class:`~.keys.Key` presses, and tracks the modifiers."""
 
-    def __init__(self) -> None:
-        """Start with no modifier held."""
+    def __init__(self, layout: Layout = CARDPUTER_LAYOUT) -> None:
+        """Start with no modifier held, on the keyboard that ``layout`` describes."""
+        self._layout = layout
         self._held: set[int] = set()
+        self._caps = False
 
     @property
     def shift(self) -> bool:
@@ -138,34 +215,62 @@ class KeyState:
     @property
     def fn(self) -> bool:
         """Whether the Fn key is held (refer to :data:`_FN`)."""
-        return _FN in self._held
+        return self._layout.fn in self._held
 
     def event(self, code: int, value: int) -> Key | None:
         """The key press that one ``EV_KEY`` event makes (``value`` 1 down, 2 repeat, 0 up)."""
-        if code in _SHIFT | _CTRL | _ALT or code == _FN:
+        layout = self._layout
+        if code in _SHIFT | _CTRL | _ALT or code == layout.fn:
             if value:
                 self._held.add(code)
             else:
                 self._held.discard(code)
+            return None
+        if code == layout.caps_lock:
+            if value == 1:  # the press alone: a repeat of the held key changes nothing
+                self._caps = not self._caps
             return None
         if value == 0:
             return None
         shift = self.shift
         ctrl = bool(self._held & _CTRL)
         alt = bool(self._held & _ALT)
-        name = _NAMED.get(code)
+        name = layout.named.get(code)
         if name is not None:
             return Key(name=name, shift=shift, ctrl=ctrl, alt=alt)
-        text = _SYM.get(code) or _TEXT.get(code)
+        text = layout.text.get(code)
         if text is None:
-            return None  # Sym itself, media keys, brightness: nothing to type
-        if shift and text.isalpha():
-            text = text.upper()
+            return None  # Sym itself, media keys, brightness, Pause: nothing to type
+        if text.isalpha():
+            # Caps Lock turns Shift over for a letter, as it does on a console.
+            if shift != self._caps:
+                text = text.upper()
+        elif shift:
+            text = layout.shifted.get(code, text)
         return Key(text=text, ctrl=ctrl, alt=alt)
 
 
+class Pixels(Protocol):
+    """Where the pixels of a display go: one of the two classes below."""
+
+    def write(self, pixels: bytes | bytearray, row_bytes: int, first: int, last: int) -> None:
+        """Write pixel rows ``first`` to ``last`` (exclusive) of a ``row_bytes``-wide image."""
+
+    def close(self) -> None:
+        """Let the framebuffer go."""
+
+
+def _sysfs(path: str, name: str) -> str | None:
+    """What sysfs says about ``name`` for the framebuffer at ``path``, or ``None``."""
+    node = Path("/sys/class/graphics") / Path(path).name / name
+    try:
+        return node.read_text().strip()
+    except OSError:
+        return None
+
+
 class Framebuffer:
-    """The display's framebuffer, written a band of pixel rows at a time through a memory mapping.
+    """The Cardputer Zero's framebuffer, written a band of pixel rows at a time through a mapping.
 
     **Through a memory mapping, never ``write()``.** The display has a DRM driver
     (``panel-mipi-dbi``), and its ``/dev/fb0`` is the fbdev emulation of the kernel. That
@@ -196,11 +301,7 @@ class Framebuffer:
         )
 
     def _sysfs(self, name: str) -> str | None:
-        node = Path("/sys/class/graphics") / Path(self.path).name / name
-        try:
-            return node.read_text().strip()
-        except OSError:
-            return None
+        return _sysfs(self.path, name)
 
     def write(self, pixels: bytes | bytearray, row_bytes: int, first: int, last: int) -> None:
         """Write pixel rows ``first`` to ``last`` (exclusive) of a ``row_bytes``-wide image."""
@@ -215,6 +316,93 @@ class Framebuffer:
         os.close(self._fd)
 
 
+class WrittenFramebuffer:
+    """The PicoCalc's framebuffer, written a band of pixel rows at a time with ``write``.
+
+    **With ``write``, not through a memory mapping.** This is the opposite of the
+    Cardputer Zero, and for the same reason: each display must be told that its pixels
+    changed. The driver of this display sends a band to the display when a ``write`` to
+    ``/dev/fb0`` ends. It also watches a memory mapping, but it collects the changes of
+    the mapping for 50 ms before it sends them. A key press that waits 50 ms more for
+    each frame is a slow key press. We measured both on the handheld, 2026-12-28.
+    """
+
+    def __init__(self, path: str, *, width: int, height: int) -> None:
+        """Open the framebuffer at ``path``, for a ``width`` × ``height`` display in RGB565.
+
+        Raises:
+            RuntimeError: The framebuffer is not 16 bits a pixel. MeshTerm has the
+                pixels of no other format, and the wrong format draws noise.
+        """
+        depth = _sysfs(path, "bits_per_pixel")
+        if depth and depth != "16":
+            raise RuntimeError(f"{path} has {depth} bits a pixel, and MeshTerm draws 16")
+        self.path = path
+        stride = _sysfs(path, "stride")
+        self.stride = int(stride) if stride else width * 2
+        self.width = width
+        self.height = height
+        self._file: BinaryIO = open(path, "r+b", buffering=0)  # noqa: SIM115 - close() closes it
+
+    def write(self, pixels: bytes | bytearray, row_bytes: int, first: int, last: int) -> None:
+        """Write pixel rows ``first`` to ``last`` (exclusive) of a ``row_bytes``-wide image.
+
+        A band goes out in one ``write`` where the rows of the image are as wide as the
+        rows of the framebuffer, because the display then gets the band in one piece.
+        """
+        view = memoryview(pixels)
+        last = min(last, self.height)
+        if first >= last:
+            return
+        if row_bytes == self.stride:
+            self._put(first * self.stride, view[first * row_bytes : last * row_bytes])
+            return
+        for y in range(first, last):
+            self._put(y * self.stride, view[y * row_bytes : (y + 1) * row_bytes])
+
+    def _put(self, offset: int, data: memoryview) -> None:
+        self._file.seek(offset)
+        while data:
+            # An unbuffered file can take less than it was given. Continue with the rest.
+            data = data[self._file.write(data) or len(data) :]
+
+    def close(self) -> None:
+        """Close the framebuffer."""
+        self._file.close()
+
+
+@dataclass(frozen=True)
+class Handheld:
+    """What this front end must know of one handheld.
+
+    Attributes:
+        name: A short name for the threads and for the log (``cardputer``).
+        size: The size of the display in pixels, ``(width, height)``.
+        layout: What the keyboard types.
+        written: Whether the pixels go to the display with ``write``
+            (:class:`WrittenFramebuffer`) and not through a memory mapping
+            (:class:`Framebuffer`).
+    """
+
+    name: str
+    size: tuple[int, int]
+    layout: Layout
+    written: bool = False
+
+    def open(self, path: str) -> Pixels:
+        """Open the framebuffer of this handheld at ``path``, in the way that its display needs."""
+        width, height = self.size
+        opener = WrittenFramebuffer if self.written else Framebuffer
+        return opener(path, width=width, height=height)
+
+
+#: M5Stack's Cardputer Zero.
+CARDPUTER = Handheld(name="cardputer", size=(320, 170), layout=CARDPUTER_LAYOUT)
+
+#: ClockworkPi's PicoCalc with a Luckfox Lyra core.
+PICOCALC = Handheld(name="picocalc", size=(320, 320), layout=PICOCALC_LAYOUT, written=True)
+
+
 class Device:
     """The front end on the handheld: a framebuffer writer and a keyboard reader."""
 
@@ -227,19 +415,45 @@ class Device:
         font: Font,
         framebuffer: str,
         keyboard: str,
+        handheld: Handheld = CARDPUTER,
     ) -> None:
-        """Open the framebuffer, then start two threads: one draws, one reads the keyboard."""
+        """Open the framebuffer, then start two threads: one draws, one reads the keyboard.
+
+        Args:
+            terminal: The grid that the TUI writes to.
+            lock: The lock that guards ``terminal``.
+            type_text: Types into the TUI.
+            font: The cell font.
+            framebuffer: The path of the framebuffer of the display.
+            keyboard: The path of the event device of the keyboard.
+            handheld: Which handheld this is.
+        """
         self._lock = lock
         self._type = type_text
+        self._handheld = handheld
+        width, height = handheld.size
         self._raster = Raster(
-            terminal, font, pack=rgb565, default_fg=DEFAULT_FG, default_bg=DEFAULT_BG
+            terminal,
+            font,
+            pack=rgb565,
+            default_fg=DEFAULT_FG,
+            default_bg=DEFAULT_BG,
+            width=width,
+            height=height,
         )
-        self._fb = Framebuffer(framebuffer, width=self._raster.width, height=self._raster.height)
+        self._fb = handheld.open(framebuffer)
         self._keyboard = keyboard
         self._ready = threading.Event()
         self._closing = False
-        threading.Thread(target=self._draw, name="cardputer-fb", daemon=True).start()
-        threading.Thread(target=self._read_keys, name="cardputer-keys", daemon=True).start()
+        # The grid does not fill the display. A thin margin stays around it, and no row
+        # of the grid ever draws there. Thus the first frame goes out whole. If it did
+        # not, the margin kept what was on the display before MeshTerm: a line of the
+        # console, or of the loading screen of the launcher.
+        self._whole = True
+        name = handheld.name
+        self._drawer = threading.Thread(target=self._draw, name=f"{name}-fb", daemon=True)
+        self._drawer.start()
+        threading.Thread(target=self._read_keys, name=f"{name}-keys", daemon=True).start()
 
     def frame_ready(self) -> None:
         """Wake the thread that draws: a frame is complete."""
@@ -256,26 +470,37 @@ class Device:
             self._ready.clear()
             if self._closing:
                 break
-            with self._lock:
-                bands = self._raster.update()
-                pixels = bytes(self._raster.pixels)
-            for first, last in bands:
-                self._fb.write(pixels, self._raster.stride, first, last)
+            self._paint()
         self._fb.close()
 
+    def _paint(self) -> None:
+        """Send the rows that changed to the display (all the rows, for the first frame)."""
+        with self._lock:
+            bands = self._raster.update()
+            pixels = bytes(self._raster.pixels)
+        if self._whole:
+            bands, self._whole = [(0, self._raster.height)], False
+        for first, last in bands:
+            self._fb.write(pixels, self._raster.stride, first, last)
+
     def _read_keys(self) -> None:
-        state = KeyState()
+        state = KeyState(self._handheld.layout)
         esc = hold_to_quit.EscKey(self._type)
         with open(self._keyboard, "rb", buffering=0) as stream:
             while not self._closing:
                 data = stream.read(_EVENT.size)
+                if self._closing:
+                    # The TUI ended while this thread waited for a key. Nothing is left
+                    # to type into.
+                    break
                 if len(data) < _EVENT.size:
                     # The device file ended. The driver let the keypad go, or the keypad
                     # went away. No key event can arrive after this, and the app keeps
                     # running without a keyboard, which looks exactly like a freeze. Thus
                     # leave a record: it is the only sign that the reader stopped.
                     _log.warning(
-                        "cardputer keyboard: %s ended after %d of %d bytes, no key can arrive now",
+                        "%s keyboard: %s ended after %d of %d bytes, no key can arrive now",
+                        self._handheld.name,
                         self._keyboard,
                         len(data),
                         _EVENT.size,
@@ -305,7 +530,7 @@ class Device:
 
 
 def front_end():
-    """The handheld as a :data:`~.run.FrontEndFactory`, from the launcher's environment."""
+    """The Cardputer Zero as a :data:`~.run.FrontEndFactory`, from the launcher's environment."""
     from .font import find_font
 
     font = find_font()
