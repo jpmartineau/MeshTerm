@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from prompt_toolkit.output.color_depth import ColorDepth
 
-from ..platforms import CARDPUTER_ZERO, PICOCALC_LYRA, Platform
+from ..platforms import CARDPUTER_ZERO, PICOCALC_LYRA, Platform, in_full_colour
 from .keys import Key
 
 if TYPE_CHECKING:
@@ -97,6 +97,18 @@ PICOCALC_LYRA_DEVICE = EmulatedDevice(
     panel=(320, 320),
     console=True,
     shifted={f"f{n}": f"f{n + 5}" for n in range(1, 6)},
+)
+
+#: The same PicoCalc, when MeshTerm draws its display itself and no console does: all
+#: of the 320×320 pixels in full colour, with the grid at the centre. This is the real
+#: handheld under ``meshterm --own-display`` (:mod:`.framebuffer`). It is not one of
+#: the :data:`DEVICES` that a window can show, because its id is the id of the handheld
+#: above, and a window shows that handheld as its console draws it. Its keyboard
+#: sends F6–F10 itself, so no keyboard key is translated.
+PICOCALC_LYRA_PANEL = EmulatedDevice(
+    platform=in_full_colour(PICOCALC_LYRA),
+    name="PicoCalc (Luckfox Lyra)",
+    panel=(320, 320),
 )
 
 #: All the handhelds that the emulator offers, by id.

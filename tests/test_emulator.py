@@ -964,6 +964,192 @@ def test_emulate_hands_the_global_options_to_the_meshterm_it_runs(monkeypatch, t
     assert "--platform" not in argv  # the emulator gives the name of the platform itself
 
 
+# --- the PicoCalc that MeshTerm draws itself ---------------------------------------------
+
+
+def test_the_picocalc_draws_its_own_display_in_full_colour(monkeypatch) -> None:
+    """On its own display, the PicoCalc keeps its screen and gets the colours of a desktop.
+
+    The screen is the screen of the PicoCalc: 53 by 26, with its header and its F1–F5
+    lane. The platform has the same name. But no console draws it, so it resolves in full
+    colour, and a cell of the frame has a colour that is not one of the 16 of the console.
+    The run has ``MESHTERM_OWN_DISPLAY`` in its environment, as the real one has when the
+    user set it: the MeshTerm that draws the display must not start a second one.
+    """
+    from meshterm import __version__
+    from meshterm.emulator.devices import PICOCALC_LYRA_PANEL
+    from meshterm.emulator.run import _palette
+    from meshterm.platforms import get_platform
+    from meshterm.ui import menu
+
+    monkeypatch.setattr(menu, "_arm_exit_watchdog", lambda *args, **kwargs: None)
+    monkeypatch.setenv("MESHTERM_OWN_DISPLAY", "1")
+    seen: dict = {}
+    wordmark = f"MeshTerm v{__version__}"
+
+    class Headless:
+        def __init__(self, terminal, lock, type_text):
+            def drive():
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    with lock:
+                        text = terminal.text()
+                        inks = {style.fg for row in terminal.screen for _, style in row}
+                    if text.startswith(wordmark) and "What would you like to do?" in text:
+                        seen["menu"], seen["inks"] = text, inks
+                        seen["platform"] = get_platform()
+                        break
+                    time.sleep(0.1)
+                type_text("\x11")
+                time.sleep(0.3)
+                type_text("\x11")
+
+            threading.Thread(target=drive, daemon=True).start()
+
+        def frame_ready(self):
+            pass
+
+        def close(self):
+            pass
+
+    assert run(["--mock"], Headless, PICOCALC_LYRA_PANEL) == 0
+    screen = seen["menu"].splitlines()
+    assert len(screen) == 26 and all(len(line) == 53 for line in screen)
+    assert screen[-1].startswith("F1") and "F3 Quit?" in screen[-1]  # the lane of the PicoCalc
+    drawn = seen["platform"]
+    assert drawn.name == "picocalc-lyra" and drawn.own_display
+    assert drawn.truecolor and drawn.font == "cardputer-zero"
+    assert seen["inks"] - {None, *_palette()}  # a colour that the console does not have
+
+
+def test_the_framebuffer_is_the_picocalcs_when_its_name_says_so(monkeypatch) -> None:
+    """``start`` on the framebuffer: the PicoCalc by its name, else the Cardputer Zero.
+
+    The launcher of the Cardputer Zero gives no name, so no name stays that handheld.
+    """
+    from meshterm.emulator import __main__ as entry
+    from meshterm.emulator import framebuffer
+    from meshterm.emulator import run as run_module
+    from meshterm.emulator.devices import CARDPUTER_ZERO_DEVICE, PICOCALC_LYRA_PANEL
+
+    ran: list = []
+    monkeypatch.setattr(framebuffer, "front_end", lambda: "the cardputer")
+    monkeypatch.setattr(framebuffer, "picocalc_front_end", lambda: "the picocalc")
+    monkeypatch.setattr(
+        run_module, "run", lambda argv, build, device: ran.append((argv, build, device)) or 0
+    )
+    assert entry.start("picocalc-lyra", ["--mock"], framebuffer=True) == 0
+    assert entry.start(None, [], framebuffer=True) == 0
+    assert entry.start("cardputer-zero", [], framebuffer=True) == 0
+    assert ran == [
+        (["--mock"], "the picocalc", PICOCALC_LYRA_PANEL),
+        ([], "the cardputer", CARDPUTER_ZERO_DEVICE),
+        ([], "the cardputer", CARDPUTER_ZERO_DEVICE),
+    ]
+    assert not PICOCALC_LYRA_PANEL.console and PICOCALC_LYRA_PANEL.platform.truecolor
+
+
+def test_a_console_that_refuses_is_said_in_words_and_nothing_runs(monkeypatch) -> None:
+    """A front end that cannot take the console gives a sentence and status 1, not a traceback."""
+    from meshterm.emulator import __main__ as entry
+    from meshterm.emulator import framebuffer
+    from meshterm.emulator import run as run_module
+
+    def refuse():
+        raise RuntimeError("this terminal is not the console of the handheld")
+
+    said: list[str] = []
+    monkeypatch.setattr(framebuffer, "picocalc_front_end", refuse)
+    monkeypatch.setattr(run_module, "run", lambda *a: pytest.fail("nothing must run"))
+    assert entry.start("picocalc-lyra", [], framebuffer=True, complain=said.append) == 1
+    assert said == ["this terminal is not the console of the handheld"]
+
+
+def test_the_picocalc_front_end_takes_the_keyboard_first_and_builds_on_the_console(
+    monkeypatch,
+) -> None:
+    """The factory takes the keyboard, and the device that it builds gets the console to take.
+
+    The device reads the keyboard through the open file that the console grabbed, and it
+    is the device that takes the display, when it is built.
+    """
+    from meshterm.emulator import console, font, framebuffer
+
+    class Taken:
+        keyboard = 7
+
+    took: list = []
+    built: dict = {}
+    monkeypatch.setattr(font, "find_font", lambda: "the font")
+    monkeypatch.setattr(
+        console,
+        "take",
+        lambda keyboard, *, framebuffer: took.append((keyboard, framebuffer)) or Taken,
+    )
+    monkeypatch.setattr(framebuffer.hold_to_quit, "leave_on_sigterm", lambda: None)
+    monkeypatch.setattr(framebuffer, "Device", lambda *args, **kwargs: built.update(kwargs) or "d")
+    build = framebuffer.picocalc_front_end()
+    assert took == [("picocalc", "/dev/fb0")] and not built
+    assert build("terminal", "lock", "type") == "d"
+    assert built["keyboard"] == 7 and built["console"] is Taken
+    assert built["handheld"] is framebuffer.PICOCALC and built["framebuffer"] == "/dev/fb0"
+
+
+def _own_display(monkeypatch, tmp_path, *args: str, env: dict[str, str] | None = None):
+    """Run the CLI with ``args``, with a stand-in for the start of the emulator."""
+    from typer.testing import CliRunner
+
+    from meshterm.cli import app
+    from meshterm.emulator import __main__ as entry
+
+    calls: list = []
+    monkeypatch.setattr(
+        entry, "start", lambda name, argv, **kw: calls.append((name, argv, kw)) or 7
+    )
+    monkeypatch.setenv("MESHTERM_HOME", str(tmp_path))
+    monkeypatch.delenv("MESHTERM_OWN_DISPLAY", raising=False)
+    return CliRunner().invoke(app, list(args), env=env), calls
+
+
+def test_own_display_starts_the_menu_on_the_display_of_the_picocalc(monkeypatch, tmp_path) -> None:
+    """``meshterm --own-display`` on the PicoCalc runs the menu on its framebuffer.
+
+    That MeshTerm gets the global options of the user, but not the request itself and not
+    the platform, which the emulator names. Its exit status is the exit status of the run.
+    """
+    result, calls = _own_display(
+        monkeypatch, tmp_path, "--platform", "picocalc-lyra", "--own-display", "--mock"
+    )
+    assert result.exit_code == 7, result.output
+    ((name, argv, kw),) = calls
+    assert name == "picocalc-lyra" and kw["framebuffer"] is True
+    assert argv == ["--mock"]
+
+
+def test_own_display_can_come_from_the_environment(monkeypatch, tmp_path) -> None:
+    """``MESHTERM_OWN_DISPLAY=1`` is the same request, for a user who wants it at each start."""
+    result, calls = _own_display(
+        monkeypatch, tmp_path, "--platform", "picocalc-lyra", env={"MESHTERM_OWN_DISPLAY": "1"}
+    )
+    assert result.exit_code == 7 and len(calls) == 1, result.output
+
+
+def test_own_display_is_for_the_menu_and_a_subcommand_ignores_it(monkeypatch, tmp_path) -> None:
+    """A subcommand prints into the terminal that started it, and takes no display."""
+    result, calls = _own_display(
+        monkeypatch, tmp_path, "--platform", "picocalc-lyra", "--own-display", "platform"
+    )
+    assert result.exit_code == 0 and calls == [], result.output
+    assert "picocalc-lyra" in result.output
+
+
+def test_own_display_on_another_machine_is_a_usage_error(monkeypatch, tmp_path) -> None:
+    """Only the PicoCalc has a console to draw in place of. Each other platform says so."""
+    result, calls = _own_display(monkeypatch, tmp_path, "--platform", "regular", "--own-display")
+    assert result.exit_code == 2 and calls == [], result.output
+    assert "only the PicoCalc" in result.output
+
+
 # --- the lane under the mouse --------------------------------------------------------------
 
 

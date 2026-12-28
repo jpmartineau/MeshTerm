@@ -31,6 +31,22 @@ version.
   The emulator on the desktop draws them too. Thank you to **Hao Liu** (@TheRealHaoLiu),
   who wrote it.
 
+- **A first step to full colour on the PicoCalc.** On the PicoCalc, the Linux console
+  draws MeshTerm. Thus MeshTerm has the 16 colours and the 512 characters of that console.
+  With the new `--own-display` option, MeshTerm draws the display itself, as it does on
+  the Cardputer Zero. The screen is the same screen of the PicoCalc, with the colours of
+  a desktop terminal and the font of the Cardputer Zero, which has more characters.
+  Start it on the PicoCalc itself with `meshterm --own-display`, or set
+  `MESHTERM_OWN_DISPLAY=1` to get it at each start. When MeshTerm ends, the console
+  comes back as it was. An SSH session has no display to draw on, so the option gives
+  an error there.
+
+  This is a first step, and it stays off unless you ask for it. Some things are not
+  done. The screen has 26 rows only, so the 6x8 choice of the **Console font**
+  preference has no effect there. The display does not go dark after five minutes.
+  And the display needs the font of the emulator, which `meshterm emulate --fetch-fonts`
+  downloads one time.
+
 ### Changed
 
 - **The Cardputer Zero paints its display faster.** MeshTerm draws that display itself,

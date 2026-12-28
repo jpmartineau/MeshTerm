@@ -32,7 +32,7 @@ from meshterm.core.config import Settings
 from meshterm.core.device_store import DeviceStore
 from meshterm.core.preferences import Preferences, by_group, get_spec
 from meshterm.persistence.repository import Repository
-from meshterm.platforms import PICOCALC_LYRA, REGULAR, set_platform
+from meshterm.platforms import PICOCALC_LYRA, REGULAR, in_full_colour, set_platform
 from meshterm.services import consolefont
 from meshterm.tools.preferences import PreferencesTool
 from meshterm.ui.theme import active_theme
@@ -71,12 +71,24 @@ def device(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
 
 
 def test_the_switch_applies_on_the_handhelds_own_console(device: _Recorder) -> None:
-    """The switch applies when all three conditions are true.
+    """The switch applies when all four conditions are true.
 
-    The conditions are: the platform is the PicoCalc, stdin is a Linux VT, and a ``setfont``
-    is available to run.
+    The conditions are: the platform is the PicoCalc, its console draws the display,
+    stdin is a Linux VT, and a ``setfont`` is available to run.
     """
     assert consolefont.applies() is True
+
+
+def test_a_display_that_meshterm_draws_has_no_console_font_to_change(device: _Recorder) -> None:
+    """Under ``--own-display``, the console draws nothing, so its font is left alone.
+
+    The platform is still the PicoCalc, and stdin is still its console. But MeshTerm
+    draws the display, in its own font. A ``setfont`` there changes the size of a
+    console that the user does not see, and nothing on the display.
+    """
+    set_platform(in_full_colour(PICOCALC_LYRA))
+    assert consolefont.applies() is False
+    assert consolefont.remember() is None and device.calls == []
 
 
 def test_a_desktop_never_touches_a_console_font(device: _Recorder) -> None:

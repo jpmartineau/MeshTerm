@@ -87,24 +87,29 @@ def _controlling_vt() -> str | None:
 def applies() -> bool:
     """Whether this session can change the console font at all.
 
-    There are three conditions. If one of them is false, MeshTerm does not change the
+    There are four conditions. If one of them is false, MeshTerm does not change the
     console, for a different reason each time:
 
     - The platform must be the PicoCalc, because it is the only platform whose fonts this
       module knows.
+    - The console must draw the display. When MeshTerm draws the display itself
+      (``--own-display``), the font of the console draws nothing that the user sees.
     - stdin must be the Linux VT whose font changes (the pty of an ssh session has no font
       of its own).
     - ``setfont`` must exist. On the handheld, this means the ``kbd`` package, which the
       font build must have already.
 
     Returns:
-        ``True`` when all three conditions are true. Otherwise ``False``, with one debug
+        ``True`` when all four conditions are true. Otherwise ``False``, with one debug
         line that names the condition that is false. The log is the place that explains a
         font that "did nothing".
     """
     platform = get_platform()
     if platform.name != "picocalc-lyra":
         get_logger().debug("console font: leaving it alone — platform is %s", platform.name)
+        return False
+    if platform.own_display:
+        get_logger().debug("console font: leaving it alone — MeshTerm draws the display")
         return False
     if _controlling_vt() is None:
         get_logger().debug("console font: leaving it alone — stdin is not a Linux VT")

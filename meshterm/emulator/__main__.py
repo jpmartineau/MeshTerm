@@ -2,15 +2,18 @@
 """``python -m meshterm.emulator``: run MeshTerm as it runs on a handheld.
 
     python -m meshterm.emulator DEVICE [--scale N] [MESHTERM ARGS...]
-    python -m meshterm.emulator --framebuffer [MESHTERM ARGS...]
+    python -m meshterm.emulator [DEVICE] --framebuffer [MESHTERM ARGS...]
 
 ``DEVICE`` (``cardputer-zero``, ``picocalc-lyra``) opens a window that shows the display of
 that handheld. This is the same as ``meshterm emulate DEVICE``, which is the command that
 the user runs. On the Cardputer Zero itself, the launcher names a framebuffer
 (``APPLAUNCH_LINUX_FBDEV_DEVICE``). There, the emulator draws to that framebuffer and reads
-the keyboard instead. ``--framebuffer`` asks for that behaviour on any machine. All the
-other arguments go to MeshTerm as on a command line: ``--mock`` for the simulated mesh, and
-``--ble``/``--port``/``--tcp`` for a companion. The emulator supplies ``--platform``.
+the keyboard instead. ``--framebuffer`` asks for that behaviour on any machine. With
+``picocalc-lyra`` as the ``DEVICE``, the framebuffer is the display of a PicoCalc, which
+MeshTerm takes from the Linux console of that handheld (``meshterm --own-display`` is
+the command that the user runs for it). All the other arguments go to MeshTerm as on a
+command line: ``--mock`` for the simulated mesh, and ``--ble``/``--port``/``--tcp`` for
+a companion. The emulator supplies ``--platform``.
 """
 
 from __future__ import annotations
@@ -31,8 +34,10 @@ def start(
     """Run MeshTerm in the emulator: the display of ``name`` in a window, or the real display.
 
     Args:
-        name: The id of the handheld to emulate in a window. It is ignored on the
-            framebuffer, because that framebuffer is the Cardputer Zero's own.
+        name: The id of the handheld to emulate in a window. On the framebuffer, it
+            says whose framebuffer that is: ``picocalc-lyra`` is the PicoCalc, and
+            each other value (also none) is the Cardputer Zero, whose launcher gives
+            no name.
         argv: The arguments of MeshTerm itself, passed on as a shell passes them.
         scale: The zoom of the window, in whole pixels.
         framebuffer: Draw to the framebuffer of the handheld (``True``) or to a window
@@ -46,17 +51,19 @@ def start(
     Raises:
         ValueError: ``name`` is missing, or it names no handheld that the emulator offers.
     """
-    from .devices import CARDPUTER_ZERO_DEVICE, device
+    from .devices import CARDPUTER_ZERO_DEVICE, PICOCALC_LYRA_PANEL, device
     from .framebuffer import FB_ENV
     from .run import run
 
     say = complain or (lambda line: print(f"meshterm emulate: {line}", file=sys.stderr))
     on_panel = bool(os.environ.get(FB_ENV)) if framebuffer is None else framebuffer
     if on_panel:
-        from .framebuffer import front_end as panel_front_end
+        from . import framebuffer as panel
 
-        emulated = CARDPUTER_ZERO_DEVICE
-        factory = panel_front_end
+        if name and name.strip().lower() == PICOCALC_LYRA_PANEL.id:
+            emulated, factory = PICOCALC_LYRA_PANEL, panel.picocalc_front_end
+        else:
+            emulated, factory = CARDPUTER_ZERO_DEVICE, panel.front_end
     else:
         if not name:
             raise ValueError("name the device to emulate - cardputer-zero or picocalc-lyra")

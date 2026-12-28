@@ -15,6 +15,7 @@ import pytest
 
 import meshterm.platforms as platforms_mod
 from meshterm.platforms import (
+    CARDPUTER_ZERO,
     PICOCALC_LYRA,
     REGULAR,
     get_platform,
@@ -236,3 +237,83 @@ def test_the_emoji_less_variant_still_drives_the_theme() -> None:
     assert glyph("📡") == "☼"  # the advert icon, in the compact form
     assert fold_text("café Montréal") == "café Montréal"  # no fold
     assert get_platform().readable_cols == 72
+
+
+# -- the handheld that MeshTerm draws in full colour ----------------------------------------
+
+
+def test_full_colour_moves_three_flags_and_nothing_else() -> None:
+    """The PicoCalc that MeshTerm draws itself is the PicoCalc, with the colours of the emulator.
+
+    A Linux console draws the PicoCalc with 16 colours and the glyphs of its font. When
+    MeshTerm draws the same display itself, those two limits are the limits of its
+    emulator, which are the values of the Cardputer Zero. Each other field is a fact of the
+    handheld and must stay: the grid, the header, the F-key lane, and the keyboard.
+    """
+    drawn = platforms_mod.in_full_colour(PICOCALC_LYRA)
+    changed = {
+        f.name
+        for f in dataclasses.fields(PICOCALC_LYRA)
+        if getattr(drawn, f.name) != getattr(PICOCALC_LYRA, f.name)
+    }
+    assert changed == {"truecolor", "font", "own_display"}
+    assert (drawn.truecolor, drawn.font, drawn.own_display) == (
+        CARDPUTER_ZERO.truecolor,
+        CARDPUTER_ZERO.font,
+        CARDPUTER_ZERO.own_display,
+    )
+    assert drawn.name == "picocalc-lyra" and drawn.readable_rows == 26
+
+
+def test_full_colour_leaves_alone_what_is_drawn_that_way_or_is_no_handheld() -> None:
+    """The Cardputer Zero is drawn in this way already, and the emulator draws no desktop."""
+    assert platforms_mod.in_full_colour(CARDPUTER_ZERO) is CARDPUTER_ZERO
+    assert platforms_mod.in_full_colour(REGULAR) is REGULAR
+    drawn = platforms_mod.in_full_colour(PICOCALC_LYRA)
+    assert platforms_mod.in_full_colour(drawn) is drawn
+
+
+def test_the_emulator_says_how_it_draws_and_resolve_follows(monkeypatch) -> None:
+    """A display in a window keeps the colours of the console, and the real display gets all.
+
+    Both are a display that MeshTerm draws itself. The window shows the PicoCalc as its
+    console draws it, so only ``own_display`` changes there. Under ``full_colour``, the
+    display is the handheld's own, with no console in the way. The context puts back what
+    it found, also when one is in the other.
+    """
+    monkeypatch.delenv("MESHTERM_PLATFORM", raising=False)
+    monkeypatch.setattr(platforms_mod, "_read_device_tree_model", lambda: None)
+    assert resolve("picocalc-lyra").platform is PICOCALC_LYRA
+    with platforms_mod.drawn_by_meshterm():
+        window = resolve("picocalc-lyra").platform
+        assert window.own_display and not window.truecolor and window.font == "picocalc-lyra"
+        with platforms_mod.drawn_by_meshterm(full_colour=True):
+            panel = resolve("picocalc-lyra").platform
+            assert panel == platforms_mod.in_full_colour(PICOCALC_LYRA)
+            assert resolve("cardputer-zero").platform is CARDPUTER_ZERO
+        assert not resolve("picocalc-lyra").platform.truecolor
+    assert resolve("picocalc-lyra").platform is PICOCALC_LYRA
+    assert not platforms_mod.drawing_itself()
+
+
+def test_the_full_colour_variant_drives_the_theme_of_the_emulator() -> None:
+    """The colour code reads the flags, so the variant gets the colours of the Cardputer Zero.
+
+    The theme is the truecolour one, a node name takes a hue of the spectrum and not one
+    of 16 slots, and the fold lets through a glyph that only the font of the emulator has.
+    """
+    from meshterm.ui import theme
+    from meshterm.ui.fontset import FONTS
+
+    only_emulator = next(
+        chr(code)
+        for code in sorted(FONTS["cardputer-zero"] - FONTS["picocalc-lyra"])
+        if chr(code).isalpha()
+    )
+    set_platform(PICOCALC_LYRA)
+    assert theme.active_theme() is theme.MESH_THEME_16
+    assert theme.fold_text(only_emulator) != only_emulator
+    set_platform(platforms_mod.in_full_colour(PICOCALC_LYRA))
+    assert theme.active_theme() is theme.MESH_THEME
+    assert theme.fold_text(only_emulator) == only_emulator
+    assert "#" in str(theme.name_style("Node", "a1b2c3"))

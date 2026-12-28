@@ -134,7 +134,9 @@ def run(
 
     The CLI resolves the platform of ``device`` as a platform that MeshTerm draws itself
     (:func:`~meshterm.platforms.drawn_by_meshterm`). Thus here the emulator draws the
-    console of a PicoCalc, not the terminal from which the emulator was started.
+    console of a PicoCalc, not the terminal from which the emulator was started. A
+    display that no console draws is drawn in full colour, also when the platform of
+    that name has the 16 colours of a console.
 
     Returns:
         The exit status of the CLI.
@@ -152,7 +154,8 @@ def run(
         end = front_end(terminal, lock, pipe.send_text)
         output = panel_output(terminal, lock, end.frame_ready, device.color_depth)
         try:
-            with create_app_session(input=pipe, output=output), platforms.drawn_by_meshterm():
+            drawn = platforms.drawn_by_meshterm(full_colour=not device.console)
+            with create_app_session(input=pipe, output=output), drawn:
                 # Standalone, as a shell runs it: the CLI reports its own errors. At the
                 # end, it raises SystemExit with the status.
                 cli.app(args=["--platform", device.id, *argv], windows_expand_args=False)

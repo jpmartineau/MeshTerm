@@ -40,6 +40,8 @@ from .core.selection import DeviceSelectionError
 from .persistence.logging import configure_logging, get_logger, level_from_name, log_path
 from .persistence.repository import Repository
 from .platforms import (
+    PICOCALC_LYRA,
+    Platform,
     Resolution,
     drawing_itself,
     get_platform,
@@ -217,6 +219,12 @@ def main_callback(
             "instead of auto-detecting it"
         ),
     ),
+    own_display: bool = typer.Option(
+        False,
+        "--own-display",
+        envvar="MESHTERM_OWN_DISPLAY",
+        help="On the PicoCalc: draw the display in full colour, in place of its Linux console",
+    ),
 ) -> None:
     """Build the application context, then go to the menu or to a subcommand.
 
@@ -239,6 +247,9 @@ def main_callback(
         quiet: Suppress console logging (logging to the file continues).
         platform: An explicit ``--platform`` override. Refer to
             :func:`meshterm.platforms.resolve`.
+        own_display: On the PicoCalc, run the menu on a display that MeshTerm draws
+            itself (refer to :func:`_menu_on_own_display`). A subcommand ignores it,
+            because a subcommand prints into the terminal that started it.
     """
     global _state, _platform_resolution
 
@@ -266,6 +277,12 @@ def main_callback(
 
         active = drawn_platform(active)
     set_platform(active)
+
+    if own_display and ctx.invoked_subcommand is None and not json_output:
+        # The MeshTerm that the emulator starts gets the same variable from the
+        # environment. It draws the display already, so the request is met there.
+        if not drawing_itself():
+            raise typer.Exit(_menu_on_own_display(ctx, active))
 
     named_radios = [
         flag
@@ -782,8 +799,9 @@ def specimen_command() -> None:
 
 #: Global options that the emulated MeshTerm must not inherit. The emulator names its own
 #: platform, it refuses a machine-readable face, and it answers ``--version`` before
-#: anything runs.
-_NOT_FORWARDED = {"platform", "json_output", "version", "help"}
+#: anything runs. ``--own-display`` is the request to start that MeshTerm, so the
+#: MeshTerm that it starts does not get it again.
+_NOT_FORWARDED = {"platform", "json_output", "version", "help", "own_display"}
 
 
 def _forwarded_globals(ctx: typer.Context) -> list[str]:
@@ -809,6 +827,43 @@ def _forwarded_globals(ctx: typer.Context) -> list[str]:
         else:
             out.extend([option, str(value)])
     return out
+
+
+def _menu_on_own_display(ctx: typer.Context, platform: Platform) -> int:
+    """Run the menu on the display of the PicoCalc, drawn by MeshTerm (``--own-display``).
+
+    On the PicoCalc, a Linux console draws MeshTerm, with the 16 colours and the 512
+    glyphs of that console. With this option, MeshTerm draws the display itself, as it
+    does on the Cardputer Zero: it takes the display and the keyboard from the console,
+    runs in its own emulator in full colour, and gives both back when it ends (refer to
+    :mod:`meshterm.emulator.console`). That MeshTerm is a second run in this process,
+    which gets each global option that the user gave, as under ``emulate``.
+
+    The option is a request, so a machine that cannot meet it gets an error and not a
+    menu in the console: another handheld, or a terminal that is not the console of
+    the PicoCalc (an SSH session).
+
+    Args:
+        ctx: The context of the root command, which has the global options.
+        platform: The platform that this run resolved.
+
+    Returns:
+        The exit status of the MeshTerm that ran on the display, or ``1`` if it could
+        not start.
+    """
+    if platform.name != PICOCALC_LYRA.name:
+        raise typer.BadParameter(
+            f"only the PicoCalc has a console to draw in place of (this is {platform.name})",
+            param_hint="--own-display",
+        )
+    from .emulator.__main__ import start
+
+    def complain(problem: str) -> None:
+        script.stderr_console().print(
+            f"meshterm: --own-display: {problem}", style="err", highlight=False
+        )
+
+    return start(platform.name, _forwarded_globals(ctx), framebuffer=True, complain=complain)
 
 
 @app.command(

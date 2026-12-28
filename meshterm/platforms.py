@@ -525,9 +525,12 @@ def resolve(flag: str | None = None) -> Resolution:
             variable) named an unknown platform.
     """
     found = _resolve(flag)
-    if _DRAWN_BY_MESHTERM and not found.platform.own_display:
-        return replace(found, platform=replace(found.platform, own_display=True))
-    return found
+    if not _DRAWN_BY_MESHTERM:
+        return found
+    platform = in_full_colour(found.platform) if _IN_FULL_COLOUR else found.platform
+    if not platform.own_display:
+        platform = replace(platform, own_display=True)
+    return found if platform is found.platform else replace(found, platform=platform)
 
 
 def _resolve(flag: str | None) -> Resolution:
@@ -553,9 +556,18 @@ def _resolve(flag: str | None) -> Resolution:
 #: (refer to :func:`drawn_by_meshterm`).
 _DRAWN_BY_MESHTERM = False
 
+#: True while that display is one that MeshTerm draws in full colour, and not as the
+#: console of the handheld draws it (refer to :func:`in_full_colour`).
+_IN_FULL_COLOUR = False
+
+#: The glyph inventory of the font that the emulator draws in
+#: (:data:`meshterm.ui.fontset.FONTS`). It has the name of the first handheld whose
+#: display MeshTerm drew itself.
+_EMULATOR_FONT = CARDPUTER_ZERO.font
+
 
 @contextmanager
-def drawn_by_meshterm() -> Iterator[None]:
+def drawn_by_meshterm(*, full_colour: bool = False) -> Iterator[None]:
     """Resolve each platform as a platform that MeshTerm draws itself, while the context lasts.
 
     The emulator shows a PicoCalc (Lyra) in a window. The platform is the platform of that
@@ -564,19 +576,54 @@ def drawn_by_meshterm() -> Iterator[None]:
     business of the emulated session (for example, a classic Windows console to leave, or a
     font to offer). This works only in the process. Nothing goes into the environment of a
     child process.
+
+    Args:
+        full_colour: MeshTerm draws the display in full colour, in the font of the
+            emulator (refer to :func:`in_full_colour`). ``False`` is for a window that
+            shows the display as the console of the handheld draws it.
     """
-    global _DRAWN_BY_MESHTERM
-    previous = _DRAWN_BY_MESHTERM
-    _DRAWN_BY_MESHTERM = True
+    global _DRAWN_BY_MESHTERM, _IN_FULL_COLOUR
+    previous = _DRAWN_BY_MESHTERM, _IN_FULL_COLOUR
+    _DRAWN_BY_MESHTERM, _IN_FULL_COLOUR = True, full_colour
     try:
         yield
     finally:
-        _DRAWN_BY_MESHTERM = previous
+        _DRAWN_BY_MESHTERM, _IN_FULL_COLOUR = previous
 
 
 def drawing_itself() -> bool:
     """Whether MeshTerm draws the display of this session itself, in its emulator."""
     return _DRAWN_BY_MESHTERM
+
+
+def in_full_colour(platform: Platform) -> Platform:
+    """The same handheld, when MeshTerm draws its display itself in full colour.
+
+    A handheld whose display a Linux console draws has the limits of that console: 16
+    colours, and the glyphs of the console font. The PicoCalc is such a handheld. When
+    MeshTerm draws the same display itself (:mod:`meshterm.emulator`), the limits are
+    those of its emulator: each 24-bit colour, and the font that the emulator draws in.
+    Thus three flags change: ``truecolor``, ``font``, and ``own_display``, which says
+    who draws. Each other value is a fact of the handheld, and it stays: the grid, the
+    header, the F-key lane, and the keyboard.
+
+    The colour code of MeshTerm reads these flags and never the name of a platform.
+    Thus this variant gets the theme, the node colours, and the path chips of the
+    Cardputer Zero with no other change.
+
+    Args:
+        platform: The resolved platform.
+
+    Returns:
+        ``platform`` itself if it has no font of its own (a desktop terminal, which
+        the emulator does not draw), or if it is drawn in this way already. If not,
+        a copy with the three flags set.
+    """
+    if not platform.font:
+        return platform
+    if platform.truecolor and platform.own_display and platform.font == _EMULATOR_FONT:
+        return platform
+    return replace(platform, truecolor=True, font=_EMULATOR_FONT, own_display=True)
 
 
 def with_emoji_tiles(platform: Platform) -> Platform:
@@ -626,6 +673,7 @@ __all__ = [
     "REGULAR",
     "PICOCALC_LYRA",
     "CARDPUTER_ZERO",
+    "in_full_colour",
     "with_emoji_tiles",
     "without_emoji",
     "PLATFORM",
