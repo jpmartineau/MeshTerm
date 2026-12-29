@@ -635,13 +635,13 @@ def test_the_warn_mark_follows_the_font_of_the_terminal(monkeypatch) -> None:
     from meshterm.ui import widgets
     from meshterm.ui.marks import NARROW_HASH_MARK, NARROW_HASH_MARK_NERD, TEXT_PRESENTATION
 
-    monkeypatch.setattr(widgets, "powerline_full", lambda: True)
+    monkeypatch.setattr(widgets, "has_nerd_glyph", lambda char: True)
     assert widgets.narrow_hash_mark() == NARROW_HASH_MARK_NERD
     assert widgets.narrow_hash_note(1) == f"({NARROW_HASH_MARK_NERD} 1 byte)"
 
     # Without that patch the mark carries the text selector: a font with no "warn" of its
     # own sends the terminal to the emoji font, and a coloured icon is wrong (JP).
-    monkeypatch.setattr(widgets, "powerline_full", lambda: False)
+    monkeypatch.setattr(widgets, "has_nerd_glyph", lambda char: False)
     plain = NARROW_HASH_MARK + TEXT_PRESENTATION
     assert widgets.narrow_hash_mark() == plain
     assert widgets.narrow_hash_note(1) == f"({plain} 1 byte)"
@@ -652,11 +652,13 @@ def test_the_warn_mark_follows_the_font_of_the_terminal(monkeypatch) -> None:
 
 
 def test_a_handheld_never_draws_the_nerd_font_mark() -> None:
-    """The console font of a handheld is the one this app installs, and it has no PUA.
+    """The font of a handheld is the one this app installs or draws, with no Nerd glyph.
 
-    Both handhelds report ``core`` powerline coverage, never ``full``, so the gate that
-    picks the Nerd glyph cannot open there. The font inventory test
-    (``tests/test_fontset.py``) is the second net under this one.
+    The font that the emulator draws has the two rounded caps of a path, so it reports
+    ``full`` powerline coverage. But ``full`` there says nothing about the other glyphs
+    of a Nerd Font patch. Thus the mark asks the inventory of the font for its own
+    glyph, and the gate that picks the Nerd glyph cannot open on a handheld. The font
+    inventory test (``tests/test_theme16.py``) is the second net under this one.
 
     The text selector that the mark carries never reaches the console either: the fold at
     the render boundary removes each zero-width character, so the font needs no glyph
@@ -668,11 +670,12 @@ def test_a_handheld_never_draws_the_nerd_font_mark() -> None:
     from meshterm.ui.theme import fold_text
     from meshterm.ui.widgets import narrow_hash_mark
 
-    for platform in platforms.ALL_PLATFORMS:
-        if not platform.font:
-            continue  # a terminal owns its own font, and the reader chooses it
+    handhelds = [platform for platform in platforms.ALL_PLATFORMS if platform.font]
+    # A terminal owns its own font, and the user chooses it. A handheld has one font for
+    # each way that its display is drawn.
+    for platform in [*handhelds, *(platforms.in_full_colour(each) for each in handhelds)]:
         platforms.set_platform(platform)
-        assert termfont.powerline_full() is False
+        assert termfont.has_nerd_glyph(NARROW_HASH_MARK_NERD) is False
         assert NARROW_HASH_MARK_NERD not in narrow_hash_mark()
         assert fold_text(narrow_hash_mark()) == NARROW_HASH_MARK
         assert TEXT_PRESENTATION not in fold_text(narrow_hash_mark())

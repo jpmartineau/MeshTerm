@@ -15,7 +15,7 @@ from prompt_toolkit.input.vt100_parser import Vt100Parser
 from prompt_toolkit.keys import Keys
 
 from meshterm.emulator import raster as raster_module
-from meshterm.emulator.font import CELL_H, CELL_W, MARKS, MISSING, build_font, load_bdf
+from meshterm.emulator.font import CAPS, CELL_H, CELL_W, MARKS, MISSING, build_font, load_bdf
 from meshterm.emulator.framebuffer import (
     CARDPUTER,
     PICOCALC,
@@ -505,6 +505,28 @@ def test_meshterm_marks_draw_over_the_base_and_gaps_show() -> None:
     assert font.glyph("一") == MISSING
 
 
+def test_the_rounded_caps_of_a_path_are_two_half_circles() -> None:
+    """The emulator draws the two caps of a path line, which the base font does not have.
+
+    Each cap fills the full height of the cell, so it and the fill of its chip are one
+    shape. Its flat side is at the chip. The two caps are mirror images. A bold face
+    does not smear them, because a smear changes the curve.
+    """
+    font = build_font({})
+    close, open_ = font.glyph("\ue0b4"), font.glyph("\ue0b6")
+    assert close == CAPS[0xE0B4] and open_ == CAPS[0xE0B6]
+    assert all(row & 0x80 for row in close)  # the flat side: the first pixel column
+    assert all(row & 0x04 for row in open_)  # the flat side: the last pixel column
+    last = CELL_W - 1
+    mirrored = bytes(
+        sum(0x80 >> (last - x) for x in range(CELL_W) if row & 0x80 >> x) for row in close
+    )
+    assert mirrored == open_
+    assert close[:6] == close[:5:-1]  # the top half and the bottom half are the same
+    assert close[5] == close[6] == 0xFC  # the middle rows fill the cell
+    assert font.glyph("\ue0b4", bold=True) == close and font.glyph("\ue0b6", bold=True) == open_
+
+
 def test_braille_draws_as_solid_tiles_with_no_gap() -> None:
     """Braille is pixels here, as on the PicoCalc.
 
@@ -896,7 +918,7 @@ def test_the_cardputer_inventory_is_what_the_host_draws() -> None:
     from meshterm.emulator.font import ALIASES, BRAILLE, font_dir, load_bdf
     from meshterm.ui.fontset import CARDPUTER_ZERO_CODEPOINTS
 
-    ours = set(MARKS) | set(ALIASES) | set(BRAILLE)
+    ours = set(MARKS) | set(CAPS) | set(ALIASES) | set(BRAILLE)
     assert ours <= CARDPUTER_ZERO_CODEPOINTS
     installed = font_dir() / "ter-u12n.bdf"
     if not installed.is_file():

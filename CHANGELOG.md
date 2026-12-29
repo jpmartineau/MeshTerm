@@ -64,6 +64,15 @@ version.
   of a frame, and the step that paints the pixels. So a change of screen has less delay.
   Each pixel is the same as before. The emulator on the desktop is faster in the same way.
 
+- **A path has rounded ends on the handhelds.** MeshTerm shows a path as a row of
+  coloured chips, one for each node. In a terminal with a Nerd Font, the first chip and
+  the last chip of a path have a rounded end. The font of the handhelds has no such
+  shape, so the ends were square there. Now MeshTerm draws the two rounded ends itself
+  on the Cardputer Zero and on the PicoCalc in full colour. The name of a sender and a
+  mention in a chat are chips too, so they get the same end. The console of the PicoCalc
+  keeps the square ends, because its font has no free place for a new shape. The
+  emulator on the desktop shows the rounded ends too.
+
 - **Esc acts at once on the Cardputer Zero.** Until now, a press of Esc had its effect
   half a second after you released the key. MeshTerm waited for more characters, because
   a terminal can send an arrow key as an Esc and then the rest. But where MeshTerm draws

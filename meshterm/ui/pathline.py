@@ -141,7 +141,10 @@ POWERLINE_THIN = "\ue0b1"
 #: The rounded caps (U+E0B6 opening, U+E0B4 closing) that finish the two outer ends of a
 #: path as a lozenge. They are in the *extended* block, which only a full Nerd Font patch
 #: has (:func:`~meshterm.ui.termfont.powerline_full`). A terminal that has only the core
-#: four glyphs makes these ends square, and does not show tofu.
+#: four glyphs makes these ends square, and does not show tofu. A handheld display that
+#: the emulator draws has the two caps, because the emulator draws them itself
+#: (:data:`meshterm.emulator.font.CAPS`). The console font of the PicoCalc does not have
+#: them, so its paths keep their square ends.
 POWERLINE_ROUND_OPEN = ""
 POWERLINE_ROUND_CLOSE = ""
 

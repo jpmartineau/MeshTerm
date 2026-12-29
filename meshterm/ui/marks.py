@@ -136,8 +136,8 @@ TEXT_PRESENTATION = "\ufe0e"
 #: the ``warn`` amber as any text mark does.
 #:
 #: It lives in the Private Use Area, so only a Nerd Font has it. Nothing else may use it:
-#: a terminal with the core powerline block alone, and each handheld (whose console font is
-#: ours, and which reports ``core``), keep :data:`NARROW_HASH_MARK`.
+#: a terminal with the core powerline block alone, and each handheld (whose font is ours,
+#: and has no such glyph), keep :data:`NARROW_HASH_MARK`.
 NARROW_HASH_MARK_NERD = ""
 
 #: What divides the **fields of one chip**: the padlock or the ``★`` before a name, and how

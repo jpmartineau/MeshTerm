@@ -478,6 +478,39 @@ def test_specimen_renders_clean_on_picocalc() -> None:
             assert ord(ch) in FONT_CODEPOINTS, f"line {i} char {ch!r} outside the font"
 
 
+def test_specimen_fits_each_handheld_display_with_its_chips(monkeypatch) -> None:
+    """No line of the specimen is wider than a handheld, with the chips that its font draws.
+
+    The suite draws paths as arrows (refer to ``conftest``), and a console wraps a line
+    that is too wide. Thus the test above cannot see a chip row that became too wide.
+    This test lets the font of each display decide, and it measures each line before a
+    console can wrap it. A display that the emulator draws has the rounded caps, so each
+    chip is one cell wider there than in the console of the PicoCalc.
+    """
+    from rich.text import Text
+
+    from meshterm.platforms import CARDPUTER_ZERO, in_full_colour
+    from meshterm.ui.pathline import POWERLINE_ROUND_CLOSE, POWERLINE_ROUND_OPEN, POWERLINE_SEP
+    from meshterm.ui.specimen import specimen_lines
+    from meshterm.ui.termfont import powerline_support
+
+    monkeypatch.delenv("MESHTERM_POWERLINE", raising=False)
+    for platform, rounded in (
+        (PICOCALC_LYRA, False),
+        (in_full_colour(PICOCALC_LYRA), True),
+        (CARDPUTER_ZERO, True),
+    ):
+        set_platform(platform)
+        powerline_support.cache_clear()
+        lines = [line for line in specimen_lines() if isinstance(line, Text)]
+        for line in lines:
+            assert line.cell_len <= platform.readable_cols, (platform.name, line.plain)
+        chips = next(line.plain for line in lines if line.plain.startswith("chips"))
+        assert POWERLINE_SEP in chips  # the row is chips on each of these displays
+        assert (POWERLINE_ROUND_OPEN in chips) is rounded
+        assert (POWERLINE_ROUND_CLOSE in chips) is rounded
+
+
 def test_every_wordmark_draws_one_cell_per_cell() -> None:
     """No mark has a byte that the terminal does not draw as a glyph.
 

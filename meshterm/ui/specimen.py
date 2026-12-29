@@ -143,17 +143,21 @@ def specimen_lines() -> list[RenderableType]:
     names.append("me", style="you")
     lines.append(names)
 
-    # The same names as chips, as the chat draws them. A sender label closes on the point,
-    # because a message goes on from its author. The mention at the end opens on the
-    # notch, because the node that it names is where the message goes, and it has no ``@``.
-    # The path line's own segment draws them, so this row is also a one-hop sample of the
+    # Names as chips, as the chat draws them. A sender label closes on the point, because
+    # a message goes on from its author. The mention at the end opens on the notch,
+    # because the node that it names is where the message goes, and it has no ``@``. The
+    # path line's own segment draws them, so this row is also a one-hop sample of the
     # route language: the hue in the fill, and black on grey for a node that nobody can
     # identify. Our own messages go under ``★ me``, the one chip with a white label, on
     # the fill of our hue.
+    #
+    # The row has one sender from the names above, and not each of them. Where the font
+    # has the rounded caps, each chip is one cell wider, and the row must fit the 53
+    # columns of a handheld.
     chips = Text("chips   ")
-    for name, key in _DEMO_NAMES[:2]:
-        chips.append_text(name_chip(name, key, role=ORIGIN))
-        chips.append(" ")
+    name, key = _DEMO_NAMES[0]
+    chips.append_text(name_chip(name, key, role=ORIGIN))
+    chips.append(" ")
     chips.append_text(self_chip("me", _DEMO_SELF_KEY, role=ORIGIN))
     chips.append(" ")
     chips.append_text(author_chip("·", None))

@@ -64,7 +64,7 @@ from .marks import (
     parse_hex,
 )
 from .pathline import SELF_GLYPH, PathHop, PathLine, path_line
-from .termfont import powerline_enabled, powerline_full
+from .termfont import has_nerd_glyph, powerline_enabled
 from .theme import glyph, mark_rgb, name_style, node_style, snr_style
 
 if TYPE_CHECKING:
@@ -847,12 +847,12 @@ def narrow_hash_mark() -> str:
     text presentation and not the colour emoji. A patched Nerd Font carries a filled
     warning triangle of its own, one cell wide, and a reader whose terminal has that patch
     should see it (JP, 2026-12-22). Thus the mark follows the font, as the rounded ends of
-    a path ribbon do (refer to :func:`~meshterm.ui.termfont.powerline_full`).
+    a path ribbon do (refer to :func:`~meshterm.ui.termfont.has_nerd_glyph`).
 
     A terminal with only the core powerline block, and each handheld, keep
-    :data:`~meshterm.ui.marks.NARROW_HASH_MARK`. The console font of a handheld is the one
-    this app installs, it has no Private Use Area, and it reports ``core``. So the Nerd
-    glyph can never reach it.
+    :data:`~meshterm.ui.marks.NARROW_HASH_MARK`. The font of a handheld is the one this
+    app installs or draws, and its inventory does not have the Nerd glyph. So the Nerd
+    glyph can never reach it, also where that font has the rounded ends of a path.
 
     That mark goes out with :data:`~meshterm.ui.marks.TEXT_PRESENTATION`, which asks the
     terminal to draw it as text and not as a colour emoji. A font that has no ``⚠`` of its
@@ -862,7 +862,7 @@ def narrow_hash_mark() -> str:
 
     The two marks are each one cell, so the lanes of a list measure the same either way.
     """
-    if powerline_full():
+    if has_nerd_glyph(NARROW_HASH_MARK_NERD):
         return NARROW_HASH_MARK_NERD
     return NARROW_HASH_MARK + TEXT_PRESENTATION
 

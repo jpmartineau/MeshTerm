@@ -42,11 +42,14 @@ There are five sources of truth, in the order of confidence:
 * **The font of a handheld.** Where the platform names a glyph contract
   (:attr:`~meshterm.platforms.Platform.font`), the render boundary folds each frame down
   to that font, in any terminal that started the app. Thus the inventory is the answer,
-  and a question to the terminal is a question to the wrong display. The panel of the
-  Cardputer is Terminus, which has the core chevrons. The 512-glyph console font of the
-  PicoCalc draws the two chevrons in two donor slots. Thus the paths are chips on both
-  handhelds. MeshTerm does not probe: :data:`~meshterm.ui.fontset.FONTS` already says
-  what each font can draw.
+  and a question to the terminal is a question to the wrong display. The emulator draws
+  the display of the Cardputer, and the display of the PicoCalc in full colour, in
+  Terminus. Terminus has the core chevrons, and the emulator adds the two rounded caps
+  (:data:`meshterm.emulator.font.CAPS`). Thus that font is ``full``, and a path has
+  rounded ends there. The 512-glyph console font of the PicoCalc draws the two chevrons
+  in two donor slots and has no cap. Thus it is ``core``, and a path keeps its square
+  ends there. The paths are chips on each of these displays. MeshTerm does not probe:
+  :data:`~meshterm.ui.fontset.FONTS` already says what each font can draw.
 * **The preference.** ``powerline`` (``auto``, ``full``, ``off``) is the decision of the
   user that stays from one session to the next. ``full`` and ``off`` stop the font probe
   below. This is necessary over SSH, where the font is on the far client. ``auto``
@@ -73,7 +76,9 @@ There are two levels of coverage. ``full`` is a Nerd Font patch: the triangles a
 extended block (rounded caps and slants). ``core`` is only U+E0B0–U+E0B3, which many
 stock coder fonts (Fira Code, JetBrains Mono, Source Code Pro) have natively. The path
 widget uses only the core triangle, so ``core`` is enough to switch it on. ``full`` is
-more than the widget needs, for more complex chrome. When MeshTerm cannot know the
+more than the widget needs, for more complex chrome. On a handheld, ``full`` says only
+that the font has the two rounded caps. For another glyph of the patch, a caller asks
+:func:`has_nerd_glyph`. When MeshTerm cannot know the
 answer, for example in an ssh session (the font is on the machine of the far client) or
 in an unrecognized terminal, the verdict is ``unknown``. Then callers must keep the
 plain-arrow rendering.
@@ -715,14 +720,37 @@ def powerline_enabled() -> bool:
 def powerline_full() -> bool:
     """Check if the extended block is also present: the rounded caps at U+E0B4 and later.
 
-    Only a Nerd Font patch has these glyphs. Thus this check is narrower than
-    :func:`powerline_enabled`. A stock coder font (Fira Code, JetBrains Mono) draws the
-    core triangles natively and no other glyph. A terminal that supplies the separators
-    from its own renderer promises only those four glyphs. Callers use this check for
-    chrome that must degrade. When it is true, :mod:`~meshterm.ui.pathline` rounds the
-    two outer ends of a path. When it is false, the module squares them off.
+    On a terminal, only a Nerd Font patch has these glyphs. Thus this check is narrower
+    than :func:`powerline_enabled`. A stock coder font (Fira Code, JetBrains Mono) draws
+    the core triangles natively and no other glyph. A terminal that supplies the
+    separators from its own renderer promises only those four glyphs. Callers use this
+    check for chrome that must degrade. When it is true, :mod:`~meshterm.ui.pathline`
+    rounds the two outer ends of a path. When it is false, the module squares them off.
+
+    On a handheld, the check is true where the font has the two caps, and it says
+    nothing more (refer to :func:`has_nerd_glyph`).
     """
     return powerline_support().level == FULL
+
+
+def has_nerd_glyph(char: str) -> bool:
+    """Check if the font draws ``char``, a glyph that only a Nerd Font patch has.
+
+    This check is for a glyph outside the powerline block, such as the filled warning
+    sign of :func:`~meshterm.ui.widgets.narrow_hash_mark`. MeshTerm cannot list the
+    glyphs of the font of a terminal. But the extended powerline block comes only from a
+    Nerd Font patch, and the patch has all its icons. Thus :func:`powerline_full`
+    answers on a terminal.
+
+    On a handheld, :func:`powerline_full` does not answer. The emulator draws the two
+    rounded caps itself (:data:`meshterm.emulator.font.CAPS`), so its font is ``full``
+    and it has no other glyph of the patch. But the inventory of a handheld lists each
+    glyph. Thus the inventory answers there, and the ``MESHTERM_POWERLINE`` override
+    does not change the answer.
+    """
+    if _HANDHELD_FONT is not None:
+        return ord(char) in _HANDHELD_FONT[1]
+    return powerline_full()
 
 
 #: The name and the glyph inventory of the active handheld, or ``None`` where a terminal

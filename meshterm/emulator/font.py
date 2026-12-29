@@ -11,6 +11,11 @@ build uses (:data:`MARKS`). Thus ``★``, ``❯``, ``⚿``, and the other marks 
 both handhelds. The braille is also the same (:data:`BRAILLE`): solid tiles, where
 Terminus draws the dots apart.
 
+The emulator also draws the two rounded caps of a path line (:data:`CAPS`), which
+Terminus does not have. Thus a path ends in a rounded cap on each display that the
+emulator draws. The console font of the PicoCalc has no slot for them, so its paths keep
+their square ends.
+
 Terminus has the SIL Open Font License. Thus it is never shipped in MeshTerm: the
 emulator reads it from a BDF file on the machine (:func:`find_font`). On the desktop,
 ``scripts/cardputer-zero/fetch-terminus.py`` puts the two 12-pixel BDF files, with their
@@ -105,6 +110,28 @@ MARKS: dict[int, bytes] = {
     0x26BF: _art([  # SQUARED KEY (drawn as a padlock): private channel
         "......", "......", ".####.", ".#..#.", "######", "######",
         "##..##", "##..##", "######", "######", "......", "......"]),
+}
+# fmt: on
+
+#: The two rounded caps that close the outer ends of a path line
+#: (:data:`~meshterm.ui.pathline.POWERLINE_ROUND_CLOSE` and
+#: :data:`~meshterm.ui.pathline.POWERLINE_ROUND_OPEN`). Terminus has the four chevrons of
+#: the core powerline block and no cap, because only a Nerd Font patch has the extended
+#: block. Thus the emulator draws the two caps itself. A cell is 6 by 12 pixels, so each
+#: cap is an exact half circle with a radius of 6 pixels. It fills the full height of the
+#: cell, as the chevrons of Terminus do, so a cap and the fill of its chip are one shape.
+#:
+#: These two glyphs are not in :data:`MARKS`, because the console font of the PicoCalc
+#: does not have them. That font has no free slot, and its path lines keep their square
+#: ends (JP, 2026-12-29).
+# fmt: off
+CAPS: dict[int, bytes] = {
+    0xE0B4: _art([  # the closing cap: the flat side is on the left, at the chip
+        "##....", "####..", "#####.", "#####.", "######", "######",
+        "######", "######", "#####.", "#####.", "####..", "##...."]),
+    0xE0B6: _art([  # the opening cap: the flat side is on the right, at the chip
+        "....##", "..####", ".#####", ".#####", "######", "######",
+        "######", "######", ".#####", ".#####", "..####", "....##"]),
 }
 # fmt: on
 
@@ -242,19 +269,23 @@ def build_font(
     bold: dict[int, bytes] | None = None,
     emoji: dict[str, bytes] | None = None,
 ) -> Font:
-    """A :class:`Font` from base glyph tables, with MeshTerm's marks and braille over both.
+    """A :class:`Font` from base glyph tables, with MeshTerm's own glyphs over both.
+
+    The own glyphs are the marks, the rounded caps, and the braille.
 
     If the bold face is missing, the font uses the regular face, made bold by a one-pixel
     smear. The braille is not smeared. Braille is pixels, not letters, so bold has no
     weight to add to it. On braille, the smear only closes the seam between the two
-    columns of a cell.
+    columns of a cell. The caps are not smeared for the same reason: a cap is the end of
+    a fill, and a smear changes its curve.
     """
-    regular = {**regular, **MARKS, **BRAILLE}
+    regular = {**regular, **MARKS, **CAPS, **BRAILLE}
     if bold is None:
         bold = {code: bytes(row | row >> 1 for row in rows) for code, rows in regular.items()}
+        bold.update(CAPS)
         bold.update(BRAILLE)
     else:
-        bold = {**bold, **MARKS, **BRAILLE}
+        bold = {**bold, **MARKS, **CAPS, **BRAILLE}
     return Font(regular=regular, bold=bold, emoji=emoji or {})
 
 

@@ -15,7 +15,13 @@ from pathlib import Path
 
 import pytest
 
-from meshterm.platforms import CARDPUTER_ZERO, PICOCALC_LYRA, REGULAR, set_platform
+from meshterm.platforms import (
+    CARDPUTER_ZERO,
+    PICOCALC_LYRA,
+    REGULAR,
+    in_full_colour,
+    set_platform,
+)
 from meshterm.ui.fontset import CARDPUTER_ZERO_CODEPOINTS, FONT_CODEPOINTS
 from meshterm.ui.termfont import (
     CORE,
@@ -32,9 +38,12 @@ from meshterm.ui.termfont import (
     _vscode_face,
     _windows_terminal_face,
     detect_terminal_font,
+    has_nerd_glyph,
     installed_recommended,
     match_recommended,
     normalize_face,
+    powerline_enabled,
+    powerline_full,
     powerline_support,
     primary_family,
 )
@@ -230,9 +239,11 @@ def test_powerline_support_the_env_beats_the_preference_and_a_handheld_beats_bot
     assert (env.level, env.source) == (NONE, "env")
     core = _powerline_support({"MESHTERM_POWERLINE": "core"}, preference="off")
     assert (core.level, core.source) == (CORE, "env")
-    panel = ("cardputer-zero", CARDPUTER_ZERO_CODEPOINTS)
-    handheld = _powerline_support({}, handheld=panel, preference="off")
-    assert (handheld.level, handheld.source) == (CORE, "platform:cardputer-zero")
+    drawn = ("cardputer-zero", CARDPUTER_ZERO_CODEPOINTS)
+    handheld = _powerline_support({}, handheld=drawn, preference="off")
+    assert (handheld.level, handheld.source) == (FULL, "platform:cardputer-zero")
+    console = _powerline_support({}, handheld=("picocalc-lyra", FONT_CODEPOINTS), preference="full")
+    assert (console.level, console.source) == (CORE, "platform:picocalc-lyra")
 
 
 def test_powerline_support_reads_the_installed_preference(
@@ -298,20 +309,20 @@ def test_powerline_support_kitty_ssh_and_unknown() -> None:
 def test_powerline_support_a_handheld_answers_from_its_own_font() -> None:
     """The font of a handheld draws the screen, so its inventory answers and no terminal does.
 
-    The Terminus of the Cardputer and the console font of the PicoCalc both have the core
-    chevrons and no rounded caps. A font without the chevrons gives ``none``, also when
-    kitty started the app. The override still wins over the font, as it wins over each
-    probe.
+    The font that the emulator draws has the core chevrons and the two rounded caps, so
+    it gives ``full``. The console font of the PicoCalc has the chevrons and no cap, so
+    it gives ``core``. A font without the chevrons gives ``none``, also when kitty
+    started the app. The override still wins over the font, as it wins over each probe.
     """
     kitty = {"TERM": "xterm-kitty"}  # a terminal that gives core in all other cases
     cardputer = _powerline_support(kitty, handheld=("cardputer-zero", CARDPUTER_ZERO_CODEPOINTS))
-    assert (cardputer.level, cardputer.source) == (CORE, "platform:cardputer-zero")
+    assert (cardputer.level, cardputer.source) == (FULL, "platform:cardputer-zero")
     picocalc = _powerline_support(kitty, handheld=("picocalc-lyra", FONT_CODEPOINTS))
     assert (picocalc.level, picocalc.source) == (CORE, "platform:picocalc-lyra")
     bare = _powerline_support(kitty, handheld=("bare", frozenset(range(0x20, 0x7F))))
     assert (bare.level, bare.source) == (NONE, "platform:bare")
-    capped = CARDPUTER_ZERO_CODEPOINTS | {0xE0B4, 0xE0B6}
-    assert _powerline_support({}, handheld=("capped", capped)).level == FULL
+    uncapped = CARDPUTER_ZERO_CODEPOINTS - {0xE0B4, 0xE0B6}
+    assert _powerline_support({}, handheld=("uncapped", uncapped)).level == CORE
     pinned = {"MESHTERM_POWERLINE": "0"}
     assert _powerline_support(pinned, handheld=("cardputer-zero", CARDPUTER_ZERO_CODEPOINTS)) == (
         _powerline_support(pinned)
@@ -330,6 +341,48 @@ def test_powerline_support_follows_a_platform_switch(monkeypatch: pytest.MonkeyP
     assert powerline_support().source == "platform:picocalc-lyra"
     set_platform(REGULAR)
     assert powerline_support().source == "renderer:kitty"
+
+
+def test_a_path_has_rounded_ends_where_the_emulator_draws_the_display(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The emulator draws the two rounded caps itself. The console of the PicoCalc has none.
+
+    The PicoCalc is two displays under one name. In full colour, the emulator draws it in
+    the font of the Cardputer, and a path ends in a rounded cap. In its Linux console,
+    the font is full at 512 glyphs, and a path keeps its square ends (JP, 2026-12-29).
+    """
+    monkeypatch.delenv("MESHTERM_POWERLINE", raising=False)
+    set_platform(CARDPUTER_ZERO)
+    assert powerline_full() is True
+    set_platform(in_full_colour(PICOCALC_LYRA))
+    assert powerline_full() is True
+    assert powerline_support().source == "platform:picocalc-lyra"
+    set_platform(PICOCALC_LYRA)
+    assert powerline_full() is False and powerline_enabled() is True
+
+
+def test_a_nerd_glyph_on_a_handheld_is_a_question_for_its_inventory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``full`` on a handheld is the two caps only, so another glyph asks the inventory.
+
+    On a terminal, ``full`` is a Nerd Font patch, and the patch has all its icons. The
+    font of the emulator is ``full`` because the emulator draws the two caps, and it has
+    no other glyph of the patch. The override does not add a glyph to a font.
+    """
+    warning = "\uf071"  # nf-fa-warning: a glyph that only the patch has
+    monkeypatch.setenv("MESHTERM_POWERLINE", "full")
+    set_platform(REGULAR)
+    assert has_nerd_glyph(warning) is True
+    for handheld in (CARDPUTER_ZERO, in_full_colour(PICOCALC_LYRA), PICOCALC_LYRA):
+        set_platform(handheld)
+        assert has_nerd_glyph(warning) is False
+    set_platform(CARDPUTER_ZERO)
+    assert has_nerd_glyph("\ue0b4") is True  # a glyph that the inventory does have
+    monkeypatch.setenv("MESHTERM_POWERLINE", "0")
+    set_platform(REGULAR)
+    assert has_nerd_glyph(warning) is False
 
 
 def test_installed_recommended_never_raises() -> None:

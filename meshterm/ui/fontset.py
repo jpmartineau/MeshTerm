@@ -76,10 +76,13 @@ def in_font(char: str) -> bool:
 #: (:mod:`meshterm.emulator.font`): the 12-pixel face of Terminus 4.49 with all its 1,356
 #: glyphs, with the marks of MeshTerm drawn over it, and ``⋯`` as an alias of the
 #: ellipsis, as on the PicoCalc. There is no 512-glyph limit here, so braille, the
-#: powerline chevrons, and accented Latin are all present. The table comes from
-#: ``ter-u12n.bdf`` plus the ``MARKS`` and ``ALIASES`` of the host. If either of them
-#: changes, this table must change in the same commit. ``tests/test_emulator.py`` checks
-#: the marks, and it checks the font itself where the font is installed.
+#: powerline chevrons, and accented Latin are all present. The two rounded caps of a
+#: path line (U+E0B4, U+E0B6) are also present, because the emulator draws them itself
+#: (JP, 2026-12-29). Thus a path has rounded ends where the emulator draws the display,
+#: which includes the PicoCalc in full colour. The table comes from ``ter-u12n.bdf`` plus
+#: the ``MARKS``, the ``CAPS``, and the ``ALIASES`` of the host. If one of them changes,
+#: this table must change in the same commit. ``tests/test_emulator.py`` checks the
+#: marks and the caps, and it checks the font itself where the font is installed.
 # fmt: off
 CARDPUTER_RANGES: tuple[tuple[int, int], ...] = (
     (0x0020, 0x007E), (0x00A0, 0x017F), (0x0186, 0x0186), (0x018E, 0x0190),
@@ -120,8 +123,8 @@ CARDPUTER_RANGES: tuple[tuple[int, int], ...] = (
     (0x2642, 0x2642), (0x2660, 0x2660), (0x2663, 0x2663), (0x2665, 0x2666),
     (0x266A, 0x266B), (0x2699, 0x2699), (0x26A0, 0x26A0), (0x26BF, 0x26BF),
     (0x2713, 0x2714), (0x2717, 0x2718), (0x276F, 0x276F), (0x27E8, 0x27EB),
-    (0x2800, 0x28FF), (0x2E2C, 0x2E2C), (0xE0A0, 0xE0A2), (0xE0B0, 0xE0B3),
-    (0xF6BE, 0xF6BE), (0xFFFD, 0xFFFD),
+    (0x2800, 0x28FF), (0x2E2C, 0x2E2C), (0xE0A0, 0xE0A2), (0xE0B0, 0xE0B4),
+    (0xE0B6, 0xE0B6), (0xF6BE, 0xF6BE), (0xFFFD, 0xFFFD),
 )
 # fmt: on
 

@@ -946,6 +946,7 @@ the handheld. MeshTerm draws it itself by default.
 | Colours | all of them, as on a desktop | 16 |
 | Characters | the Terminus font, and emoji as small pictures | the 512 glyphs of the console font, and no emoji |
 | Rows | 26 | 26, or 40 with the 6×8 console font |
+| The two ends of a path | rounded | square |
 | Esc | acts when you release the key | acts after a short wait |
 | After five minutes with no key press | nothing changes: the display stays on | the display keeps its last picture, and shows nothing new |
 | It needs | the display font | nothing more |
