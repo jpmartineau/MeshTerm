@@ -576,7 +576,6 @@ def _reader(path, typed: list[str]):
     device._handheld = framebuffer.CARDPUTER
     device._keyboard = str(path)
     device._closing = False
-    device._dark = False
     device._type = typed.append
     return device
 

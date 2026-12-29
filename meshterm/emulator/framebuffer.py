@@ -61,10 +61,13 @@ these facts on the handheld, 2026-12-28:
   Shift+F1…F5 arrive as F6…F10, Shift+↑ and Shift+↓ as PgUp and PgDn, Shift+Tab as Home,
   and Shift+Del as End. It sends the release of Shift first each time. Thus these keys
   arrive with no Shift, and that is correct: the chord is the name of the key.
-* The console makes the display dark after five minutes with no key press, and a console
-  that MeshTerm asked to stand back does not. Thus MeshTerm does it itself, after the same
-  time (:meth:`Device._sleep`). The request that the console makes (``FBIOBLANK``) sends
-  nothing to this display, so MeshTerm paints a black frame first.
+* The display stays on while MeshTerm draws it (JP, 2026-12-29). A console that MeshTerm
+  asked to stand back does not blank the display, and MeshTerm does not either. A dark
+  display saves no power on this handheld, because only root can switch the light of
+  the display, and it hides a message that arrives. The console is no example to follow
+  here. When it blanks, after five minutes with no key press, it sends nothing to this
+  display. So the display keeps its last picture, and shows nothing new until a key
+  press (measured on the handheld, 2026-12-29).
 """
 
 from __future__ import annotations
@@ -74,7 +77,6 @@ import mmap
 import os
 import struct
 import threading
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,11 +88,6 @@ from .keys import Key, encode
 from .raster import Raster, rgb565
 from .run import DEFAULT_BG, DEFAULT_FG
 from .vt import Terminal
-
-try:
-    import fcntl
-except ImportError:  # not Linux. No handheld display is there to sleep.
-    fcntl = None  # type: ignore[assignment]
 
 if TYPE_CHECKING:
     from .console import Console
@@ -107,14 +104,6 @@ PICOCALC_FB = "/dev/fb0"
 #: The longest wait for the thread that draws to end, when a console waits for the
 #: display. A frame is some milliseconds, so the wait is short in practice.
 _DRAW_END_S = 1.0
-
-#: ``FBIOBLANK`` (linux/fb.h): the request that puts a display to sleep or wakes it. A
-#: Linux console makes the same request when it blanks its display.
-_FBIOBLANK = 0x4611
-#: The two arguments of that request that MeshTerm uses: the display on, and the display
-#: with its power off.
-_FB_BLANK_UNBLANK = 0
-_FB_BLANK_POWERDOWN = 4
 
 #: ``struct input_event``: timeval, then type, code, and value. The two longs of the
 #: timeval have the size of the machine, so the record is 24 bytes on the Cardputer Zero
@@ -287,31 +276,8 @@ class Pixels(Protocol):
     def write(self, pixels: bytes | bytearray, row_bytes: int, first: int, last: int) -> None:
         """Write pixel rows ``first`` to ``last`` (exclusive) of a ``row_bytes``-wide image."""
 
-    def power(self, on: bool) -> bool:
-        """Ask the driver to wake the display (``True``) or to put it to sleep.
-
-        Returns:
-            Whether the driver did it.
-        """
-
     def close(self) -> None:
         """Let the framebuffer go."""
-
-
-def _set_power(fd: int, on: bool) -> bool:
-    """Ask the driver of the framebuffer ``fd`` for a display that is on, or that sleeps.
-
-    Returns:
-        Whether the driver did it. A driver that cannot gives an error, and so does a
-        machine that is not Linux.
-    """
-    if fcntl is None:
-        return False
-    try:
-        fcntl.ioctl(fd, _FBIOBLANK, _FB_BLANK_UNBLANK if on else _FB_BLANK_POWERDOWN)
-    except OSError:
-        return False
-    return True
 
 
 def _sysfs(path: str, name: str) -> str | None:
@@ -363,10 +329,6 @@ class Framebuffer:
         for y in range(first, min(last, self.height)):
             start = y * self.stride
             self._map[start : start + row_bytes] = view[y * row_bytes : (y + 1) * row_bytes]
-
-    def power(self, on: bool) -> bool:
-        """Ask the driver to wake the display (``True``) or to put it to sleep."""
-        return _set_power(self._fd, on)
 
     def close(self) -> None:
         """Unmap and close the framebuffer."""
@@ -424,10 +386,6 @@ class WrittenFramebuffer:
             # An unbuffered file can take less than it was given. Continue with the rest.
             data = data[self._file.write(data) or len(data) :]
 
-    def power(self, on: bool) -> bool:
-        """Ask the driver to wake the display (``True``) or to put it to sleep."""
-        return _set_power(self._file.fileno(), on)
-
     def close(self) -> None:
         """Close the framebuffer."""
         self._file.close()
@@ -479,7 +437,6 @@ class Device:
         keyboard: str | int,
         handheld: Handheld = CARDPUTER,
         console: Console | None = None,
-        blank_after: float | None = None,
     ) -> None:
         """Open the framebuffer, then start two threads: one draws, one reads the keyboard.
 
@@ -495,9 +452,6 @@ class Device:
             console: The Linux console that draws this display when MeshTerm does
                 not, if there is one. The device takes the display from it here,
                 and gives it back in :meth:`close`.
-            blank_after: The seconds with no key press after which the display goes
-                dark, as the console of the handheld makes it dark. ``None`` is for a
-                display that something else makes dark, or that stays on.
         """
         self._lock = lock
         self._type = type_text
@@ -519,9 +473,6 @@ class Device:
         self._keyboard = keyboard
         self._ready = threading.Event()
         self._closing = False
-        self._blank_after = blank_after
-        self._last_key = time.monotonic()
-        self._dark = False
         # The grid does not fill the display. A thin margin stays around it, and no row
         # of the grid ever draws there. Thus the first frame goes out whole. If it did
         # not, the margin kept what was on the display before MeshTerm: a line of the
@@ -549,58 +500,12 @@ class Device:
 
     def _draw(self) -> None:
         while not self._closing:
-            self._ready.wait(self._until_dark())
+            self._ready.wait()
             self._ready.clear()
             if self._closing:
                 break
-            self._turn()
-        if self._dark:
-            # The console gets a display that is on. A display that sleeps shows
-            # nothing of what the console draws on it.
-            self._fb.power(True)
+            self._paint()
         self._fb.close()
-
-    def _until_dark(self) -> float | None:
-        """The seconds until the display must go dark, or ``None`` if nothing is due."""
-        if self._blank_after is None or self._dark:
-            return None
-        return max(0.0, self._blank_after - (time.monotonic() - self._last_key))
-
-    def _turn(self) -> None:
-        """Do what the display needs now: go dark, wake, or paint a frame.
-
-        While the display is dark, a frame is not painted. The terminal keeps the rows
-        that changed, and the frame that follows the next key press has all of them.
-        """
-        if self._blank_after is not None:
-            if time.monotonic() - self._last_key >= self._blank_after:
-                if not self._dark:
-                    self._sleep()
-                return
-            if self._dark:
-                self._wake()
-        self._paint()
-
-    def _sleep(self) -> None:
-        """Make the display dark: nobody pressed a key for the time of the console.
-
-        A console of the PicoCalc blanks its display after five minutes. In graphics
-        mode it does not, so MeshTerm does. The black frame goes out first, because the
-        request to sleep sends nothing to the display of the PicoCalc: the display then
-        kept the last frame, at full light (measured on the handheld, 2026-12-28). With
-        the black frame, a driver that does nothing still gives a dark display. The
-        light of the display stays on, because only root can switch it.
-        """
-        raster = self._raster
-        self._fb.write(bytes(len(raster.pixels)), raster.stride, 0, raster.height)
-        self._fb.power(False)
-        self._dark = True
-
-    def _wake(self) -> None:
-        """Put the display on again. The frame that follows goes out whole."""
-        self._fb.power(True)
-        self._dark = False
-        self._whole = True
 
     def _paint(self) -> None:
         """Send the rows that changed to the display (all the rows, for the first frame).
@@ -648,11 +553,6 @@ class Device:
                 _, _, kind, code, value = _EVENT.unpack(data)
                 if kind != _EV_KEY:
                     continue
-                self._last_key = time.monotonic()
-                if self._dark:
-                    # The key press that wakes the display also goes to the TUI, as
-                    # it does on the console of the handheld.
-                    self._ready.set()
                 if code == _ESC:
                     # Down and its repeats are one hold. A tap is typed when it comes up.
                     if value:
@@ -735,7 +635,6 @@ def picocalc_front_end():
             keyboard=taken.keyboard,
             handheld=PICOCALC,
             console=taken,
-            blank_after=console.blank_interval(),
         )
 
     return build

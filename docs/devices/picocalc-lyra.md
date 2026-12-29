@@ -947,7 +947,7 @@ the handheld. MeshTerm draws it itself by default.
 | Characters | the Terminus font, and emoji as small pictures | the 512 glyphs of the console font, and no emoji |
 | Rows | 26 | 26, or 40 with the 6×8 console font |
 | Esc | acts when you release the key | acts after a short wait |
-| After five minutes with no key press | the display goes dark | the display keeps its last picture, and shows nothing new |
+| After five minutes with no key press | nothing changes: the display stays on | the display keeps its last picture, and shows nothing new |
 | It needs | the display font | nothing more |
 
 When you start `meshterm` at the keyboard of the PicoCalc, MeshTerm takes the display and
@@ -986,10 +986,9 @@ one from *Preferences → Display → Console font*. The page shows this row onl
 console draws MeshTerm. When you select a font, MeshTerm shows it at once, so you can see
 the result before you keep the choice.
 
-**The display goes dark** after five minutes with no key press. Press a key to wake it.
-MeshTerm also gets that key press. The light of the display stays on, because MeshTerm
-cannot switch it. The console stops after the same five minutes, but it does not go dark:
-the display keeps its last picture, and shows nothing new until you press a key.
+**The display stays on.** MeshTerm does not make the display dark, so you always see a new
+message when it arrives. The console is different. After five minutes with no key press,
+it stops: the display keeps its last picture, and shows nothing new until you press a key.
 
 **Emoji.** The display font has no emoji. With a file of emoji pictures, MeshTerm draws an
 emoji as a small picture: in a node name, in a message, and in its own icons. MeshTerm does

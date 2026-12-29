@@ -780,21 +780,13 @@ class _Recorded:
     def __init__(self) -> None:
         self.bands: list[tuple[int, int]] = []
         self.images: list[object] = []
-        #: The bands and the changes of power, in the order in which they came.
-        self.log: list[object] = []
-        self.closed = False
 
     def write(self, pixels, row_bytes: int, first: int, last: int) -> None:
         self.bands.append((first, last))
         self.images.append(pixels)
-        self.log.append((first, last))
-
-    def power(self, on: bool) -> bool:
-        self.log.append("on" if on else "off")
-        return True
 
     def close(self) -> None:
-        self.closed = True
+        pass
 
 
 def test_the_first_frame_goes_out_whole_and_the_next_ones_in_bands() -> None:
@@ -823,126 +815,6 @@ def test_the_first_frame_goes_out_whole_and_the_next_ones_in_bands() -> None:
     device._paint()
     assert shown.bands == [(0, 320), (4 + 2 * CELL_H, 4 + 3 * CELL_H)]
     assert all(image is device._raster.pixels for image in shown.images)
-
-
-def _sleepy(monkeypatch, *, idle: float) -> tuple[Device, _Recorded, Terminal, list[float]]:
-    """A PicoCalc that goes dark after 300 s, with ``idle`` seconds since its last key press."""
-    from meshterm.emulator import framebuffer
-
-    now = [1000.0]
-    monkeypatch.setattr(framebuffer.time, "monotonic", lambda: now[0])
-    term = Terminal(53, 26)
-    device = object.__new__(Device)
-    device._lock = threading.Lock()
-    device._raster = Raster(term, build_font({0x41: _A}), pack=rgb565, width=320, height=320)
-    device._fb = shown = _Recorded()
-    device._whole = False
-    device._blank_after = 300.0
-    device._last_key = now[0] - idle
-    device._dark = False
-    device._ready = threading.Event()
-    return device, shown, term, now
-
-
-def test_the_display_goes_dark_after_the_time_of_the_console_and_a_key_wakes_it(
-    monkeypatch,
-) -> None:
-    """With no key press for the time of the console, the display goes dark.
-
-    The black frame goes out before the request to sleep. On the PicoCalc, that request
-    sends nothing to the display, so without the black frame the display kept its last
-    picture. While the display is dark, no frame goes out. The first frame after a key
-    press is the whole display, because the black frame is on it.
-    """
-    device, shown, term, now = _sleepy(monkeypatch, idle=299.0)
-    term.feed("A")
-    device._turn()
-    assert not device._dark and "off" not in shown.log  # one second too early
-    del shown.log[:], shown.images[:]
-
-    now[0] += 1.0
-    device._turn()
-    assert device._dark
-    assert shown.log == [(0, 320), "off"]
-    assert not any(shown.images[0]) and len(shown.images[0]) == len(device._raster.pixels)
-
-    term.feed("\x1b[3;1HA")  # a frame of the idle tick, while the display is dark
-    device._turn()
-    assert shown.log == [(0, 320), "off"]
-
-    device._last_key = now[0]  # a key press
-    device._turn()
-    assert not device._dark
-    assert shown.log == [(0, 320), "off", "on", (0, 320)]
-    assert shown.images[-1] is device._raster.pixels
-
-
-def test_the_wait_for_a_frame_ends_when_the_display_must_go_dark(monkeypatch) -> None:
-    """The thread that draws waits for a frame, but not past the moment of the dark display."""
-    device, _, _, now = _sleepy(monkeypatch, idle=120.0)
-    assert device._until_dark() == 180.0
-    now[0] += 500.0
-    assert device._until_dark() == 0.0
-    device._dark = True
-    assert device._until_dark() is None  # dark already: only a key press is news
-    device._dark, device._blank_after = False, None
-    assert device._until_dark() is None  # the Cardputer Zero: its launcher has the display
-
-
-def test_a_key_press_wakes_a_dark_display_and_is_typed(monkeypatch, tmp_path) -> None:
-    """The key press that wakes the display also goes to the TUI, as on the console."""
-    import struct
-
-    device, _, _, now = _sleepy(monkeypatch, idle=900.0)
-    device._dark = True
-    record = struct.Struct("llHHi")
-    keyboard = tmp_path / "event0"
-    keyboard.write_bytes(record.pack(0, 0, 1, 30, 1) + record.pack(0, 0, 1, 30, 0))
-    typed: list[str] = []
-    device._closing = False
-    device._handheld = PICOCALC
-    device._keyboard = str(keyboard)
-    device._type = typed.append
-    device._read_keys()
-    assert typed == ["a"]
-    assert device._ready.is_set() and device._last_key == now[0]
-
-
-def test_a_dark_display_is_woken_before_the_device_lets_it_go(monkeypatch) -> None:
-    """The console gets a display that is on, also when MeshTerm ends while it is dark."""
-    device, shown, _, _ = _sleepy(monkeypatch, idle=900.0)
-    device._dark = True
-    device._closing = True
-    device._draw()
-    assert shown.log == ["on"] and shown.closed
-
-
-def test_the_request_to_sleep_is_the_one_that_a_console_makes(monkeypatch, tmp_path) -> None:
-    """``FBIOBLANK`` with power down, and with unblank to wake. A refusal is an answer."""
-    import types
-
-    from meshterm.emulator import framebuffer
-
-    asked: list[tuple[int, int]] = []
-
-    def ioctl(fd: int, request: int, arg: int) -> int:
-        asked.append((request, arg))
-        if len(asked) == 3:
-            raise OSError(22, "Invalid argument")
-        return 0
-
-    monkeypatch.setattr(framebuffer, "fcntl", types.SimpleNamespace(ioctl=ioctl))
-    path = tmp_path / "fb0"
-    path.write_bytes(bytes(32))
-    fb = WrittenFramebuffer(str(path), width=4, height=4)
-    try:
-        assert fb.power(False) and fb.power(True)
-        assert asked == [(0x4611, 4), (0x4611, 0)]
-        assert fb.power(False) is False  # a driver that cannot
-        monkeypatch.setattr(framebuffer, "fcntl", None)
-        assert fb.power(False) is False  # a machine that is not Linux
-    finally:
-        fb.close()
 
 
 # --- the keyboard reader --------------------------------------------------------------

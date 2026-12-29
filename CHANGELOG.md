@@ -49,9 +49,9 @@ version.
   The console is still there. Set the new **Full colour** preference to off to keep it,
   or start MeshTerm with `--no-own-display` for one run. One thing is only in the console:
   its 6x8 font and the 40 rows of that font. In full colour, the screen has 26 rows. When
-  MeshTerm ends, in any way, the console comes back as it was. The display goes dark after
-  five minutes with no key press, and a key press wakes it. In the console, the display
-  stops after the same time, but it keeps its last picture.
+  MeshTerm ends, in any way, the console comes back as it was. The display stays on, so
+  you always see a new message when it arrives. In the console, the display stops after
+  five minutes with no key press: it keeps its last picture until you press a key.
 
   The emulator on the desktop shows the PicoCalc in full colour too.
   `meshterm emulate picocalc-lyra --console` shows it as the console draws it. The

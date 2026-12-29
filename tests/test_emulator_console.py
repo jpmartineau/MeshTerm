@@ -74,10 +74,9 @@ def machine(tmp_path, monkeypatch):
     watchdogs: list[_Watchdog] = []
     flushed: list[int] = []
 
-    def start_watchdog(fd: int, framebuffer: str = ""):
+    def start_watchdog(fd: int):
         watchdogs.append(_Watchdog())
         kernel.calls.append(("watchdog", 1))
-        kernel.watched = framebuffer
         return watchdogs[-1], os.pipe()[1]
 
     monkeypatch.setattr(console, "fcntl", object())  # all its calls go through _ioctl
@@ -125,22 +124,6 @@ def test_the_display_is_taken_with_the_watchdog_in_place_and_the_console_awake(m
     taken.take_display()  # a second call changes nothing
     assert machine.calls == [("watchdog", 1), ("mode", console._KD_GRAPHICS)]
     assert machine.tty.read_bytes() == b"\x1b[13]"
-    assert machine.watched == str(machine.display)  # the watchdog can wake this display
-
-
-def test_the_display_goes_dark_after_the_time_that_the_kernel_gives_its_consoles(
-    tmp_path, monkeypatch
-) -> None:
-    """The PicoCalc says 300 seconds. A zero is a console that never blanks its display."""
-    said = tmp_path / "consoleblank"
-    monkeypatch.setattr(console, "_BLANK_INTERVAL", said)
-    assert console.blank_interval() is None  # a kernel that does not say
-    said.write_text("300\n")
-    assert console.blank_interval() == 300.0
-    said.write_text("0\n")
-    assert console.blank_interval() is None
-    said.write_text("soon\n")
-    assert console.blank_interval() is None
 
 
 def test_the_give_back_puts_the_text_back_then_waits_for_the_keys_then_lets_go(machine) -> None:
@@ -453,7 +436,6 @@ def test_the_device_reads_a_keyboard_that_the_console_opened_and_does_not_close_
     typed: list[str] = []
     device = object.__new__(front.Device)
     device._closing = False
-    device._dark = False
     device._handheld = front.PICOCALC
     device._keyboard = fd
     device._type = typed.append
