@@ -1,0 +1,173 @@
+# One tour for the two display modes of the PicoCalc (drive_display.py).
+#
+# It reads and changes nothing: the main menu, the Dashboard, Contacts, the list of
+# conversations, and the map. It opens no conversation, because that marks its messages
+# as read. It presses Enter only on a row that an `expect` saw under the highlight.
+# The map comes back to where it started: each move has its opposite.
+#
+# A screen opens slowly the first time (its code and its data load), so each screen has
+# a `-cold` open and then two more opens under the plain label.
+
+label: splash
+shot splash
+down 1
+up 1
+
+label: connect
+open enter ❯ Chat
+sleep 30
+expect ❯ Chat
+stat connected
+
+label: idle-menu
+idle 30
+
+label: main-menu
+down 8
+up 8
+pgdn 3
+pgup 3
+
+label: main-menu-burst
+burst down 10 60
+burst up 10 60
+
+# --- the Dashboard -------------------------------------------------------------
+
+label: filter
+text:dash
+expect ❯ Dashboard
+
+label: open-dashboard-cold
+open enter mesh overview
+sleep 3
+shot dashboard
+
+label: dashboard
+down 5
+up 5
+
+label: leave-dashboard
+open esc ❯ Dashboard
+label: open-dashboard
+open enter mesh overview
+sleep 2
+label: leave-dashboard
+open esc ❯ Dashboard
+label: open-dashboard
+open enter mesh overview
+sleep 2
+label: leave-dashboard
+open esc ❯ Dashboard
+
+label: clear-filter
+open esc Watchtower
+
+# --- Contacts --------------------------------------------------------------------
+
+label: filter
+text:known
+expect ❯ Contacts
+
+label: open-contacts-cold
+open enter known
+sleep 3
+shot contacts
+
+label: contacts
+down 8
+up 8
+pgdn 3
+pgup 3
+
+label: leave-contacts
+open esc ❯ Contacts
+label: open-contacts
+open enter known
+sleep 2
+label: leave-contacts
+open esc ❯ Contacts
+label: open-contacts
+open enter known
+sleep 2
+label: leave-contacts
+open esc ❯ Contacts
+
+label: clear-filter
+open esc Watchtower
+
+# --- the list of conversations ---------------------------------------------------
+
+label: open-chat-list-cold
+home
+expect ❯ Chat
+open enter pick a conversation
+sleep 2
+shot chat-list
+
+label: chat-list
+down 4
+up 4
+
+label: leave-chat-list
+open esc Watchtower
+label: open-chat-list
+expect ❯ Chat
+open enter pick a conversation
+sleep 2
+label: leave-chat-list
+open esc Watchtower
+label: open-chat-list
+expect ❯ Chat
+open enter pick a conversation
+sleep 2
+label: leave-chat-list
+open esc Watchtower
+
+# --- the map ---------------------------------------------------------------------
+
+label: filter
+text:pann
+expect ❯ Map
+
+label: open-map-cold
+open enter Map ·
+sleep 8
+shot map
+
+label: map-warm
+right 3
+left 3
+down 2
+up 2
+sleep 3
+
+label: map-pan
+right 6
+left 6
+down 3
+up 3
+
+label: map-zoom
+pgup 2
+pgdn 2
+
+label: map-burst
+burst right 8 120
+burst left 8 120
+shot map-end
+
+label: leave-map
+open esc ❯ Map
+label: open-map
+open enter Map ·
+sleep 4
+label: leave-map
+open esc ❯ Map
+
+label: clear-filter
+open esc Watchtower
+
+label: idle-menu-end
+idle 20
+stat end

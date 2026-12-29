@@ -162,6 +162,111 @@ own has no `sqlite3`). `expect` needles may hold any character, because `/dev/vc
 codepoint of each cell. They had to be ASCII while the script read `/dev/vcs1`, which
 holds font glyph indices.
 
+## The two display modes: `drive_display.py`
+
+MeshTerm can draw the PicoCalc in two ways: through the Linux console, or on the display
+itself (`meshterm --own-display`). `drive_console.py` cannot compare them, because it
+stops its clock at a pseudo-terminal and the own-display mode has none. Use
+`drive_display.py` for all work on the own-display mode, and for each comparison of the
+two modes.
+
+**The instrument.** A key press is a real key event, written into `/dev/input/event0`.
+The end of the response is the last byte that goes to the display: the kernel counts the
+bytes of the display's SPI device, and the tool reads that counter more than one time
+each millisecond. Thus a time is the full path, with the SPI transfer in it. It needs no
+`sudo`: the user is in the `input` and `tty` groups.
+
+**MeshTerm runs on the console itself.** `serve.sh` runs in the shell of the console
+(tty1) and starts MeshTerm when the tool asks. `--serve` types that command with key
+events, so a person must be logged in on the console and at its prompt.
+
+```sh
+D=~/mt-prof                      # a scratch folder on the device, not the checkout
+scp scripts/drive_display.py scripts/serve.sh scripts/trace_display.py \
+    scripts/replay_display.py tours/display_ab.txt tours/display_stages.txt "$HOST:$D/"
+python -B drive_display.py --serve
+python -B drive_display.py --mode console --script display_ab.txt --out c1.json
+python -B drive_display.py --mode own     --script display_ab.txt --out o1.json
+python -B drive_display.py --stop        # always: the prompt of the console comes back
+```
+
+`serve.sh` ends by itself after ten minutes with no request, so run `--serve` again
+after a pause. Add `--mock` for a first run of a new tour: it uses the simulator and a
+home directory of its own.
+
+**A change is a source tree.** Do not change the checkout of the device. Copy its
+package to the scratch folder (`cp -a ~/MeshTerm/meshterm tree/meshterm`, which keeps
+the compiled files valid), put the changed files in the copy, and give the tree to the
+tool: `--mode own --source /home/USER/mt-prof/tree`.
+
+**Compare on this computer.** Two runs of each side is the minimum, and run the two
+sides in turn, because the database and the radio traffic change with the hour:
+
+```sh
+python scripts/compare_display.py c1.json c2.json --vs o1.json o2.json \
+    --names console own --gate 60 --free cold open
+```
+
+The value of a key is the median `end` of its presses. A repeated key agrees between
+two runs within 1 to 10 ms. A step with one sample does not: an open or a burst can
+change by hundreds of milliseconds from one run to the next. Do not set a gate on such a
+step from two runs.
+
+**Where the time goes: `trace_display.py`.** It runs MeshTerm with a clock around each
+stage of the own-display mode, and `--report` prints one line for each key: the wait
+before the app got the key, the redraw (with the compose and the Rich render in it), the
+parser (`feed`), the painter (`update`), and the write to the framebuffer (`send`).
+
+```sh
+python -B drive_display.py --mode own --source $D/trace_display.py \
+    --script display_stages.txt --out t.json
+python -B trace_display.py --report run/trace.jsonl
+```
+
+A copy of `trace_display.py` at the root of a source tree traces that tree, and writes
+its record to `run/` in the tree. The report names the package that ran. Check that line.
+
+**The parser and the painter alone: `replay_display.py`.** The tracer also keeps the
+text that MeshTerm wrote (`stream.json`). The replay feeds that text to the parser and
+the painter again, with no radio and no display, in less than a minute. Run it in each
+source tree, then compare. It refuses two runs whose pixels differ, so it is also the
+proof that a faster painter draws the same thing.
+
+```sh
+(cd tree-a && python -B $D/replay_display.py $D/run/stream.json --out $D/a.json)
+(cd tree-b && python -B $D/replay_display.py $D/run/stream.json --out $D/b.json)
+python -B replay_display.py --compare a.json b.json --names before after
+```
+
+The replay repeats within 2% on the device. On a desktop it does not: two runs of the
+same code were a factor of two apart there. The stream holds what the display showed
+(names, messages), so it stays on the device or in a scratch folder.
+
+**Traps of this mode:**
+
+- **The first open of a screen is cold.** It loads code and data (Dashboard: 1.6 s cold,
+  0.3 s warm). A tour opens each screen one time under a `-cold` label, and then two
+  more times for the number that counts.
+- **The counter moves when a transfer starts**, not when it ends. The tool adds the
+  length of the transfer. A full frame is 204,811 bytes and takes approximately 35 ms.
+- **The header repaints each 2 s** (14 KB in the console mode). A window of silence that
+  is longer than that always has a paint in it.
+- **A needle must be unique after the filter.** `text:cont` puts the highlight on
+  Courier, whose description holds "cont". Type a word that only the wanted row holds
+  (`known` for Contacts, `pann` for the Map), and `expect` the row under the highlight
+  (`expect ❯ Contacts`) before the Enter.
+- **A tour on the real radio is read-only.** It opens no conversation and sends nothing.
+  The map pans come in pairs that go back, so the saved map position stays the same.
+  Check `map_view` in `app_state` after the runs.
+- **A big buffer for each row is slow on this device.** One write of the twelve pixel
+  rows of a text row (7.6 KB, joined) made the painter 0.27 ms slower for each text row
+  than twelve writes of 636 bytes, and a copy of the full frame for each paint cost
+  1 ms. A small benchmark showed the opposite for the first one. Measure such a change
+  with the replay, in the real program.
+- **`zip` and `repeat` are not faster than a comprehension for a short run.** Each call
+  into C costs 2 to 3 microseconds here. For the eight cells of a word, the plain
+  comprehension won.
+
 ## Traps that cost real time
 
 - **cProfile lies on this CPU.** Its per-call overhead (~1.9×) wrecks a path made of tens of

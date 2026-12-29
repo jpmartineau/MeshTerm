@@ -1,0 +1,59 @@
+# A short tour for trace_display.py: the keys whose stages are worth a look.
+# Read-only, as display_ab.txt.
+
+label: connect
+open enter ❯ Chat
+sleep 30
+expect ❯ Chat
+
+label: main-menu
+down 4
+up 4
+pgdn 2
+pgup 2
+
+label: filter
+text:dash
+expect ❯ Dashboard
+label: open-dashboard
+open enter mesh overview
+sleep 3
+label: dashboard
+down 4
+up 4
+label: leave-dashboard
+open esc ❯ Dashboard
+label: clear-filter
+open esc Watchtower
+
+label: filter
+text:known
+expect ❯ Contacts
+label: open-contacts
+open enter known
+sleep 3
+label: contacts
+down 4
+up 4
+pgdn 3
+pgup 3
+label: leave-contacts
+open esc ❯ Contacts
+label: clear-filter
+open esc Watchtower
+
+label: filter
+text:pann
+expect ❯ Map
+label: open-map
+open enter Map ·
+sleep 8
+label: map-pan
+right 4
+left 4
+down 2
+up 2
+label: leave-map
+open esc ❯ Map
+label: clear-filter
+open esc Watchtower
