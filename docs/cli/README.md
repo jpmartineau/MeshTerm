@@ -63,6 +63,7 @@ If you give no command, MeshTerm starts the interactive menu.
 | `--absolute` | For this run, print times as ISO-8601 instants instead of relative ages. |
 | `-q`, `--quiet` | Do not print the log on the console. The log file still records it. |
 | `--platform NAME` | Force the UI flavour (`regular`\|`picocalc-lyra`\|`cardputer-zero`) instead of detecting it. |
+| `--own-display`, `--no-own-display` | On the PicoCalc, say who draws the menu: MeshTerm itself, in full colour, or the Linux console, in 16 colours. Without the option, the **Full colour** preference decides, and it is on. The option is for the menu only. Refer to [Full colour](../devices/picocalc-lyra.md#full-colour). |
 
 **You can type a global option anywhere.** You can type it before the command or after it.
 `meshterm --json contacts` and `meshterm contacts --json` are the same run. The reason is
@@ -2521,6 +2522,9 @@ env                -
 device_tree_model  -
 icons              yes
 icons_source       no-console
+display            terminal
+display_source     platform
+display_problem    -
 ```
 
 `icons` is a separate question from the flavour. It is the usual reason why a Windows
@@ -2528,8 +2532,21 @@ session looks plainer than the screenshots. With `--json`, the keys are the same
 `icons` is a boolean:
 
 ```json
-{"platform":"regular","platform_source":"default","flag":null,"env":null,"device_tree_model":null,"icons":true,"icons_source":"no-console"}
+{"platform":"regular","platform_source":"default","flag":null,"env":null,"device_tree_model":null,"icons":true,"icons_source":"no-console","display":"terminal","display_source":"platform","display_problem":null}
 ```
+
+The three `display` rows say who draws the menu. They are the answer when a PicoCalc
+shows 16 colours and you expected full colour.
+
+| Row | |
+| --- | --- |
+| `display` | `own` when MeshTerm draws the display itself, which is the default on the PicoCalc. `terminal` when the terminal that started MeshTerm draws it. On the PicoCalc, that terminal is the Linux console |
+| `display_source` | what decided: `flag` (`--own-display` or `--no-own-display`), `env` (`MESHTERM_OWN_DISPLAY`), `preference` (**Full colour**), `platform` (only the PicoCalc has the choice), or `fallback` |
+| `display_problem` | with `fallback`, the reason why MeshTerm cannot draw the display itself here: no font for it yet, or a terminal that is not the console of the handheld (an SSH session). With `--own-display`, a problem stops the menu, because the option is a request |
+
+The command asks the same questions that the menu asks, and it takes neither the display
+nor the keyboard. Run it on the console of the handheld. In an SSH session, the answer is
+about that session, which never has a display to take.
 
 #### `meshterm specimen`
 
@@ -2552,6 +2569,7 @@ or `picocalc-lyra`.
 ```console
 $ meshterm emulate --fetch-fonts
 $ meshterm emulate picocalc-lyra --mock --scale 2
+$ meshterm emulate picocalc-lyra --mock --console
 ```
 
 It is not a strict emulator. MeshTerm runs on this machine as itself. The window copies
@@ -2565,6 +2583,7 @@ font.
 | --- | --- |
 | `DEVICE` | `cardputer-zero` or `picocalc-lyra` |
 | `--scale N` | the zoom of the window, in whole pixels (default `3`) |
+| `--console` | show the PicoCalc as its Linux console draws it, in 16 colours. Without the option, the window shows the PicoCalc in full colour, as MeshTerm draws it by default |
 | `--fetch-fonts` | download the Terminus font in which MeshTerm draws the screens, then stop. You need this one time |
 | `--archive FILE` | install the font from a release archive that you downloaded in some other way |
 

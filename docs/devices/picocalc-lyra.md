@@ -64,6 +64,7 @@ display, but it does not copy the machine. It shows you what you will build.
   - [Step 14: Wire the radio](#step-14-wire-the-radio)
   - [Step 15: Set up the Lyra](#step-15-set-up-the-lyra)
   - [Step 16: Run it](#step-16-run-it)
+- [Full colour](#full-colour)
 - [Day-to-day](#day-to-day)
 - [Troubleshooting](#troubleshooting)
 - [What has been tested](#what-has-been-tested)
@@ -552,8 +553,12 @@ The script does these things, one for each phase:
 - **venv and install.** It builds a Python virtual environment and runs `pip install -e .`
   to install MeshTerm in it.
 - **Login PATH.** It puts the `bin` of that venv on the PATH of the `meshterm` user.
-- **Console font.** It builds and installs the console font that the UI of MeshTerm needs
-  (braille charts, node glyphs, and rounded corners).
+- **Display font.** It downloads the font in which MeshTerm draws the display itself, in
+  full colour. If the download fails, the script tells you, and MeshTerm runs in the Linux
+  console until you download the font. Refer to [Full colour](#full-colour).
+- **Console font.** It builds and installs the font that the Linux console needs for
+  MeshTerm (braille charts, node glyphs, and rounded corners). MeshTerm uses the console
+  when it cannot draw the display itself, and each command prints into it.
 
 This takes a few minutes on a good connection. Most of the time is `pip install`, which
 compiles code. The script ends with `done` and tells you to log in as `meshterm`. That user
@@ -585,22 +590,23 @@ behind it. It must draw braille charts and node glyphs cleanly, with no empty bo
 the bottom, you must see the **F-key lane**: five labelled chips, not the footer hint line
 that a desktop terminal shows.
 
+MeshTerm draws the display itself, in full colour: each node name has its own colour, as on
+a desktop. If you see only the 16 colours of the Linux console, the display font is probably
+not installed. [Full colour](#full-colour) tells you how to find the reason.
+
 Look around in the app. **Esc** goes back from any screen. To leave the app, choose **Quit**
 on the main menu, or hold **Esc** for three seconds from any screen. After one second, a box
 shows a bar that fills. If you release **Esc** before the bar is full, you stay where you
 were.
 
-Then look at the whole visual language on one card:
+Then look at the visual language of the Linux console on one card. The console prints
+this card, so it shows the 16 colours and the font of the console. It is the check that the
+console font is correct:
 
 ```bash
 # on the PicoCalc, as meshterm
 meshterm specimen
 ```
-
-Two console fonts are available: a 6×12 font (53 × 26) and a 6×8 font (53 × 40, which has
-more rows but no Cyrillic glyphs). Try both from *Preferences → Display → Console font*.
-When you select a font, MeshTerm shows it at once. The screen is painted again with the new
-row count, so you can see the result before you keep the choice.
 
 ---
 
@@ -930,6 +936,69 @@ wiring problem.
 
 ---
 
+## Full colour
+
+Two things can draw the display of the PicoCalc: MeshTerm itself, or the Linux console of
+the handheld. MeshTerm draws it itself by default.
+
+| | MeshTerm draws the display | The Linux console draws it |
+| --- | --- | --- |
+| Colours | all of them, as on a desktop | 16 |
+| Characters | the Terminus font, and emoji as small pictures | the 512 glyphs of the console font, and no emoji |
+| Rows | 26 | 26, or 40 with the 6×8 console font |
+| Esc | acts when you release the key | acts after a short wait |
+| After five minutes with no key press | the display goes dark | the display keeps its last picture, and shows nothing new |
+| It needs | the display font | nothing more |
+
+When you start `meshterm` at the keyboard of the PicoCalc, MeshTerm takes the display and
+the keyboard from the console. The shell stays behind it. When you quit, the console gets
+both back, and the shell is as you left it. A small second process watches MeshTerm. If
+MeshTerm stops without a word, for example because the system stopped it, that process
+gives the display back to the console.
+
+**The display font.** MeshTerm draws the display in the Terminus font. That font has its
+own licence, so MeshTerm does not include it. The setup script downloads it in
+[Step 9](#step-9-run-calculinux-setupsh). To download it yourself, run this command one
+time:
+
+```bash
+# on the PicoCalc, as meshterm
+meshterm emulate --fetch-fonts
+```
+
+**When MeshTerm cannot draw the display itself,** it runs in the Linux console, in 16
+colours. Nothing else changes. There are two usual reasons:
+
+- The display font is not installed. The log of MeshTerm says so, with the command above.
+- You started MeshTerm from another computer, in an SSH session. Then MeshTerm draws in the
+  terminal of that session, and this is correct. Only a MeshTerm that you start at the
+  keyboard of the PicoCalc can take its display.
+
+To find the reason, run `meshterm platform` at the keyboard of the PicoCalc. Its three
+`display` rows say who draws the menu, and what is in the way. Refer to
+[`meshterm platform`](../cli/README.md#meshterm-platform).
+
+**To keep the Linux console,** set *Preferences → Display → Full colour* to off. The change
+applies at the next start. For one run, start MeshTerm with `meshterm --no-own-display`.
+The console has one thing that the other way does not have: a second font. The 6×12 font
+gives 26 rows. The 6×8 font gives 40 rows, with smaller text and no Cyrillic glyphs. Select
+one from *Preferences → Display → Console font*. The page shows this row only while the
+console draws MeshTerm. When you select a font, MeshTerm shows it at once, so you can see
+the result before you keep the choice.
+
+**The display goes dark** after five minutes with no key press. Press a key to wake it.
+MeshTerm also gets that key press. The light of the display stays on, because MeshTerm
+cannot switch it. The console stops after the same five minutes, but it does not go dark:
+the display keeps its last picture, and shows nothing new until you press a key.
+
+**Emoji.** The display font has no emoji. With a file of emoji pictures, MeshTerm draws an
+emoji as a small picture: in a node name, in a message, and in its own icons. MeshTerm does
+not include that file. [Colour emoji](cardputer-zero.md#colour-emoji) in the guide of the
+Cardputer Zero tells you how to build it. The same file works on the PicoCalc. Copy
+`emoji-12.bin` to `~/.meshterm/fonts` on the PicoCalc, and start MeshTerm again.
+
+---
+
 ## Day-to-day
 
 **Charging.** Charge only through the USB-C port of the mainboard on the side of the case.
@@ -945,7 +1014,8 @@ sudo poweroff
 
 **Updating MeshTerm.** The copy of `scripts/` that you made in Step 8 becomes old as soon as
 the checkout changes. Thus run the scripts inside the checkout. You can pull and run the
-setup script again from root. This reinstalls MeshTerm and builds the console font again:
+setup script again from root. This reinstalls MeshTerm and builds the console font again.
+It also downloads the display font, if the PicoCalc does not have it:
 
 ```bash
 # on the PicoCalc, as root
@@ -959,6 +1029,10 @@ Or, as the `meshterm` user, do only the update:
 # on the PicoCalc, as meshterm
 cd ~/MeshTerm && git pull && TMPDIR=$HOME/tmp .venv/bin/pip install -e .
 ```
+
+An install from before [full colour](#full-colour) does not have the display font. After
+such an update, download it one time with `meshterm emulate --fetch-fonts`. Until then,
+MeshTerm runs in the console, as before.
 
 If an update adds new glyphs to the console font, build the font again afterward:
 
@@ -1002,7 +1076,8 @@ systemctl disable --now time-sync.service
 To undo this later, run `systemctl unmask wifi-kick.service` and
 `systemctl enable time-sync.service`.
 
-**The console font restores itself.** MeshTerm saves the font that the console used before
+**The console font restores itself.** This is for a MeshTerm that runs in the Linux console
+(refer to [Full colour](#full-colour)). MeshTerm saves the font that the console used before
 it starts. It puts that font back when it exits, after a normal quit and also after a crash.
 You do not need to do anything to keep the shell's own font.
 
@@ -1016,7 +1091,8 @@ You do not need to do anything to keep the shell's own font.
 | Wi-Fi never comes up | Is the dongle one of the tested chipsets (RTL8192CU / R8712U / RTL8188EU)? The USB port of the Lyra is **3.3 V**, thus a 5 V dongle does not work. On a cold boot, wait the full six minutes before you decide that it is stuck. |
 | `pip install` fails with `ENOSPC` | `/tmp` is a small RAM disk. `calculinux-setup.sh` already sets `TMPDIR=$HOME/tmp` for its own install. If you run `pip` by hand, set it in the same way. |
 | `meshterm: command not found` after setup | Log out and log in again. The PATH line is in `~/.profile`, which a new login shell reads. |
-| Empty boxes instead of braille charts or node glyphs | The console font script did not run, or its result did not stay. Run `sh calculinux-console-font-6x12.sh` again. Check that `/etc/vconsole.conf` has a `FONT=` line. |
+| MeshTerm shows only 16 colours | The Linux console draws it, and not MeshTerm itself. Run `meshterm platform` at the keyboard of the PicoCalc and read the `display_problem` row. The usual reason is that the display font is not installed: run `meshterm emulate --fetch-fonts`. Refer to [Full colour](#full-colour). |
+| Empty boxes instead of braille charts or node glyphs, in the Linux console | The console font script did not run, or its result did not stay. Run `sh calculinux-console-font-6x12.sh` again. Check that `/etc/vconsole.conf` has a `FONT=` line. |
 | `meshterm` cannot open `/dev/ttyS1` | Is the `meshterm` user in `dialout` (`groups`)? A group change takes effect only after a new login. |
 | The port opens but the radio never answers | Flash again with the **`_serial`** environment, not `_ble` or `_usb`. Only `_serial` defines `SERIAL_RX`/`SERIAL_TX`. When the XIAO runs the radio firmware, its USB serial must be silent. This is expected and is not a fault. |
 | Still silent, and the wiring is correct | Make sure that the firmware has the I²C remap (`PIN_WIRE_SCL=16`, `PIN_WIRE_SDA=17`). A build without the second hunk of the patch looks the same until you check this. |

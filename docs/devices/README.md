@@ -63,13 +63,16 @@ MeshTerm resolves one frozen **platform** at boot and draws everything through i
 **regular** platform is a desktop terminal or an ssh terminal. It has 72 readable columns,
 truecolour, emoji, and a footer hint line.
 
-The **picocalc-lyra** platform is a framebuffer console. It has 53 columns and no emoji.
-It has an F-key lane, not a hint line. It has sixteen colour slots, not a colour space.
-No element loses its colour there. The hue of a node and the heat gradient of recency are
-quantized to those slots instead. MeshTerm detects this platform from the device tree on
-the Lyra. You can force it on any machine with `--platform picocalc-lyra` or
-`MESHTERM_PLATFORM=picocalc-lyra`. With this, you can preview the layout of the handheld
-in your own terminal:
+The **picocalc-lyra** platform is the display of the PicoCalc, which is 53×26. It has an
+F-key lane, not a hint line. On the handheld, MeshTerm draws this display itself, in full
+colour. The Linux console of the handheld can also draw it, and MeshTerm uses the console
+when it cannot draw the display itself (refer to
+[Full colour](picocalc-lyra.md#full-colour)). A console has sixteen colour slots, not a
+colour space, and no emoji. No element loses its colour there. The hue of a node and the
+heat gradient of recency are quantized to those slots instead. MeshTerm detects this
+platform from the device tree on the Lyra. You can force it on any machine with
+`--platform picocalc-lyra` or `MESHTERM_PLATFORM=picocalc-lyra`. With this, you can preview
+the layout of the handheld in your own terminal, with the limits of its console:
 
 ```bash
 meshterm --mock --platform picocalc-lyra   # the whole app, simulated radio, handheld layout
@@ -83,9 +86,9 @@ handheld, the launcher starts MeshTerm's own console, and the console selects th
 (refer to [the Cardputer Zero page](cardputer-zero.md)). On another computer,
 `--platform cardputer-zero` selects it.
 
-The platform needs two things from the console: a font that has the glyphs that the
-interface draws, and the stock sixteen-slot palette. The setup script in the PicoCalc
-manual installs both. The manual and the headers of the scripts give the details.
+In the console of the PicoCalc, the platform needs two things: a font that has the glyphs
+that the interface draws, and the stock sixteen-slot palette. The setup script in the
+PicoCalc manual installs both. The manual and the headers of the scripts give the details.
 
 ## The emulator
 
@@ -94,9 +97,10 @@ the font and the colours of your terminal. For a closer look, run `meshterm emul
 opens a window that shows MeshTerm as the display of the handheld draws it:
 
 ```bash
-meshterm emulate --fetch-fonts            # once: the font the handhelds draw in
-meshterm emulate picocalc-lyra --mock     # the PicoCalc's 320×320 screen
-meshterm emulate cardputer-zero --mock    # the Cardputer Zero's 320×170 screen
+meshterm emulate --fetch-fonts                   # once: the font the handhelds draw in
+meshterm emulate picocalc-lyra --mock            # the PicoCalc's 320×320 screen
+meshterm emulate picocalc-lyra --mock --console  # the same, as its Linux console draws it
+meshterm emulate cardputer-zero --mock           # the Cardputer Zero's 320×170 screen
 ```
 
 **The emulator is not a strict emulator.** It does not copy the computer of the handheld.
@@ -109,9 +113,10 @@ constraints of the display and the keyboard:
 - the colours that the handheld can show
 - the keys that drive the F-key lane
 
-On the PicoCalc, this means sixteen colours. It also means that bold text is a brighter
-colour and not a heavier letter, as on the console of the PicoCalc. These constraints
-decide if a screen fits and is easy to read. Thus the window reproduces them.
+The window shows the PicoCalc as MeshTerm draws it by default, in full colour. With
+`--console`, it shows the PicoCalc as its Linux console draws it. This means sixteen
+colours. It also means that bold text is a brighter colour and not a heavier letter. These
+constraints decide if a screen fits and is easy to read. Thus the window reproduces them.
 
 The F-keys of your keyboard replace the keys of the lane. Use **F1** to **F5** for the
 PicoCalc. Use **F4** to **F8** for **Fn+4** to **Fn+8** on the Cardputer Zero. Hold
