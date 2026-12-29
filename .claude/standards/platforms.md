@@ -112,7 +112,7 @@ it. Read it before you touch the F-key lane, a handheld's keyboard, or the emula
   beside `OFL.TXT`, since a launcher app has no terminal to fetch it from — JP,
   2026-10-07: "minimize potential problems"). An `EmulatedDevice` (`emulator/devices.py`) is everything that differs per
   handheld: the panel, a Linux console's top-left grid and bold-as-bright 4-bit palette
-  (the PicoCalc), the lane keys drawn under the panel (the Cardputer's 4–8), and how its
+  (the PicoCalc under `--console`), the lane keys drawn under the panel (the Cardputer's 4–8), and how its
   keyboard spells Shift+F-keys. It is **not a strict emulator** — it mimics the display's
   and keyboard's constraints, never the CPU or the OS — and the docs say so wherever they
   offer it. Inside it the resolved platform carries `own_display`
@@ -126,6 +126,55 @@ it. Read it before you touch the F-key lane, a handheld's keyboard, or the emula
   is the dim twin of its hue with the label in the hue itself (`theme.DIM_TWIN`), every chip
   span says `not bold` (bold is brightness), and our `★`, a faded hop and the composer's
   slot stand on the page, because there is no dark-grey background (`pathline._slot_colours`).
+- **The PicoCalc draws its own pixels too, by default** (JP, 2026-12-28: "since it will be
+  better, it should become the default"; the console mode is kept as the fallback, and
+  retiring it is JP's call). Its stock image *does* give an app a text console, so here
+  MeshTerm has to borrow the display and give it back (`emulator/console.py`): `take()`
+  checks everything that can fail, waits for every key to be up, and grabs the keyboard
+  (`EVIOCGRAB`); the display is taken only when the front end is built (`KD_GRAPHICS`, after
+  an unblank), so the shell stays visible while MeshTerm starts. `give_back()` is reached
+  three ways — the front end's `close`, `atexit`, and a **watchdog** child holding a pipe,
+  which wakes the display and restores text mode after a SIGKILL or an OOM kill — because no
+  key repairs a display the console no longer draws. Stdout/stderr that are the console are
+  held in a file meanwhile and their tail replayed at the give-back (a console in graphics
+  mode accepts text but does not scroll it). The pixels go to `/dev/fb0` with `write()`
+  (`WrittenFramebuffer`: the driver flushes a write at once and a mapping 50 ms later). The
+  session is `platforms.in_full_colour(PICOCALC_LYRA)` — same name, grid, header and lane,
+  with `truecolor`, the emulator's font and `own_display` set — so every colour rule in this
+  file that says "on the PicoCalc" (16 slots, bold-is-brightness, the dim twin, the
+  512-glyph contract) is the **console's**, read off `Platform.truecolor`/`font`, never off
+  the name; in full colour the PicoCalc gets the Cardputer's theme, chips and emoji tiles
+  unchanged. **Who draws is one decision** (`cli._menu_on_own_display`): `--own-display` /
+  `--no-own-display` (`MESHTERM_OWN_DISPLAY`) over the `own_display` preference (**Full
+  colour**, on, next launch). The default **never fails**: `emulator.__main__.prepare`
+  raises where the display can't be had — `console.NotTheConsole` for an SSH session or a
+  desktop wearing the platform (no fault, logged at debug), anything else (no emulator font,
+  no keyboard, no `video` group) a warning that names the fix — and the menu then runs in
+  the terminal exactly as before. The explicit flag is a request, and errors. The cheap
+  checks run first (`font.installed_font`, then the console, and only then the 0.64 s font
+  parse), so an SSH start pays almost nothing for asking. `meshterm platform` reports
+  `display` / `display_source` / `display_problem` through `framebuffer.picocalc_problem`,
+  which asks every question and takes nothing. **26 rows only** there (JP): the 6x8 console
+  font and its 40 rows belong to the console, and the **Console font** row is offered only
+  while the console draws (`PrefSpec.console`, `by_group(…, own_display=…)`). **The display
+  blanks itself** after the kernel's own `consoleblank` interval (a console in graphics mode
+  never blanks): `Device._sleep` paints a black frame and then asks `FBIOBLANK` to power
+  down, since on this driver that request sends nothing to the display; a key wakes it, and
+  is typed too, as on the console. **Dark is a black frame, never power saved**: the real
+  backlight (`picocalc-mfd-bkl@05`) is root's and stays lit. And the console it copies the
+  interval from does *not* go dark: its blank sends no byte either, so a blanked console
+  keeps its last picture, lit, and draws nothing new until a key (measured 2026-12-29;
+  whether MeshTerm should sleep at all there is JP's open choice). Proven on the handheld
+  the same day with a 20 s interval: dark with `bl_power` 4 and no byte out, the wake key
+  moved the highlight and the frame was back in ≈0.4 s (the unblank request holds the
+  drawer ≈0.3 s), SIGTERM and SIGKILL while dark both gave back a lit console in text mode,
+  and the default, `MESHTERM_OWN_DISPLAY=0`, the preference off and a missing font each
+  landed where they should. Measured against the console on the handheld
+  (2026-12-28, `drive_display.py`): Esc 590–638 → 161–205 ms, a repeated ↓ 10–45 ms slower,
+  start +1.3 s, idle and memory level. `meshterm emulate picocalc-lyra` shows the full-colour
+  PicoCalc (`devices.PICOCALC_LYRA_DEVICE`), `--console` the console's look
+  (`PICOCALC_LYRA_CONSOLE`, in `CONSOLES`, not `DEVICES`); the gallery gates the console at
+  53×26 and 53×40 and `in_full_colour` at 53×26, with and without tiles.
 - **The Cardputer's exit must fit its launcher's grace.** A held Esc there is the
   launcher's own way out (SIGTERM at 3 s, SIGKILL 3 s later, letting go or not), which is
   where hold-to-quit's timing comes from (see **Navigation**). MeshTerm's whole exit was

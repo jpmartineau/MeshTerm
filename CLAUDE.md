@@ -783,8 +783,10 @@ derived sweep that runs **every** registered command twice, once plain and once 
 ### Platforms
 
 One codebase, three flavours: **regular** (desktop/ssh, 72 cols, truecolor, emoji),
-**picocalc-lyra** (the PicoCalc's 53×26/53×40 framebuffer console, 16 palette slots, a
-512-glyph font, no emoji), and **cardputer-zero** (M5Stack's Cardputer Zero, both the
+**picocalc-lyra** (the PicoCalc's 53×26 panel, which MeshTerm paints itself by default,
+truecolor, in the emulator's font — or, where it can't or the reader said no, its
+53×26/53×40 framebuffer console, 16 palette slots, a 512-glyph font, no emoji), and
+**cardputer-zero** (M5Stack's Cardputer Zero, both the
 standard model and the Lite, 53×14 in 6×12 cells on a 320×170 panel MeshTerm paints
 itself, truecolor, no emoji — chosen by flag only: its device-tree model is the CM0's
 generic string, so MeshTerm's own console passes the flag). Never hot-swap a Cap on it,
@@ -861,8 +863,24 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   itself (`meshterm/emulator/`), and its exit budget are all in
   [`.claude/standards/platforms.md`](.claude/standards/platforms.md). Read it before you
   touch any of them.
+- **The PicoCalc is two displays under one name** (JP, 2026-12-28: full colour "should
+  become the default"; the console stays as the fallback). A bare `meshterm` on the
+  handheld's console borrows the keyboard and the display from Linux and runs the menu in
+  the emulator on `/dev/fb0` as `platforms.in_full_colour(PICOCALC_LYRA)`: same name, grid,
+  header and lane, with `truecolor`, the emulator's font and `own_display`. So **every rule
+  here that says "on the PicoCalc" about colour or glyphs — 16 slots, bold is brightness,
+  the compact glyph map, the 512-glyph contract — is the console's**, and code reads it off
+  `Platform.truecolor` / `font` / `emoji_tiles`, never off the name. The switch is the
+  `own_display` preference (**Full colour**, next launch) with `--own-display` /
+  `--no-own-display` over it; the default never fails — an SSH session or a handheld with
+  no emulator font runs in the terminal as before and the log says why — while the flag is
+  a request and errors. `meshterm platform` says who draws and what is in the way. 26 rows
+  only in full colour; the 6x8 font's 40 rows are the console's. Every screen must hold on
+  **both**, and the gallery gates both. The borrowing, the watchdog, the blanking and the
+  measured cost are in [`.claude/standards/platforms.md`](.claude/standards/platforms.md).
 - `meshterm specimen` prints the whole visual language through the real funnels — the
   acceptance card on-device, a preview under `--platform picocalc-lyra` on the desktop.
-- Dev loop: `meshterm --mock --platform picocalc-lyra` in a 53×40 window, or
-  `--platform cardputer-zero` in a 53×14 one — or `meshterm emulate <device> --mock` for the
-  panel's own pixels; the gallery and `tests/test_theme16.py` carry the contracts.
+- Dev loop: `meshterm --mock --platform picocalc-lyra` in a 53×40 window (the console's
+  limits), or `--platform cardputer-zero` in a 53×14 one — or `meshterm emulate <device>
+  --mock` for the panel's own pixels (`picocalc-lyra --console` for its console's); the
+  gallery and `tests/test_theme16.py` carry the contracts.
