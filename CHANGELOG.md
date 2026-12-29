@@ -11,6 +11,16 @@ version.
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-29
+
+**The PicoCalc now shows MeshTerm in full colour, and the Cardputer Zero can draw colour
+emoji.** On the PicoCalc, MeshTerm now draws the display itself, as it does on the Cardputer
+Zero, so it has each colour that a desktop terminal shows. A file of small pictures, which a
+new script builds, gives colour emoji to node names, to messages, and to the icons of
+MeshTerm on the two handhelds. Hao Liu (@TheRealHaoLiu) wrote the emoji work. The display
+that MeshTerm draws is also faster, a path has rounded ends there, and Esc acts as soon as
+you release the key.
+
 ### Added
 
 - **The Cardputer Zero can draw colour emoji.** Its font has no emoji, so until now each
@@ -1637,7 +1647,8 @@ commands.
 MeshTerm is free and open source, under the Apache 2.0 licence. The licence does not cover
 the name and the logo (refer to `NOTICE`). A fork is welcome under its own name.
 
-[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.5...HEAD
+[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.6...HEAD
+[1.0.6]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.6
 [1.0.5]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.5
 [1.0.4]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.4
 [1.0.3]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.3
