@@ -28,7 +28,7 @@ from meshterm.emulator.framebuffer import (
 from meshterm.emulator.keys import Key, encode
 from meshterm.emulator.raster import PANEL_H, PANEL_W, Raster, rgb565, rgb888
 from meshterm.emulator.run import panel_output, run
-from meshterm.emulator.vt import BOLD, DIM, HIDDEN, REVERSE, STRIKE, UNDERLINE, Terminal
+from meshterm.emulator.vt import BOLD, DIM, HIDDEN, REVERSE, STRIKE, UNDERLINE, Style, Terminal
 from meshterm.emulator.window import key_from_tk
 from meshterm.ui.tui.fkeys import CARDPUTER_ZERO_DECK
 
@@ -283,6 +283,34 @@ def test_after_a_delete_moved_half_of_a_wide_character_each_character_is_printed
     term = _fed_both_ways(8, 1, "\u6f22\u6f22", "\x1b[1;3H\x1b[P", "\x1b[1;2Hab")
     assert term._ragged
     assert [char for char, _ in term.screen[0][:4]] == [" ", " ", "b", " "]
+
+
+def test_a_run_inside_its_row_gives_its_first_character_to_a_glyph_with_a_joiner() -> None:
+    """A run that ends before the last cell is one slice, but not after a joiner.
+
+    ``feed`` writes such a run without the questions that a run at the end of a row
+    needs. One question stays: the glyph before the run can end on a joiner, and then
+    the first character of the run is a part of that glyph and takes no cell.
+    """
+    term = _fed_both_ways(8, 1, "ab\u200d", "\u28ffcd", "\x1b[1;7Hx")
+    assert [char for char, _ in term.screen[0]] == [
+        "a", "b\u200d\u28ff", "c", "d", " ", " ", "x", " ",
+    ]  # fmt: skip
+    assert term.x == 7 and not term._wrap_pending
+
+
+def test_an_erase_gives_each_paper_one_style() -> None:
+    """Two erases on the same paper give their cells the same style, not two equal ones.
+
+    The painter finds what it packed for a style by the identity of that style. A new
+    style for each erase made the painter work out its colours again for each erased row.
+    """
+    term = Terminal(4, 2)
+    term.feed("\x1b[0;44m\x1b[K\r\n\x1b[0;1;44m\x1b[K\x1b[0;41m\x1b[2K")
+    first, second = term.screen[0][0][1], term.screen[1][0][1]
+    assert first == Style(bg=term.palette[4]) and second == Style(bg=term.palette[1])
+    term.feed("\x1b[H\x1b[0;7;44m\x1b[K")
+    assert term.screen[0][3][1] is first
 
 
 def test_an_sgr_sequence_from_the_cache_keeps_the_style_before_it() -> None:
@@ -605,8 +633,51 @@ def test_the_raster_keeps_a_limited_number_of_blocks(monkeypatch) -> None:
     term.feed("".join(f"\x1b[38;2;{6 * n};0;{255 - 6 * n}mA" for n in range(40)))
     raster = Raster(term, build_font({0x41: _A}), pack=rgb565, width=240, height=12)
     raster.update()
-    assert 0 < len(raster._blocks) <= 8
+    assert 0 < raster.kept_blocks <= 8
+    assert sum(len(blocks) for blocks in raster._blocks.values()) <= 8
     assert bytes(raster.pixels) == _painted_by_pixel(raster, console=False)
+
+
+def test_two_styles_that_draw_the_same_thing_share_what_the_raster_packed() -> None:
+    """A default colour and the same colour by value are two styles and one set of blocks.
+
+    The raster keeps its blocks for the ink, the paper, the shape, and the face that a
+    style gives, and it finds them by the identity of the style. Thus a second style
+    that draws the same thing packs nothing.
+    """
+    term = Terminal(4, 1)
+    term.feed("A\x1b[38;2;204;204;204mA\x1b[0;7;30;48;2;204;204;204mA")
+    raster = Raster(
+        term, build_font({0x41: _A}), pack=rgb565, default_fg=(204, 204, 204), width=24, height=12
+    )
+    raster.update()
+    assert len(raster._looks) == 3  # the three styles of the row
+    assert raster.kept_blocks == 2  # the letter and the blank cell, one time each
+    assert bytes(raster.pixels) == _painted_by_pixel(raster, console=False)
+
+
+def test_a_second_paint_of_the_same_frame_packs_nothing() -> None:
+    """The same frame again finds each look and each block that the first paint kept.
+
+    A frame of the TUI names the same styles again and again, and it erases the end of
+    each row. The terminal gives the same style for the same sequences and for the same
+    erase, so the second paint is only lookups. If it did not, each frame cost as much
+    as the first one.
+    """
+    term = Terminal(12, 2)
+    frame = (
+        "\x1b[H\x1b[0;38;2;10;200;30;48;2;40;0;90mAA\x1b[0;1mA\x1b[0;48;2;40;0;90m\x1b[K\r\n"
+        "\x1b[0;2;4mA\x1b[0;44m \x1b[K"
+    )
+    raster = Raster(term, build_font({0x41: _A}, {0x41: _BOLD_A}), pack=rgb565, width=80, height=40)
+    term.feed(frame)
+    raster.update()
+    kept = (len(raster._looks), raster.kept_blocks, raster.kept_spans)
+    first = bytes(raster.pixels)
+    term.feed(frame)
+    assert raster.update() == [(raster.top, raster.top + 2 * CELL_H)]
+    assert (len(raster._looks), raster.kept_blocks, raster.kept_spans) == kept
+    assert bytes(raster.pixels) == first == _painted_by_pixel(raster, console=False)
 
 
 @pytest.mark.skipif(not hasattr(mmap, "MAP_SHARED"), reason="the panel is Linux's")
@@ -708,9 +779,11 @@ class _Recorded:
 
     def __init__(self) -> None:
         self.bands: list[tuple[int, int]] = []
+        self.images: list[object] = []
 
     def write(self, pixels, row_bytes: int, first: int, last: int) -> None:
         self.bands.append((first, last))
+        self.images.append(pixels)
 
     def close(self) -> None:
         pass
@@ -723,6 +796,10 @@ def test_the_first_frame_goes_out_whole_and_the_next_ones_in_bands() -> None:
     320. The rows above and below the grid kept a line of the console that was there
     before, because a band is only ever the rows of a text row. Thus the first frame is
     all the rows of the display, and each later frame is only the rows that changed.
+
+    Each band goes out from the pixels of the painter itself. A copy of the full frame
+    for each paint is slow on a handheld, and nothing needs one: only the thread that
+    paints draws into those pixels.
     """
     term = Terminal(53, 26)
     device = object.__new__(Device)
@@ -737,6 +814,7 @@ def test_the_first_frame_goes_out_whole_and_the_next_ones_in_bands() -> None:
     term.feed("\x1b[3;1HA")
     device._paint()
     assert shown.bands == [(0, 320), (4 + 2 * CELL_H, 4 + 3 * CELL_H)]
+    assert all(image is device._raster.pixels for image in shown.images)
 
 
 # --- the keyboard reader --------------------------------------------------------------

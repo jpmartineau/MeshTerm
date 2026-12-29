@@ -17,15 +17,20 @@ lookup, not pixel by pixel. Each triple of (6-bit row pattern, foreground, backg
 packed one time, and the twelve packed rows of a cell are kept together as a block. A text
 row is then twelve joins of its blocks, and each joined pixel row goes to the display in
 one piece. This is what makes a full paint affordable on a 1 GHz core.
+
+The blocks are kept for each style, and a style is found by its identity
+(:class:`_Look`). Thus a cell that has the style of the cell before it costs one lookup
+of its character, and nothing more.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import NamedTuple
 
 from .emoji import TILE_H, TILE_W, tile_key
 from .font import CELL_H, CELL_W, Font
-from .vt import BOLD, DIM, HIDDEN, REVERSE, RGB, STRIKE, UNDERLINE, Terminal
+from .vt import BOLD, DIM, HIDDEN, REVERSE, RGB, STRIKE, UNDERLINE, Style, Terminal
 
 #: The size of the Cardputer Zero's display, in pixels.
 PANEL_W = 320
@@ -41,6 +46,17 @@ _SHAPE = HIDDEN | UNDERLINE | STRIKE
 #: How many blocks the painter keeps before it starts again. A block is small, because it
 #: shares its rows with the spans. But a map can ask for many pairs of colours.
 _BLOCK_LIMIT = 16384
+
+#: How many spans the painter keeps before it starts again. A pair of colours has 64
+#: spans at most, one for each pattern of six pixels.
+_SPAN_LIMIT = 65536
+
+#: How many styles the painter knows before it starts that list again. The terminal makes
+#: a new style when it starts its own lists again, and an old style stays here until then.
+_LOOK_LIMIT = 8192
+
+#: The pixel that each bit of a glyph row draws, from the left.
+_MASKS = tuple(0x80 >> x for x in range(CELL_W))
 
 
 def rgb565(colour: RGB) -> bytes:
@@ -58,6 +74,37 @@ def rgb888(colour: RGB) -> bytes:
 def _blend(a: RGB, b: RGB) -> RGB:
     """Halfway from ``a`` to ``b``: how the ink of a dim cell is drawn."""
     return ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2, (a[2] + b[2]) // 2)
+
+
+class _Look(NamedTuple):
+    """How the cells of one style are drawn, and what is packed for them.
+
+    The painter finds a look by the identity of its style, because the terminal gives the
+    same style to each cell of a run, and to each run that names the same SGR sequences.
+    The look keeps its style alive, so that identity cannot go to a different style.
+
+    Two styles can draw the same thing (a default colour and the same colour by value, or
+    a second style that the terminal made for the same sequences). Their looks share
+    ``blocks`` and ``spans``, so nothing is packed two times.
+    """
+
+    #: The style of the cells.
+    style: Style
+    #: The block of each character that was drawn with this ink, paper, shape, and face.
+    blocks: dict[str, tuple[bytes, ...]]
+    #: The span of each row pattern that was drawn with this ink and paper.
+    spans: dict[int, bytes]
+    #: One pixel of ink, and one pixel of paper, packed.
+    ink: bytes
+    paper: bytes
+    #: The paper as a colour: the picture of an emoji is mixed with it.
+    bg: RGB
+    #: The flags that change the shape of a glyph (:data:`_SHAPE`).
+    shape: int
+    #: The glyph has the bold face.
+    bold: bool
+    #: The cell is dim: an emoji is drawn at half strength.
+    dim: bool
 
 
 class Raster:
@@ -106,8 +153,14 @@ class Raster:
         palette = terminal.palette
         self._bright = {palette[n]: palette[n + 8] for n in range(8)} if bold_is_bright else None
         self.pixels = bytearray(pack(default_bg) * (width * height))
-        self._spans: dict[tuple[int, RGB, RGB], bytes] = {}
-        self._blocks: dict[tuple[str, RGB, RGB, int, bool], tuple[bytes, ...]] = {}
+        # What is packed, in three layers: the look of each style (by its identity), the
+        # blocks of each ink, paper, shape, and face, and the spans of each ink and paper.
+        self._looks: dict[int, _Look] = {}
+        self._blocks: dict[tuple[RGB, RGB, int, bool], dict[str, tuple[bytes, ...]]] = {}
+        self._spans: dict[tuple[RGB, RGB], dict[int, bytes]] = {}
+        #: How many blocks, and how many spans, the painter keeps now.
+        self.kept_blocks = 0
+        self.kept_spans = 0
         self._tiles: dict[tuple[str, RGB, bool], tuple[bytes, ...] | None] = {}
         # The symbols that are text by default, which the app gives two cells when alone
         # (``☀``, ``❤``). With no request for an emoji, such a symbol stays the glyph of
@@ -118,38 +171,72 @@ class Raster:
 
             self._text = reserved()
 
-    def _span(self, bits: int, fg: RGB, bg: RGB) -> bytes:
-        """The six pixels of one glyph row, packed (cached by pattern and colours)."""
-        key = (bits, fg, bg)
-        span = self._spans.get(key)
-        if span is None:
-            ink, paper = self.pack(fg), self.pack(bg)
-            span = b"".join(ink if bits & (0x80 >> x) else paper for x in range(CELL_W))
-            if len(self._spans) > 65536:
-                self._spans.clear()
-            self._spans[key] = span
-        return span
+    def _new_look(self, style: Style) -> _Look:
+        """Work out how the cells of ``style`` are drawn, and keep the answer.
 
-    def _new_block(self, key: tuple[str, RGB, RGB, int, bool]) -> tuple[bytes, ...]:
-        """Pack the twelve pixel rows of one cell, and keep them under ``key``.
+        This is the only place that reads the colours and the flags of a style. Bold on
+        a console, reverse, and dim change the ink and the paper here, one time for each
+        style, and not one time for each cell.
+        """
+        fg = style.fg or self.default_fg
+        bg = style.bg or self.default_bg
+        flags = style.flags
+        bold = bool(flags & BOLD)
+        if bold and self._bright is not None:
+            fg, bold = self._bright.get(fg, fg), False
+        if flags & REVERSE:
+            fg, bg = bg, fg
+        dim = bool(flags & DIM)
+        if dim:
+            fg = _blend(fg, bg)
+        shape = flags & _SHAPE
+        if len(self._looks) >= _LOOK_LIMIT:
+            self._looks.clear()
+        blocks = self._blocks.get((fg, bg, shape, bold))
+        if blocks is None:
+            blocks = self._blocks[fg, bg, shape, bold] = {}
+        spans = self._spans.get((fg, bg))
+        if spans is None:
+            spans = self._spans[fg, bg] = {}
+        look = _Look(style, blocks, spans, self.pack(fg), self.pack(bg), bg, shape, bold, dim)
+        self._looks[id(style)] = look
+        return look
+
+    def _new_block(self, look: _Look, char: str) -> tuple[bytes, ...]:
+        """Pack the twelve pixel rows of one cell, and keep them in ``look``.
 
         Args:
-            key: The character of the cell (``""`` for the right half of a wide
-                character), its ink and its paper as they are drawn, the flags that
-                change its shape (:data:`_SHAPE`), and whether the glyph has the bold face.
+            look: How the style of the cell is drawn.
+            char: The character of the cell (``""`` for the right half of a wide
+                character).
         """
-        char, fg, bg, shape, bold = key
+        shape = look.shape
         if shape & HIDDEN or char == "":
             glyph = bytes(CELL_H)
         else:
-            glyph = self.font.glyph(char, bold=bold)
+            glyph = self.font.glyph(char, bold=look.bold)
         if shape & UNDERLINE:
             glyph = glyph[: CELL_H - 2] + b"\xfc" + glyph[CELL_H - 1 :]
         if shape & STRIKE:
             glyph = glyph[:6] + b"\xfc" + glyph[7:]
-        if len(self._blocks) >= _BLOCK_LIMIT:
+        if self.kept_blocks >= _BLOCK_LIMIT or self.kept_spans >= _SPAN_LIMIT:
+            # Start again. A row that is drawn at this moment keeps its looks, and the
+            # blocks that it collected, so its pixels are complete.
+            self._looks.clear()
             self._blocks.clear()
-        block = self._blocks[key] = tuple(self._span(bits, fg, bg) for bits in glyph)
+            self._spans.clear()
+            self.kept_blocks = self.kept_spans = 0
+        spans = look.spans
+        rows = []
+        for bits in glyph:
+            span = spans.get(bits)
+            if span is None:
+                ink, paper = look.ink, look.paper
+                span = spans[bits] = b"".join([ink if bits & mask else paper for mask in _MASKS])
+                self.kept_spans += 1
+            rows.append(span)
+        block = look.blocks[char] = tuple(rows)
+        self.kept_blocks += 1
         return block
 
     def _tile(self, cluster: str, bg: RGB, dim: bool) -> tuple[bytes, ...] | None:
@@ -221,44 +308,50 @@ class Raster:
         for a text row. A full paint took approximately ten times longer (measured with a
         replay of a session on a PicoCalc, 2026-12-28).
 
+        Twelve writes, and not one. The twelve pixel rows with the margin of the display
+        between them are one piece of 7,676 bytes, and one write of that piece looks
+        faster. On the PicoCalc it made each text row 0.27 ms slower, in the same replay:
+        there, a new buffer of that size for each text row costs more than the eleven
+        writes that it saves.
+
         The picture of an emoji is a block also. It is as tall as a cell and as wide as
         two cells, so it has the place of its two cells in the join.
+
+        A cell asks for its look only when its style is not the style of the cell before
+        it. The painter worked out the ink and the paper of each cell before, and then
+        looked for the block by a key of five parts. That painter took 35% longer for the
+        pages of a session, and 54% longer when their colours were new to it (measured
+        with a replay of 72 keys of a session on a PicoCalc, 2026-12-28).
         """
         cells = self.terminal.screen[row]
         emoji = self.font.emoji
-        known = self._blocks
-        bright = self._bright
-        default_fg, default_bg = self.default_fg, self.default_bg
+        looks = self._looks
         last = len(cells) - 1
         blocks: list[tuple[bytes, ...]] = []
+        add = blocks.append
+        seen: Style | None = None
         covered = False
         for col, (char, style) in enumerate(cells):
             if covered:
                 # The right half of an emoji that the cell before drew.
                 covered = False
                 continue
-            fg = style.fg or default_fg
-            bg = style.bg or default_bg
-            flags = style.flags
-            bold = bool(flags & BOLD)
-            if bold and bright is not None:
-                fg, bold = bright.get(fg, fg), False
-            if flags & REVERSE:
-                fg, bg = bg, fg
-            if flags & DIM:
-                fg = _blend(fg, bg)
-            if emoji and char and col < last and cells[col + 1][0] == "" and not flags & HIDDEN:
+            if style is not seen:
+                seen = style
+                look = looks.get(id(style)) or self._new_look(style)
+                known = look.blocks
+            if emoji and char and col < last and cells[col + 1][0] == "":
                 # A wide character. A colour tile is drawn across its two cells. A text
                 # symbol that the cell font has, written with no request for an emoji,
                 # stays the glyph of the font.
                 text_glyph = len(char) == 1 and self.font.has(ord(char)) and char in self._text
-                tile = None if text_glyph else self._tile(char, bg, bool(flags & DIM))
-                if tile is not None:
-                    blocks.append(tile)
-                    covered = True
-                    continue
-            key = (char, fg, bg, flags & _SHAPE, bold)
-            blocks.append(known.get(key) or self._new_block(key))
+                if not text_glyph and not look.shape & HIDDEN:
+                    tile = self._tile(char, look.bg, look.dim)
+                    if tile is not None:
+                        add(tile)
+                        covered = True
+                        continue
+            add(known.get(char) or self._new_block(look, char))
         pixels, stride = self.pixels, self.stride
         at = (self.top + row * CELL_H) * stride + self.left * self.bpp
         size = len(cells) * CELL_W * self.bpp

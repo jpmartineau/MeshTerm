@@ -188,6 +188,8 @@ class Terminal:
         # :meth:`_restyle`).
         self._resets: dict[str, Style] = {}
         self._changes: dict[tuple[str, int], tuple[Style, Style]] = {}
+        # The style of an erased cell, for each paper (refer to :meth:`_erase_style`).
+        self._erased: dict[RGB, Style] = {}
         # The app decides which codepoints are one glyph, and this terminal has no rule of
         # its own. The import is here, and not at the top of the module, because it loads
         # the TUI.
@@ -225,6 +227,11 @@ class Terminal:
         (:meth:`_step`) reads all other characters, one at a time: a control character,
         the other escape sequences, and a sequence that ``data`` has only a part of. The
         result is the same as if the state machine read each character of ``data``.
+
+        A frame of the TUI is almost only four things: a run of text, a group of SGR
+        sequences that the cache knows, an erase to the end of the row, and the two
+        characters that end a row. Each of them is done here, with no call to the method
+        that does all of its kind. That method is its definition.
         """
         at, end = 0, len(data)
         while at < end:
@@ -232,20 +239,37 @@ class Terminal:
                 self._step(data[at])
                 at += 1
                 continue
+            resets = self._resets  # a reset of the terminal (RIS) makes a new one
             for found in _PIECES(data, at):
                 kind = found.lastindex
                 if kind == 1:
                     self._write(found.group())
                 elif kind == 2:
-                    self._restyle(found.group())
+                    group = found.group()
+                    style = resets.get(group)
+                    if style is None:
+                        self._restyle(group)
+                    else:
+                        self.style = style
                 elif kind == 4:
-                    self._csi(found.group(3), found.group(4))
+                    final = found.group(4)
+                    if final == "K" and not found.group(3):
+                        self._erase(self.y, self.x, self.cols - 1)
+                    else:
+                        self._csi(found.group(3), final)
                 else:
-                    self._step(found.group())
-                    if self._state != _GROUND:
-                        # A sequence started. The state machine reads it to its end.
-                        at = found.end()
-                        break
+                    char = found.group()
+                    if char == "\r":
+                        self.x = 0
+                        self._wrap_pending = False
+                    elif char == "\n":
+                        self._linefeed()
+                    else:
+                        self._step(char)
+                        if self._state != _GROUND:
+                            # A sequence started. The state machine reads it to its end.
+                            at = found.end()
+                            break
             else:
                 return
 
@@ -337,9 +361,28 @@ class Terminal:
         The narrow characters of the run go to :meth:`_run`, in the longest pieces that
         the run has. Each other character goes to :meth:`_print` by itself: a wide
         character, a character with no width, or a part of an emoji.
+
+        Almost each run of a frame is narrow and ends before the last cell of its row.
+        Such a run is written here as one slice. This is what :meth:`_run` does with it,
+        less the questions that have one answer for a run of this kind.
         """
         known = self._narrow
         if known.issuperset(text):
+            x = self.x
+            stop = x + len(text)
+            if stop < self.cols and not (self._wrap_pending or self._ragged):
+                row = self.screen[self.y]
+                if x == 0 or len(row[x - 1][0] or row[x - 2][0]) == 1:
+                    # The glyph before the run has one codepoint, so no character joins it.
+                    if x and row[x][0] == "":
+                        row[x - 1] = (" ", row[x - 1][1])
+                    if row[stop][0] == "":
+                        row[stop] = (" ", row[stop - 1][1])
+                    style = self.style
+                    row[x:stop] = [(char, style) for char in text]
+                    self._dirty.add(self.y)
+                    self.x = stop
+                    return
             self._run(text)
             return
         narrow = self._is_narrow
@@ -481,8 +524,20 @@ class Terminal:
             row[x + 1] = (" ", style)
 
     def _erase_style(self) -> Style:
-        """The style of an erased cell: the current background, and nothing else."""
-        return PLAIN if self.style.bg is None else Style(bg=self.style.bg)
+        """The style of an erased cell: the current background, and nothing else.
+
+        Each paper has one style, kept. The painter finds what it packed for a style by
+        the identity of that style, so a new style for each erase made it start again.
+        """
+        paper = self.style.bg
+        if paper is None:
+            return PLAIN
+        style = self._erased.get(paper)
+        if style is None:
+            if len(self._erased) >= _STYLE_LIMIT:
+                self._erased.clear()
+            style = self._erased[paper] = Style(bg=paper)
+        return style
 
     def _erase(self, row: int, first: int, last: int) -> None:
         first, stop = max(0, first), min(self.cols, last + 1)
