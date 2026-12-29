@@ -172,10 +172,13 @@ it. Read it before you touch the F-key lane, a handheld's keyboard, or the emula
   lit, and draws nothing new until a key, so a MeshTerm left in the *console* looks alive
   and is stale. Never add a sleep back for "parity". Proven on the handheld (2026-12-29):
   the default, `MESHTERM_OWN_DISPLAY=0`, the preference off and a missing font each landed
-  where they should, and SIGTERM and SIGKILL gave back a lit console in text mode. Still
-  owed there: five minutes with no key, watched, to see the display stay live (the kernel's
-  `do_blank_screen` skips a console that is not in text mode). Measured against the console
-  on the handheld
+  where they should, and SIGTERM and SIGKILL gave back a lit console in text mode. And the
+  display stays live with no key: eight minutes in the Live feed under the simulator, past
+  the 300 s of `consoleblank`, read by instrument and not by eye — the console stayed in
+  graphics mode, the light stayed on, and 420–432 paints (56 MB) went to the display in
+  every one of the eight minutes, the frame read back different each time, and the Esc
+  after it answered in 108 ms (the kernel's `do_blank_screen` skips a console that is not
+  in text mode). Measured against the console on the handheld
   (2026-12-28, `drive_display.py`): Esc 590–638 → 161–205 ms, a repeated ↓ 10–45 ms slower,
   start +1.3 s, idle and memory level. `meshterm emulate picocalc-lyra` shows the full-colour
   PicoCalc (`devices.PICOCALC_LYRA_DEVICE`), `--console` the console's look
