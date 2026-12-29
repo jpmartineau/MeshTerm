@@ -182,18 +182,30 @@ You need **Python 3.10 or newer**. This is the only requirement. MeshTerm instal
 other parts by itself.
 
 ```bash
-pip install git+https://github.com/jpmartineau/MeshTerm
+pip install mesh-term
 meshterm
 ```
 
 `meshterm` opens the full-screen menu. This is the complete installation.
 
+The name of the package is **`mesh-term`**, with a hyphen, because PyPI does not permit
+the name `meshterm` ([read why](https://github.com/pypi/support/issues/12162)). The
+command is `meshterm`, with no hyphen.
+
 **Do you not want to change your system Python?** [pipx](https://pipx.pypa.io/) puts the
 app in its own private environment. It also gives you a normal `meshterm` command:
 
 ```bash
-pipx install git+https://github.com/jpmartineau/MeshTerm
+pipx install mesh-term
 ```
+
+**Do you want the newest changes before their release?** Install from the repository:
+
+```bash
+pip install git+https://github.com/jpmartineau/MeshTerm
+```
+
+To set up a development environment, refer to [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Do you not have a radio yet?** `meshterm --mock` runs the complete app on a simulated
 mesh. You can look at the app before you buy anything.
@@ -203,14 +215,6 @@ mesh. You can look at the app before you buy anything.
 Install MeshTerm from M5Stack's app store on the handheld. Its share code is `MTRM`.
 MeshTerm works on both models, the Cardputer Zero and the Cardputer Zero Lite.
 [MeshTerm on the Cardputer Zero](docs/devices/cardputer-zero.md) has the details.
-
-### Coming
-
-**`pip install mesh-term`** will work after the package is published. It is not published
-yet, because the question of the name is not resolved
-([read why](https://github.com/pypi/support/issues/12162)).
-
-To set up a development environment, refer to [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
