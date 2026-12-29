@@ -27,6 +27,7 @@ import pytest
 from prompt_toolkit.input.defaults import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
+from meshterm import platforms
 from meshterm.core.radionode import _forget_edge_threads
 from meshterm.core.transmit_lock import TransmitLock
 from meshterm.emulator import framebuffer
@@ -224,6 +225,28 @@ async def test_a_tap_reaches_the_screen_as_esc(quick) -> None:
 
         await asyncio.wait_for(session.run(main()), timeout=5)
     assert results == [None], "the page took the tap as its Esc and closed"
+
+
+async def test_a_front_end_of_the_emulator_gets_its_esc_with_no_wait() -> None:
+    """Where a front end types the keys, a lone Esc is not held back to look for a sequence.
+
+    prompt_toolkit waits half a second after an Esc byte, because a terminal can send
+    the rest of an arrow key late. A front end of the emulator types each key whole, so
+    there the wait is zero. In a terminal, the wait stays as prompt_toolkit set it.
+    """
+    waits: dict[str, float] = {}
+
+    async def note(session: TuiSession, name: str) -> None:
+        async def main() -> None:
+            waits[name] = session._app.ttimeoutlen
+
+        await asyncio.wait_for(session.run(main()), timeout=5)
+
+    with create_pipe_input() as inp:
+        await note(_running(inp), "terminal")
+    with create_pipe_input() as inp, platforms.drawn_by_meshterm():
+        await note(_running(inp), "emulator")
+    assert waits == {"terminal": 0.5, "emulator": 0}
 
 
 async def test_a_hold_raises_the_box_and_letting_go_undoes_it(quick) -> None:

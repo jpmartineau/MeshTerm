@@ -54,6 +54,13 @@ version.
   of a frame, and the step that paints the pixels. So a change of screen has less delay.
   Each pixel is the same as before. The emulator on the desktop is faster in the same way.
 
+- **Esc acts at once on the Cardputer Zero.** Until now, a press of Esc had its effect
+  half a second after you released the key. MeshTerm waited for more characters, because
+  a terminal can send an arrow key as an Esc and then the rest. But where MeshTerm draws
+  the display itself, each key arrives whole, so that wait gave nothing. Now a screen
+  closes as soon as you release Esc. The emulator on the desktop and the `--own-display`
+  option of the PicoCalc have the same change. A hold of Esc still quits.
+
 ## [1.0.5] - 2026-12-27
 
 **MeshTerm now shows which nodes route on fewer bytes of a key than your radio.** That is

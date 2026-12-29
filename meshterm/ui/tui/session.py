@@ -37,7 +37,7 @@ from rich.text import Text
 
 from ...core import win32dll
 from ...persistence.logging import get_logger
-from ...platforms import get_platform
+from ...platforms import drawing_itself, get_platform
 from ...services import hold_to_quit, modifier_watch
 from . import barenav, colsnap, fastrender, fkeys, frame
 from .emoji_width import ClusterTextControl
@@ -2055,6 +2055,15 @@ class TuiSession:
             # increases the depth.
             color_depth=_color_depth(),
         )
+        if drawing_itself():
+            # A front end of the emulator types each key as one whole sequence. Thus a
+            # lone Esc byte is the Esc key, and never the start of an arrow key.
+            # prompt_toolkit does not know that: it waits ``ttimeoutlen`` (0.5 s) for the
+            # rest of a sequence, because a terminal can send a sequence in two parts.
+            # Here that wait held each Esc back for half a second and gave nothing. We
+            # measured it on the PicoCalc, 2026-12-28: a screen closed approximately
+            # 690 ms after its Esc with the wait, and 190 ms after it with no wait.
+            app.ttimeoutlen = 0
         if fastrender.enabled():
             # Use the row-diff renderer for plain full-screen frames. It is built with the
             # same arguments that Application gave the standard renderer. Thus all is
