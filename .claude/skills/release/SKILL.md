@@ -19,8 +19,9 @@ publishes "No changelog entry for X.Y.Z."
 ## Two things this skill never does
 
 - **Never runs `release.yml`.** That is the **PyPI** publish, and it is deliberately hard
-  to fire: no automatic trigger, a typed version that must match the build, and a `pypi`
-  environment gate. PyPI has no rename and no true delete. It runs only when JP says so in
+  to fire: no automatic trigger, a typed version that must match the build, a commit that
+  must be that version's tag (the PyPI page's links and screenshots point at the tag), and
+  a `pypi` environment gate. PyPI has no rename and no true delete. It runs only when JP says so in
   that moment, from the Actions tab, by hand. The name `meshterm` is on PyPI's prohibited
   list anyway — the project publishes as `mesh-term`.
 - **Never picks the version silently when it isn't a patch.** Default is a **patch** bump

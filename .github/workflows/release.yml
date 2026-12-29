@@ -7,11 +7,12 @@
 # side effect is not one you can take back.
 #
 # So: a human runs this, from the Actions tab, on purpose, and types the version
-# to prove they meant this version. Three gates before anything leaves the runner:
+# to prove they meant this version. Four gates before anything leaves the runner:
 #
 #   1. no automatic trigger at all
 #   2. the typed version must equal the version actually built
-#   3. the `pypi` environment, which can require a reviewer in repo settings
+#   3. the commit must be the tag of that version (`v0.9.0`)
+#   4. the `pypi` environment, which can require a reviewer in repo settings
 #
 # It publishes whatever version is in the tree. There is no version argument, so
 # this cannot publish something other than what is committed.
@@ -68,6 +69,31 @@ jobs:
           fi
           echo "confirmed: $BUILT"
 
+      # The page of this version on PyPI points at the tag of this version. The build
+      # changes each relative path of the README into a URL at `v<version>` (refer to
+      # `[tool.hatch.metadata.hooks.fancy-pypi-readme]` in pyproject.toml). If the tag
+      # does not exist, each screenshot and each link of that page is broken, and PyPI
+      # accepts a version only one time. The tag must also be this commit, so that PyPI
+      # and the GitHub release hold the same tree.
+      - name: Confirm this commit is the tag of the version
+        shell: bash
+        env:
+          BUILT: ${{ steps.built.outputs.version }}
+        run: |
+          tag="v$BUILT"
+          # The checkout is shallow and has no tags, so get this one tag.
+          git fetch --quiet --depth=1 origin "refs/tags/$tag:refs/tags/$tag" || true
+          tagged=$(git rev-parse --quiet --verify "refs/tags/$tag^{commit}" || true)
+          if [ -z "$tagged" ]; then
+            echo "::error::There is no tag '$tag'. Release $BUILT first. Nothing published."
+            exit 1
+          fi
+          if [ "$tagged" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::This commit is not the tag '$tag'. Run this workflow from the tag. Nothing published."
+            exit 1
+          fi
+          echo "confirmed: this commit is $tag"
+
       - uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -79,7 +105,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Configure this environment in repo settings with a required reviewer, and it
-    # becomes a fourth gate: the job waits for an approval before it runs. The name
+    # becomes a fifth gate: the job waits for an approval before it runs. The name
     # must also match the environment set on the PyPI trusted publisher, or the OIDC
     # exchange fails with an unhelpful error. If the publisher has no environment
     # configured, delete this line.

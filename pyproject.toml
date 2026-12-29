@@ -2,7 +2,11 @@
 # Hatchling 1.26 is the first version that writes the PEP 639 fields below
 # (`License-Expression`, `License-File`) into the metadata. An older version builds a
 # wheel that says nothing about the licence, and it gives no warning.
-requires = ["hatchling>=1.26"]
+#
+# `hatch-fancy-pypi-readme` makes the long description of the package from `README.md`
+# (refer to `[tool.hatch.metadata.hooks.fancy-pypi-readme]` below). Version 23.2.0 is the
+# first version that knows the `$HFPR_VERSION` placeholder.
+requires = ["hatchling>=1.26", "hatch-fancy-pypi-readme>=23.2.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -11,9 +15,10 @@ build-backend = "hatchling.build"
 # change because of this. The `[tool.hatch.build.targets.wheel]` section below makes the
 # wheel contain the `meshterm/` package under this different name.
 name = "mesh-term"
-dynamic = ["version"]
+# The build makes `readme` from `README.md` (refer to
+# `[tool.hatch.metadata.hooks.fancy-pypi-readme]` below), so it is dynamic also.
+dynamic = ["version", "readme"]
 description = "MeshTerm is a full-featured TUI MeshCore client for your terminal. Connects to a companion over USB, Bluetooth, or TCP. For Windows, macOS, and Linux."
-readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Jean-Pierre Martineau" }]
 license = "Apache-2.0"
@@ -101,6 +106,45 @@ meshterm = "meshterm.cli:main"
 # package attribute and the distribution metadata cannot become different.
 [tool.hatch.version]
 path = "meshterm/__init__.py"
+
+# PyPI shows the README as the page of the project, but PyPI does not resolve a relative
+# path. There, each screenshot is a broken image, and each link to a file of the
+# repository goes nowhere. This hook makes the long description of the package from
+# `README.md` when the package builds, and it changes each relative path into a full URL on
+# GitHub. `README.md` itself keeps its relative paths, because GitHub resolves them and
+# they also work in a clone.
+#
+# Each URL names the tag of the version (`v$HFPR_VERSION`), not `main`. PyPI keeps one page
+# for each version, and a tag does not move. Thus the page of an old version keeps the
+# screenshots and the documents of that version. The tag must exist before the package
+# goes to PyPI, and `.github/workflows/release.yml` refuses a commit that is not this tag.
+#
+# `tests/test_pypi_readme.py` applies these patterns to `README.md`. It fails when a
+# reference stays relative, and when a URL points at a file that is not in the repository.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+# A picture comes from the raw host, because a `blob` URL returns a web page and not the
+# image. The Markdown image goes first. After it, the pattern for a link finds only links.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(!\[[^\]]*\]\()(?![a-zA-Z][a-zA-Z0-9+.-]*:|#)([^)\s]+)'
+replacement = '\1https://raw.githubusercontent.com/jpmartineau/MeshTerm/v$HFPR_VERSION/\2'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\bsrc="(?![a-zA-Z][a-zA-Z0-9+.-]*:|#)([^"]+)"'
+replacement = 'src="https://raw.githubusercontent.com/jpmartineau/MeshTerm/v$HFPR_VERSION/\1"'
+
+# A link to a document opens the page of that file on GitHub.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:|#)([^)\s]+)\)'
+replacement = '](https://github.com/jpmartineau/MeshTerm/blob/v$HFPR_VERSION/\1)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\bhref="(?![a-zA-Z][a-zA-Z0-9+.-]*:|#)([^"]+)"'
+replacement = 'href="https://github.com/jpmartineau/MeshTerm/blob/v$HFPR_VERSION/\1"'
 
 [tool.hatch.build.targets.wheel]
 packages = ["meshterm"]
