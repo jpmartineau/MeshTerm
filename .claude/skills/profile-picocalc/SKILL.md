@@ -164,8 +164,9 @@ holds font glyph indices.
 
 ## The two display modes: `drive_display.py`
 
-MeshTerm can draw the PicoCalc in two ways: through the Linux console, or on the display
-itself (`meshterm --own-display`). `drive_console.py` cannot compare them, because it
+MeshTerm can draw the PicoCalc in two ways: on the display itself, which is the default
+since 2026-12-29, or through the Linux console (`meshterm --no-own-display`, or the
+`Full colour` preference off). `drive_console.py` cannot compare them, because it
 stops its clock at a pseudo-terminal and the own-display mode has none. Use
 `drive_display.py` for all work on the own-display mode, and for each comparison of the
 two modes.

@@ -57,8 +57,9 @@ name wins over the file. Never paste these values into the skill or a commit.
 
   That appends the user to the `video` line, with a comma only if it already has members.
   Check it with `grep ^video: /etc/group`. It takes effect at the next SSH login.
-- **"the frame is entirely black"**: the console has blanked. Ask JP to press a key on the
-  device, then take the shot again.
+- **"the frame is entirely black"**: the display went dark. The console blanks after five
+  minutes with no key press, and a MeshTerm that draws the display itself paints a black
+  frame after the same time. Ask JP to press a key on the device, then take the shot again.
 - **The colours look wrong**: the script reads the colour layout from the framebuffer
   driver rather than assuming it, so this would be a driver reporting the wrong layout.
   Compare against the panel before changing anything.
@@ -70,6 +71,12 @@ name wins over the file. Never paste these values into the skill or a commit.
   console text** from `/dev/vcsu1` before you report what it shows, and read the colour
   out of the app's own bytes instead (`drive_console.py --tee FILE`, then read the SGR
   codes), which also says which of the 16 slots the app chose.
+- **MeshTerm draws the display itself** (the default since 2026-12-29, in full colour):
+  then the shot is right, because MeshTerm writes its pixels into `/dev/fb0`. But
+  `/dev/vcsu1` is wrong there: it holds the text of the shell behind MeshTerm, not the
+  app. `meshterm platform` on the device says which of the two draws. For the text of
+  such a screen, the `profile-picocalc` skill's `drive_display.py` reads it out of the
+  pixels.
 
 The checkerboard flicker in the panel's top two rows will not appear in the screenshot.
 That is an electrical artefact of the panel, not something in the framebuffer, so the

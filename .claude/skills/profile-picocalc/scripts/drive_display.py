@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Time MeshTerm on the PicoCalc from a key press to the display, in each display mode.
 
-MeshTerm can draw the PicoCalc in two ways: through the Linux console (the default), or
-on the display itself (`meshterm --own-display`). This tool measures the two with the
-same instrument, so that a comparison of them is fair:
+MeshTerm can draw the PicoCalc in two ways: on the display itself (the default), or
+through the Linux console (`meshterm --no-own-display`). This tool measures the two with
+the same instrument, so that a comparison of them is fair:
 
 * **The key press is a real key event.** The tool writes it into the event device of the
   keyboard (`/dev/input/event0`). The kernel gives it to the console, or to MeshTerm when
@@ -25,6 +25,9 @@ that: it runs in the shell of the console and starts MeshTerm when this tool ask
     python drive_display.py --mode console --script tour.txt --out a.json
     python drive_display.py --mode own --script tour.txt --out b.json
     python drive_display.py --stop                  # ends serve.sh, the prompt comes back
+
+`--mode default` starts MeshTerm with no option, as a user does. It is the check that the
+default gets the display: the tour fails if MeshTerm stays in the console.
 
 Tour lines (a `#` starts a comment):
 
@@ -420,7 +423,7 @@ class Tour:
                 os.remove(os.path.join(self.run_dir, name))
             except FileNotFoundError:
                 pass
-        if self.args.mode == "own":
+        if self.args.mode != "console":
             self.screen.prepare()
         mode = self.args.mode + ("-mock" if self.args.mock else "")
         request = os.path.join(self.run_dir, "request")
@@ -437,7 +440,7 @@ class Tour:
         with open(pid_file) as handle:
             self.pid = int(handle.read())
         started = os.stat(pid_file).st_mtime
-        own = self.args.mode == "own"
+        own = self.args.mode != "console"
         watch = Watch(self.spi)
         seen = None
         deadline = now() + 90
@@ -787,7 +790,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--serve", action="store_true", help="start serve.sh on the console")
     parser.add_argument("--stop", action="store_true", help="end serve.sh")
-    parser.add_argument("--mode", choices=("console", "own"), default="console")
+    parser.add_argument("--mode", choices=("console", "own", "default"), default="console")
     parser.add_argument("--mock", action="store_true", help="the simulator and a home of its own")
     parser.add_argument("--script", help="the tour to run")
     parser.add_argument("--out", default="", help="write the measurements here, as JSON")

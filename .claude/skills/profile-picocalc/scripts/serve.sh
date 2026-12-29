@@ -11,10 +11,18 @@
 # from (a copy of the repository with a change to measure), or a program that wraps
 # MeshTerm (trace_display.py).
 #
-#   console        meshterm
+#   console        meshterm, drawn by the Linux console
 #   own            meshterm --own-display
-#   console-mock   meshterm --mock, with a home directory of its own
+#   default        meshterm, as a user starts it: no option and no variable
+#   console-mock   meshterm --mock in the console, with a home directory of its own
 #   own-mock       meshterm --own-display --mock, with a home directory of its own
+#   default-mock   meshterm --mock, with a home directory of its own
+#
+# MeshTerm draws the display itself by default. A console mode sets
+# MESHTERM_OWN_DISPLAY=0 to keep the console. It is the variable and not the
+# --no-own-display option, because each version of MeshTerm reads the variable, also a
+# tree from before the default. An own mode gives the option, so a display that
+# MeshTerm cannot take is an error, and not a run in the console that looks like one.
 
 DIR=$(cd "$(dirname "$0")" && pwd)
 RUN="$DIR/run"
@@ -36,9 +44,9 @@ start() {
     mode=$1
     source_tree=$2
     case "$mode" in
-        console) set -- ;;
+        console | default) set -- ;;
         own) set -- --own-display ;;
-        console-mock) set -- --mock ;;
+        console-mock | default-mock) set -- --mock ;;
         own-mock) set -- --own-display --mock ;;
         *)
             echo "serve.sh: no mode is called '$mode'"
@@ -47,14 +55,20 @@ start() {
     esac
     mock_home=""
     case "$mode" in *-mock) mock_home="$RUN/home" ;; esac
+    keep_console=""
+    case "$mode" in console*) keep_console=1 ;; esac
     # The inner shell writes its process id and then becomes MeshTerm, so the tool
     # knows which process it started.
-    MT_HOME="$mock_home" MT_SOURCE="$source_tree" MT_RUN="$RUN" MT_VENV="$VENV" sh -c '
+    MT_HOME="$mock_home" MT_SOURCE="$source_tree" MT_RUN="$RUN" MT_VENV="$VENV" \
+        MT_CONSOLE="$keep_console" sh -c '
         if [ -n "$MT_HOME" ]; then
             export MESHTERM_HOME="$MT_HOME" MESHTERM_EMULATOR_FONTS="$HOME/.meshterm/fonts"
         fi
+        if [ -n "$MT_CONSOLE" ]; then
+            export MESHTERM_OWN_DISPLAY=0
+        fi
         run="$MT_RUN" venv="$MT_VENV" source_tree="$MT_SOURCE"
-        unset MT_HOME MT_SOURCE MT_RUN MT_VENV
+        unset MT_HOME MT_SOURCE MT_RUN MT_VENV MT_CONSOLE
         # An empty console: the tool then reads only what this start of MeshTerm drew.
         printf "\\033[H\\033[2J"
         echo "$$" > "$run/pid"
