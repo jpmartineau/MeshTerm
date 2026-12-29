@@ -10,6 +10,10 @@
 # does not, on purpose: the tests resolve freely, so that they meet a new version of a
 # library early, while a release stays on the versions that a person proved.
 #
+# The Homebrew formula reads this file too, from the source archive of each release
+# (`Formula/meshterm.rb` in the repository `jpmartineau/homebrew-meshterm`). Do not move
+# this file and do not rename it, or `brew install` fails for the next release.
+#
 # Only the libraries that MeshTerm names itself are here. What those libraries bring with
 # them is not pinned, because the five legs of the build (Windows, two Macs, and two Linux
 # machines) each resolve a set of their own, and a list made on one machine cannot speak

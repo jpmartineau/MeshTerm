@@ -300,6 +300,37 @@ gh release view vX.Y.Z --json assets --jq '.assets | length'
 If a *build* fails, the tag is already public: fix forward with a new patch version rather
 than deleting and re-pushing a tag people may have fetched.
 
+### Give the release to Homebrew
+
+MeshTerm also installs with Homebrew (`brew install jpmartineau/meshterm/meshterm`), from
+the repository `jpmartineau/homebrew-meshterm`. Its checkout is beside this one, at
+`../homebrew-meshterm`. The `Bump` workflow of that repository looks for a new release each
+day. It writes the release into the formula, installs it on a Mac and on Linux, runs the
+test of the formula, and only then commits. Do not wait for the daily run. Start it when
+the release is published:
+
+```
+gh workflow run bump.yml -R jpmartineau/homebrew-meshterm
+gh run watch -R jpmartineau/homebrew-meshterm --exit-status
+git -C ../homebrew-meshterm pull --ff-only
+grep '^  url' ../homebrew-meshterm/Formula/meshterm.rb
+```
+
+The last line must name the new tag. Three things to know:
+
+- The workflow follows the newest **published** release, not the newest tag. It does
+  nothing before the `create the release` job is done.
+- The formula installs the libraries from PyPI, each at the version in
+  `packaging/constraints.txt` of the tag, with Homebrew's `python@3.14`. If the install
+  fails there, the formula keeps the previous release, and nobody gets a broken one. Read
+  the run. The usual cause is a library that has no wheel for that Python on one system.
+- GitHub turns off a scheduled workflow after 60 days with no activity in its repository.
+  If `gh workflow run` says that the workflow is disabled, run
+  `gh workflow enable bump.yml -R jpmartineau/homebrew-meshterm` first.
+
+A missing macOS runner can cancel a job there, as it can here. `gh run rerun <id> --failed
+-R jpmartineau/homebrew-meshterm` repairs it.
+
 ### Tell each fixed issue which release has its fix
 
 An issue is closed when its fix is pushed (JP, 2026-11-16), so the reporter does not yet

@@ -11,6 +11,16 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- **Homebrew installs MeshTerm**, on a Mac with Apple silicon and on Linux:
+  `brew install jpmartineau/meshterm/meshterm`. Homebrew installs Python and the libraries
+  for you, and macOS shows no warning, because you do not download a binary. After that,
+  `brew upgrade meshterm` gets each new release. Type the full name, with its two slashes,
+  because it tells Homebrew that you trust this formula. On an Intel Mac, the download
+  stays the better way, because Homebrew must build Python from the source there
+  ([#48](https://github.com/jpmartineau/MeshTerm/issues/48)).
+
 ## [1.0.7] - 2026-12-29
 
 **MeshTerm is now on PyPI.** `pip install mesh-term` installs it, and you do not have to

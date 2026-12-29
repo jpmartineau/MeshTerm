@@ -139,8 +139,9 @@ Windows, rename it to `meshterm.exe`. Then you can run `meshterm` from any folde
 > [code signing policy](#code-signing-policy) below gives the details. The Mac builds will
 > stay unsigned, because Apple charges a fee for signing and this is a free side project.
 > Each release has a `SHA256SUMS` file. Use it to check the file that you got.
-> [Installing with pip or pipx](#or-install-with-pip) avoids the problem, because you do not
-> download a binary.
+> [Homebrew](#or-install-with-homebrew) (on Apple silicon),
+> [pip, and pipx](#or-install-with-pip) avoid the problem, because you do not download a
+> binary.
 >
 > The page of each release also has these commands, written for **that exact version**, next
 > to its own downloads.
@@ -175,6 +176,25 @@ they are necessary.
 > ```
 >
 > Use the same variable if you run two radios and you want to keep them separate.
+
+### Or install with Homebrew
+
+On a Mac with Apple silicon or on Linux, [Homebrew](https://brew.sh) installs MeshTerm with
+one command:
+
+```bash
+brew install jpmartineau/meshterm/meshterm
+meshterm
+```
+
+Type the full name, with its two slashes. It tells Homebrew that you trust this formula.
+Homebrew installs Python and the libraries for you, and macOS shows no warning.
+`brew upgrade meshterm` gets each new release. The
+[Homebrew repository of MeshTerm](https://github.com/jpmartineau/homebrew-meshterm) has
+the details.
+
+On an **Intel** Mac, use the download above. Homebrew has no ready-made packages for Intel
+Macs, so it builds Python from the source first, and that takes more than 30 minutes.
 
 ### Or install with pip
 
