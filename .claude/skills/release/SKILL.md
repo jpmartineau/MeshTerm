@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a MeshTerm release — pick the version, write the changelog entry from the commits since the last tag, bump `__version__`, commit, tag, push so the GitHub release builds, and hand JP a Discord announcement to post. Use when JP says to release, cut a release, ship a version, tag a version, or bump the version, and when asked what would go into the next release.
+description: Cut a MeshTerm release — pick the version, write the changelog entry from the commits since the last tag, bump `__version__`, commit, tag, push so the GitHub release builds, and hand JP a Discord announcement to post and a message for the Public channel of his mesh to send. Use when JP says to release, cut a release, ship a version, tag a version, or bump the version, and when asked what would go into the next release.
 ---
 
 # Cutting a MeshTerm release
@@ -348,8 +348,34 @@ Cardputer Zero: update MeshTerm from the app store on the device.
 ⭐ If you enjoy MeshTerm, please star it on GitHub: https://github.com/jpmartineau/MeshTerm. Every star gives the project more credibility and helps other MeshCore users find it. Thank you!
 ```
 
-Say who it was written for, then show it last in the reply, so it's the easiest thing to
-copy.
+Say who it was written for, then show it at the end of the reply, with the mesh message of
+step 8 directly after it, so the two are the easiest things to copy.
+
+## 8. The mesh message, for JP to send
+
+Always give JP a second text with the Discord announcement: one message for the Public
+channel of his local mesh (JP, 2026-12-29: "Always provide that snippet when releasing,
+alongside the discord snippet."). **He sends it himself**, from his own radio. Never
+transmit it, and never queue it in the courier.
+
+The people who read it are on the mesh, and many of them do not use MeshTerm yet. A channel
+message also has a hard limit. So its rules are not those of the Discord text:
+
+- **One message of 130 UTF-8 bytes at most** (`CHANNEL_BYTE_LIMIT` in
+  `meshterm/ui/tui/prompt.py`). Past that limit, the companion drops the packet and gives
+  no error. Count the bytes with Python, never by eye, and tell JP the count.
+- ASCII only. An emoji costs four bytes and an accented letter costs two, and not each
+  client draws them.
+- Plain text on one line: no markdown, no mention, and no line break. A mesh client shows
+  the text as it is.
+- The version, one or two headline changes, and `https://meshterm.net`. The site is short,
+  and it has the download. A link to the GitHub release is too long.
+
+Show it in a code block of its own, after the Discord announcement:
+
+```
+MeshTerm 1.0.6 is out: full colour on the PicoCalc and colour emoji on the Cardputer Zero. https://meshterm.net
+```
 
 ## At 0.9.0 the changelog resets
 
