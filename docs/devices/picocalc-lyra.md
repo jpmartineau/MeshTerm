@@ -80,8 +80,8 @@ display, but it does not copy the machine. It shows you what you will build.
 | PicoCalc kit | ClockworkPi PicoCalc | $89 | [clockworkpi.com/product-page/picocalc](https://www.clockworkpi.com/product-page/picocalc) | The kit has a Raspberry Pi Pico 1H, a screen, a keyboard, a shell, a hex key, and a 32 GB SD card. **It does not have 18650 batteries.** |
 | Luckfox Lyra | "Luckfox Lyra 128MB, pre-soldered header, no NAND" | $20–25 | [luckfox.com/Luckfox-Lyra](https://www.luckfox.com/Luckfox-Lyra) | Buy the **plain 128 MB RAM, Pico-form-factor** variant, **with the header pre-soldered**. Other RAM sizes have pinouts that do not fit. This is the one part of the list where the wrong SKU does not work. |
 | microSD card | 16 GB+, Class 10 or better | $6–10 | none | The stock 32 GB card of the PicoCalc works. It is more than the minimum of 8 GB. You can use it again and not buy a new card. |
-| An 18650 battery | For example Samsung 30Q, Molicel P26A, Sony VTC6 (examples, not endorsements) | $5–10 | none | **Unprotected**, flat-top or button-top, Ø18 × 65–69 mm. One battery is enough to run the machine. A second battery is optional (refer to [the battery note](#a-note-on-batteries) below). |
-| USB Wi-Fi dongle | TP-Link TL-WN725N (an RTL8188EU nano dongle). You can also search for the **chipset name**: RTL8192CU, R8712U, RTL8188EU | $5–10 | [amazon.ca/dp/B008IFXQFU](https://www.amazon.ca/dp/B008IFXQFU) | The TL-WN725N is the dongle that this guide used. It must run at **3.3 V** (refer to [Step 3](#step-3-attach-the-wi-fi-dongle)). You need it only for setup and updates. MeshTerm itself runs offline. |
+| Two 18650 batteries | For example Samsung 30Q, Molicel P26A, Sony VTC6 (examples, not endorsements) | $5–10 each | none | **Unprotected**, flat-top or button-top, Ø18 × 65–69 mm. One battery is enough to run the machine, but we recommend two (refer to [the battery note](#a-note-on-batteries) below). |
+| USB Wi-Fi dongle | TP-Link TL-WN725N (an RTL8188EU nano dongle). You can also search for the **chipset name**: RTL8192CU, R8712U, RTL8188EU | $5–10 | [amazon.ca/dp/B008IFXQFU](https://www.amazon.ca/dp/B008IFXQFU) | The TL-WN725N is the dongle that this guide used. It must run at **3.3 V** (refer to [Step 3](#step-3-attach-the-wi-fi-dongle)). You need it for setup and for updates. MeshTerm also uses the network for the clock, for the map, and for place names (refer to [Day-to-day](#day-to-day)). MeshTerm still runs with no network. |
 | MX1.25 4-pin pigtail | "MX1.25 4P cable with leads" (a pack of pre-crimped pigtails, 10–15 cm) | $2–4 | none | One end of the DIY USB lead in [Step 3](#step-3-attach-the-wi-fi-dongle). Buy it pre-crimped, because MX1.25 contacts need a crimper that you probably do not have. |
 | USB-A female socket | "USB 2.0 type A female socket, solder / through-hole" | $2–3 | none | The other end of the DIY lead. A ready-made [MX1.25 4P to USB-A cable](https://spotpear.com/shop/Luckfox-Lyra-MX1.25-4P-To-USB-A-Cable.html) (approximately $1, 30 cm) also works. But it is much cable to fold into the shell. |
 
@@ -109,7 +109,6 @@ display, but it does not copy the machine. It shows you what you will build.
 
 | Item | Why |
 | --- | --- |
-| A second 18650 battery | The holder takes two batteries. One is enough to run the machine. Two give approximately twice the runtime. |
 | Powered USB hub | Use it if you want the Wi-Fi dongle and another device on the single USB host socket of the Lyra at the same time. Also use it for a 5 V dongle. |
 | Foam tape | To hold the XIAO board in the shell after you wire it. |
 
@@ -138,6 +137,9 @@ still open and has no answer. These facts come from the kit itself:
   cells, because the protection circuit adds length that does not fit.
 - Unprotected flat-top cells and button-top cells both work.
 - The PicoCalc mainboard has its own charge circuit.
+
+**We recommend two cells.** One cell runs the machine, but two cells give approximately
+twice the runtime.
 
 Buy from a reputable brand, not from a cheap unbranded listing. Samsung 30Q, Molicel P26A,
 and Sony VTC6 are examples that people recommend often. They are not an endorsement of one
@@ -241,8 +243,8 @@ describes. Read this section before you open the shell.
    of ClockworkPi to put the kit together. The guidelines are a PDF in the
    [PicoCalc repository](https://github.com/clockworkpi/PicoCalc), which also has a wiki.
    You assemble the mainboard, the screen, the keyboard, the speakers, and the shell.
-2. Put in your 18650 battery (or two). Look at the `+`/`-` marks in the battery
-   compartment.
+2. Put in your 18650 batteries. One is enough, but we recommend two. Look at the `+`/`-`
+   marks in the battery compartment.
 
 WARNING: Two of the warnings in [Three ways to break it](#three-ways-to-break-it) apply
 here. Before you close the shell, tape the edges of the screen with Kapton and check that
@@ -1058,6 +1060,24 @@ it.
 5. Run `flash.py` ([Step 13](#step-13-flash-the-xiao)).
 6. When the tool shows `DONE`, disconnect the cable.
 7. Put the batteries and the back of the shell in again. Then turn the PicoCalc on.
+
+**What the network is for.** MeshTerm talks to the mesh through the radio, and the radio
+needs no network. But the PicoCalc uses Wi-Fi for more than setup and updates:
+
+- **The clock.** This board has no battery-backed real-time clock, so the PicoCalc sets
+  its clock over the network at each boot. With no network, the clock is wrong after a
+  power off. MeshTerm reads that clock for the time of each message that arrives.
+- **The map.** MeshTerm downloads the map of an area the first time that you look at it,
+  and it keeps that map on the SD card. With no network, an area that MeshTerm did not
+  download before is a blank grid.
+- **Place names.** MeshTerm shows the name of the place nearest a node. It finds the name
+  in the map, and then it asks an OpenStreetMap service for a better one.
+- **Setup and updates.** The setup script, a new version of MeshTerm, and the font of the
+  full-colour display come over the network.
+
+Thus keep the Wi-Fi dongle attached and in range of your network when you can. MeshTerm
+still runs with no network: the chat, the traces, and the other tools of the mesh do not
+need it.
 
 **Changing Wi-Fi.** Run `uwific` as root, as in [Step 7](#step-7-join-wi-fi). The kick at
 boot time finds the new network by itself. It needs only that `iwd` knows the network.
