@@ -737,7 +737,14 @@ def test_the_picocalc_panel_is_written_and_never_mapped(tmp_path, monkeypatch) -
     write to ``/dev/fb0`` ends, and it draws a change of a memory mapping 50 ms later.
     A plain file is a stand-in for the device. One band of an image that is as wide as
     the framebuffer goes out in one write.
+
+    The test removes the sysfs read, as the test of the mapping does. A Linux CI runner
+    has a real ``/sys/class/graphics/fb0`` with 32 bits a pixel, and this display class
+    refuses that depth.
     """
+    from meshterm.emulator import framebuffer
+
+    monkeypatch.setattr(framebuffer, "_sysfs", lambda path, name: None)
     monkeypatch.setattr(mmap, "mmap", lambda *a, **k: pytest.fail("this panel is not mapped"))
     path = tmp_path / "fb0"
     path.write_bytes(bytes(8 * 4))
@@ -754,8 +761,17 @@ def test_the_picocalc_panel_is_written_and_never_mapped(tmp_path, monkeypatch) -
     assert path.read_bytes() == bytes(8) + image[8:32]
 
 
-def test_a_written_panel_puts_each_row_at_a_stride_that_is_wider_than_the_image(tmp_path) -> None:
-    """A framebuffer whose rows are longer than the rows of the image gets each row alone."""
+def test_a_written_panel_puts_each_row_at_a_stride_that_is_wider_than_the_image(
+    tmp_path, monkeypatch
+) -> None:
+    """A framebuffer whose rows are longer than the rows of the image gets each row alone.
+
+    The test removes the sysfs read, because the real framebuffer of a Linux CI runner
+    is not the small file of this test.
+    """
+    from meshterm.emulator import framebuffer
+
+    monkeypatch.setattr(framebuffer, "_sysfs", lambda path, name: None)
     path = tmp_path / "fb0"
     path.write_bytes(bytes(12 * 3))
     fb = WrittenFramebuffer(str(path), width=4, height=3)
