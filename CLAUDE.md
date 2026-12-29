@@ -876,8 +876,8 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   no emulator font runs in the terminal as before and the log says why — while the flag is
   a request and errors. `meshterm platform` says who draws and what is in the way. 26 rows
   only in full colour; the 6x8 font's 40 rows are the console's. Every screen must hold on
-  **both**, and the gallery gates both. The borrowing, the watchdog, the blanking and the
-  measured cost are in [`.claude/standards/platforms.md`](.claude/standards/platforms.md).
+  **both**, and the gallery gates both. The borrowing, the watchdog, why the display
+  never sleeps and the measured cost are in [`.claude/standards/platforms.md`](.claude/standards/platforms.md).
 - `meshterm specimen` prints the whole visual language through the real funnels — the
   acceptance card on-device, a preview under `--platform picocalc-lyra` on the desktop.
 - Dev loop: `meshterm --mock --platform picocalc-lyra` in a 53×40 window (the console's

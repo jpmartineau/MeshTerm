@@ -57,9 +57,10 @@ name wins over the file. Never paste these values into the skill or a commit.
 
   That appends the user to the `video` line, with a comma only if it already has members.
   Check it with `grep ^video: /etc/group`. It takes effect at the next SSH login.
-- **"the frame is entirely black"**: the display went dark. The console blanks after five
-  minutes with no key press, and a MeshTerm that draws the display itself paints a black
-  frame after the same time. Ask JP to press a key on the device, then take the shot again.
+- **"the frame is entirely black"**: the console has blanked. Ask JP to press a key on the
+  device, then take the shot again. (Measured on 2026-12-29: a console that blanks after
+  its five minutes keeps its picture in `/dev/fb0`, so a black frame can have another
+  cause. A MeshTerm that draws the display itself never makes it dark.)
 - **The colours look wrong**: the script reads the colour layout from the framebuffer
   driver rather than assuming it, so this would be a driver reporting the wrong layout.
   Compare against the panel before changing anything.

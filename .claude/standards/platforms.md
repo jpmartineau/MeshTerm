@@ -157,19 +157,19 @@ it. Read it before you touch the F-key lane, a handheld's keyboard, or the emula
   which asks every question and takes nothing. **26 rows only** there (JP): the 6x8 console
   font and its 40 rows belong to the console, and the **Console font** row is offered only
   while the console draws (`PrefSpec.console`, `by_group(…, own_display=…)`). **The display
-  blanks itself** after the kernel's own `consoleblank` interval (a console in graphics mode
-  never blanks): `Device._sleep` paints a black frame and then asks `FBIOBLANK` to power
-  down, since on this driver that request sends nothing to the display; a key wakes it, and
-  is typed too, as on the console. **Dark is a black frame, never power saved**: the real
-  backlight (`picocalc-mfd-bkl@05`) is root's and stays lit. And the console it copies the
-  interval from does *not* go dark: its blank sends no byte either, so a blanked console
-  keeps its last picture, lit, and draws nothing new until a key (measured 2026-12-29;
-  whether MeshTerm should sleep at all there is JP's open choice). Proven on the handheld
-  the same day with a 20 s interval: dark with `bl_power` 4 and no byte out, the wake key
-  moved the highlight and the frame was back in ≈0.4 s (the unblank request holds the
-  drawer ≈0.3 s), SIGTERM and SIGKILL while dark both gave back a lit console in text mode,
-  and the default, `MESHTERM_OWN_DISPLAY=0`, the preference off and a missing font each
-  landed where they should. Measured against the console on the handheld
+  never sleeps there** (JP, 2026-12-29: "remove the display sleep"; one was built that
+  morning and taken out the same day). A console in graphics mode does not blank, and
+  MeshTerm doesn't either, for two measured reasons. The real backlight
+  (`picocalc-mfd-bkl@05`) is root's, so dark could only be a black frame with the light on:
+  no power saved, and a message that arrives hidden. And the console is no model: at its
+  `consoleblank` (300 s) it sends no byte to the display, which keeps its last picture,
+  lit, and draws nothing new until a key, so a MeshTerm left in the *console* looks alive
+  and is stale. Never add a sleep back for "parity". Proven on the handheld (2026-12-29):
+  the default, `MESHTERM_OWN_DISPLAY=0`, the preference off and a missing font each landed
+  where they should, and SIGTERM and SIGKILL gave back a lit console in text mode. Still
+  owed there: five minutes with no key, watched, to see the display stay live (the kernel's
+  `do_blank_screen` skips a console that is not in text mode). Measured against the console
+  on the handheld
   (2026-12-28, `drive_display.py`): Esc 590–638 → 161–205 ms, a repeated ↓ 10–45 ms slower,
   start +1.3 s, idle and memory level. `meshterm emulate picocalc-lyra` shows the full-colour
   PicoCalc (`devices.PICOCALC_LYRA_DEVICE`), `--console` the console's look
