@@ -121,7 +121,13 @@ it. Read it before you touch the F-key lane, a handheld's keyboard, or the emula
   derives everything from the platform's font (accents, emoji, the `?` net) and quantizes
   colour only where `truecolor` is off. The path line's chips-or-arrows verdict reads the
   same font (`termfont`, after `MESHTERM_POWERLINE` and before any terminal probe), and both
-  handhelds have the chevrons: Terminus natively, the PicoCalc's font in two donor slots. On
+  handhelds have the chevrons: Terminus natively, the PicoCalc's font in two donor slots.
+  The emulator's font has the two **rounded caps** as well (`emulator.font.CAPS`, half
+  circles MeshTerm draws itself, since Terminus stops at U+E0B3; JP, 2026-12-29), so its
+  verdict is `full` and a route's own ends are rounded wherever the emulator draws — the
+  Cardputer, the PicoCalc in full colour, the desktop emulator. `full` there promises the
+  two caps and nothing else of a Nerd Font: any other patch glyph asks the inventory
+  (`termfont.has_nerd_glyph`). The PicoCalc's console font has no cap and stays `core`. On
   the PicoCalc a chip can only be filled from the eight background slots, so a node's chip
   is the dim twin of its hue with the label in the hue itself (`theme.DIM_TWIN`), every chip
   span says `not bold` (bold is brightness), and our `★`, a faded hop and the composer's

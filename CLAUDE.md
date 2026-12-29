@@ -493,11 +493,12 @@ the colophon, and the live `{version}` placeholders are in
   node page's `hashes` row says both widths. **Which `⚠` is drawn follows the font**
   (`widgets.narrow_hash_mark`, the one resolver every surface calls): a terminal draws
   U+26A0's *text* presentation, which a coder font makes a faint hollow outline, so where
-  `termfont.powerline_full` says the reader has a patched Nerd Font it is the filled
+  `termfont.has_nerd_glyph` says the reader has a patched Nerd Font it is the filled
   `marks.NARROW_HASH_MARK_NERD` (U+F071 `nf-fa-warning`) instead. Both are one cell, so no
   lane measures differently. The U+FE0F emoji presentation is barred: it is **two** cells,
-  and a status mark of this app never is. The PUA glyph can't reach a handheld — the
-  console font is ours, has no PUA, and both handhelds report `core`.
+  and a status mark of this app never is. The PUA glyph can't reach a handheld — its font
+  is ours and its inventory has no U+F071, and the inventory is what `has_nerd_glyph` asks
+  there, never `powerline_full`: the emulator's font is `full` for its two caps alone.
 - Node types (shared with the map): `★` you (white) · `●` companion · `▲` repeater ·
   `■` room server · `◉` sensor · `○` unknown. **Every type mark is white** (JP,
   2026-10-14; they were pink, violet, white, orange): the shape is the type. Each keeps its
@@ -562,6 +563,11 @@ the colophon, and the live `{version}` placeholders are in
   the route's own never wears one. It ends **square** — nothing appended, the last chip's
   own pad is the edge — and opens square the same way; a full Nerd Font rounds such ends
   into a lozenge instead (`POWERLINE_ROUND_*`, drawn only where `termfont.powerline_full`).
+  **Every display the emulator draws rounds them too** (JP, 2026-12-29): the Cardputer and
+  the PicoCalc in full colour, from two half circles MeshTerm draws itself over Terminus
+  (`emulator.font.CAPS`, in `fontset.CARDPUTER_ZERO_CODEPOINTS`, so the verdict there is
+  `full`). The PicoCalc's **console** keeps the square ends: its 512 glyphs are spent, and
+  JP's word is to leave it as it is.
   Two things put the chevron back, and either is enough. A *wrapped* line the path outruns
   closes on the point: there the route really does go on. And a line drawing only the
   **middle** of a route — a packet's `via` chain, the TX sweep's composed relays: hops that
@@ -869,7 +875,8 @@ branch on the platform per frame, and never `from meshterm.platforms import PLAT
   the emulator on `/dev/fb0` as `platforms.in_full_colour(PICOCALC_LYRA)`: same name, grid,
   header and lane, with `truecolor`, the emulator's font and `own_display`. So **every rule
   here that says "on the PicoCalc" about colour or glyphs — 16 slots, bold is brightness,
-  the compact glyph map, the 512-glyph contract — is the console's**, and code reads it off
+  the compact glyph map, the 512-glyph contract, a chip's square ends — is the console's**,
+  and code reads it off
   `Platform.truecolor` / `font` / `emoji_tiles`, never off the name. The switch is the
   `own_display` preference (**Full colour**, next launch) with `--own-display` /
   `--no-own-display` over it; the default never fails — an SSH session or a handheld with
