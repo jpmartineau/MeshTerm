@@ -132,6 +132,11 @@ class PrefSpec:
             on the handheld still parses on a desktop, and the desktop keeps its value and
             writes it back to the file. A machine that cannot act on the key does not
             silently remove it.
+        console: Whether the preference is about the Linux console that draws the display
+            of a handheld (its font). Where MeshTerm draws the display itself
+            (:attr:`~meshterm.platforms.Platform.own_display`), that console draws
+            nothing that the user sees, so the page does not offer the row there. Like
+            :attr:`platforms`, this applies only to the page.
     """
 
     key: str
@@ -147,22 +152,27 @@ class PrefSpec:
     relaunch: bool = False
     platforms: frozenset[str] | None = None
     question: str = ""
+    console: bool = False
 
     @property
     def description(self) -> str:
         """The text of the DESCRIPTION lane: the help, and the relaunch caveat if it applies."""
         return f"{self.help} (next launch)" if self.relaunch else self.help
 
-    def offered_on(self, platform: str) -> bool:
+    def offered_on(self, platform: str, *, own_display: bool = False) -> bool:
         """Whether the editor draws a row for this preference on ``platform``.
 
         Args:
             platform: A :attr:`~meshterm.platforms.Platform.name`.
+            own_display: Whether MeshTerm draws the display of this session itself.
 
         Returns:
             ``True``, unless :attr:`platforms` names a set that does not include this
-            platform.
+            platform, or the preference is about a console (:attr:`console`) that does
+            not draw this session.
         """
+        if self.console and own_display:
+            return False
         return self.platforms is None or platform in self.platforms
 
 
@@ -344,6 +354,11 @@ _CONSOLE_SETUP_CHOICES: dict[str, str] = {
 #: :data:`meshterm.services.consolefont.FONT_FILES`, which is the correct place for a file
 #: name. A path on one handheld is not a thing that a user chooses.
 _CONSOLE_FONT_CHOICES: dict[str, str] = {"6x12": "6x12 (53x26)", "6x8": "6x8 (53x40)"}
+
+#: The platforms whose display a Linux console draws, unless MeshTerm takes the display
+#: from it (:mod:`meshterm.emulator.console`). The Preferences page offers the choice
+#: between the two only there, and the font of that console.
+_CONSOLE_PLATFORMS: frozenset[str] = frozenset({"picocalc-lyra"})
 
 #: What the log file keeps. The labels are the plain level names, the names that all other
 #: tools use. A person who gets help with a problem hears "set it to debug", not "set it
@@ -969,6 +984,24 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         choices=_CONSOLE_SETUP_CHOICES,
     ),
     PrefSpec(
+        key="own_display",
+        label="Full colour",
+        help="Draw the display in full colour, in place of the Linux console",
+        group="Display",
+        value_type="bool",
+        # On (JP, 2026-12-28: "since it will be better, it should become the default"). A
+        # Linux console draws the PicoCalc with 16 colours and 512 glyphs. MeshTerm draws
+        # the same display itself with each colour, with the pictures of emoji, and with
+        # an Esc that acts at once (refer to meshterm.emulator.console). Off keeps the
+        # console, which has one thing that the other way has not: the 6x8 font and its
+        # 40 rows. The switch is read before the menu starts, thus the next launch. Where
+        # MeshTerm cannot take the display (an SSH session, a handheld with no font for
+        # the emulator), the menu runs in the console and the log says why.
+        default=True,
+        platforms=_CONSOLE_PLATFORMS,
+        relaunch=True,
+    ),
+    PrefSpec(
         key="console_font",
         label="Console font",
         help="Bigger text, or more rows on the handheld's panel",
@@ -981,7 +1014,8 @@ PREFERENCES: tuple[PrefSpec, ...] = (
         # that is less comfortable to read.
         default="6x12",
         choices=_CONSOLE_FONT_CHOICES,
-        platforms=frozenset({"picocalc-lyra"}),
+        platforms=_CONSOLE_PLATFORMS,
+        console=True,
     ),
     PrefSpec(
         key="show_mcoimg",
@@ -1117,7 +1151,9 @@ def get_spec(key: str) -> PrefSpec:
         raise PreferenceError(f"unknown preference: {key!r}") from None
 
 
-def by_group(platform: str | None = None) -> list[tuple[str, list[PrefSpec]]]:
+def by_group(
+    platform: str | None = None, *, own_display: bool = False
+) -> list[tuple[str, list[PrefSpec]]]:
     """All the preferences in groups for the page, in :data:`GROUPS` order.
 
     Args:
@@ -1126,11 +1162,17 @@ def by_group(platform: str | None = None) -> list[tuple[str, list[PrefSpec]]]:
             to :meth:`PrefSpec.offered_on`). ``None`` (the default, and the value that
             the file writer uses) keeps all the preferences. Thus an override made on one
             flavour stays when another flavour loads and saves the file.
+        own_display: Whether MeshTerm draws the display of the session itself. It
+            removes the preferences of a console that does not draw the session.
 
     Returns:
         ``(group, specs)`` pairs. A group with no preferences is not included.
     """
-    kept = [s for s in PREFERENCES if platform is None or s.offered_on(platform)]
+    kept = [
+        s
+        for s in PREFERENCES
+        if platform is None or s.offered_on(platform, own_display=own_display)
+    ]
     grouped = [(g, [s for s in kept if s.group == g]) for g in GROUPS]
     return [(g, specs) for g, specs in grouped if specs]
 

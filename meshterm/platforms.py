@@ -207,7 +207,9 @@ class Platform:
             terminal that started it is not its business. Examples are a classic Windows
             console to move out of and a font to offer. This is true on the Cardputer Zero,
             because its launcher gives an app no console. It is also true on each platform
-            while the emulator shows the platform in a window.
+            while the emulator shows the platform in a window, and on the PicoCalc when
+            MeshTerm takes the display from its console (:func:`in_full_colour`), which
+            is the default there.
         modifier_watch: The keyboard whose Shift state the optional evdev watcher follows.
             While Shift is held, the watcher changes the F-key lane on the screen at once.
             The value is a substring of the name of the input device, and case does not

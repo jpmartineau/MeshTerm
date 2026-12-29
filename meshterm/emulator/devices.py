@@ -7,6 +7,11 @@ draws on that display, and which desktop keyboard keys act as its lane keys. It 
 its processor or its operating system (refer to :mod:`meshterm.emulator`). The id of each
 handheld is the id of its platform. Thus ``meshterm emulate picocalc-lyra`` and
 ``--platform picocalc-lyra`` name the same handheld.
+
+The PicoCalc is here two times, because two things can draw its display. MeshTerm draws
+it by default (:data:`PICOCALC_LYRA_DEVICE`), and its Linux console draws it when the
+user asks for that (:data:`PICOCALC_LYRA_CONSOLE`). The first is what a window shows,
+and ``--console`` asks for the second.
 """
 
 from __future__ import annotations
@@ -89,26 +94,33 @@ CARDPUTER_ZERO_DEVICE = EmulatedDevice(
     lane_keys=(("4", 48), ("5", 104), ("6", 160), ("7", 216), ("8", 272)),
 )
 
-#: ClockworkPi's PicoCalc with a Luckfox Lyra core: a 320×320 display that the Linux
-#: console draws in 6×12 cells. Its lane is on F1–F5, and Shift sends F6–F10.
-PICOCALC_LYRA_DEVICE = EmulatedDevice(
-    platform=PICOCALC_LYRA,
-    name="PicoCalc (Luckfox Lyra)",
-    panel=(320, 320),
-    console=True,
-    shifted={f"f{n}": f"f{n + 5}" for n in range(1, 6)},
-)
+#: The lane of the PicoCalc is on F1–F5, and Shift sends F6–F10. The keyboard of the
+#: handheld sends F6–F10 itself. The translation is for the keyboard of a desktop, whose
+#: Shift+F1 is another key.
+_PICOCALC_SHIFTED = {f"f{n}": f"f{n + 5}" for n in range(1, 6)}
 
-#: The same PicoCalc, when MeshTerm draws its display itself and no console does: all
-#: of the 320×320 pixels in full colour, with the grid at the centre. This is the real
-#: handheld under ``meshterm --own-display`` (:mod:`.framebuffer`). It is not one of
-#: the :data:`DEVICES` that a window can show, because its id is the id of the handheld
-#: above, and a window shows that handheld as its console draws it. Its keyboard
-#: sends F6–F10 itself, so no keyboard key is translated.
-PICOCALC_LYRA_PANEL = EmulatedDevice(
+#: ClockworkPi's PicoCalc with a Luckfox Lyra core, as MeshTerm draws it: all of the
+#: 320×320 pixels in full colour, in 6×12 cells with the grid at the centre. This is the
+#: handheld as it runs by default (:mod:`.framebuffer`), and the handheld that a window
+#: shows.
+PICOCALC_LYRA_DEVICE = EmulatedDevice(
     platform=in_full_colour(PICOCALC_LYRA),
     name="PicoCalc (Luckfox Lyra)",
     panel=(320, 320),
+    shifted=_PICOCALC_SHIFTED,
+)
+
+#: The same PicoCalc, as its Linux console draws it: the 16 colours and the font of that
+#: console, with the grid at the top-left. The handheld runs so with
+#: ``--no-own-display``, or with the ``own_display`` preference off. Its id is the id of
+#: the handheld above, so it is not one of the :data:`DEVICES`. A window shows it when
+#: the user asks for the console (:data:`CONSOLES`).
+PICOCALC_LYRA_CONSOLE = EmulatedDevice(
+    platform=PICOCALC_LYRA,
+    name="PicoCalc (Luckfox Lyra), Linux console",
+    panel=(320, 320),
+    console=True,
+    shifted=_PICOCALC_SHIFTED,
 )
 
 #: All the handhelds that the emulator offers, by id.
@@ -116,12 +128,34 @@ DEVICES: dict[str, EmulatedDevice] = {
     device.id: device for device in (CARDPUTER_ZERO_DEVICE, PICOCALC_LYRA_DEVICE)
 }
 
+#: The handhelds whose display a Linux console can draw, as that console draws them.
+CONSOLES: dict[str, EmulatedDevice] = {PICOCALC_LYRA_CONSOLE.id: PICOCALC_LYRA_CONSOLE}
 
-def device(name: str) -> EmulatedDevice:
-    """The handheld called ``name``, or a ``ValueError`` that names the available ones."""
+
+def device(name: str, *, console: bool = False) -> EmulatedDevice:
+    """The handheld called ``name``, or a ``ValueError`` that names the available ones.
+
+    Args:
+        name: The id of the handheld.
+        console: Give the handheld as its Linux console draws it, and not as MeshTerm
+            does.
+
+    Raises:
+        ValueError: No handheld has that name, or no console draws the one that has.
+    """
+    wanted = name.strip().lower()
     try:
-        return DEVICES[name.strip().lower()]
+        found = DEVICES[wanted]
     except KeyError:
         raise ValueError(
             f"no emulated device {name!r} - choose from: {', '.join(sorted(DEVICES))}"
+        ) from None
+    if not console:
+        return found
+    try:
+        return CONSOLES[wanted]
+    except KeyError:
+        raise ValueError(
+            f"no console draws the {found.name}, MeshTerm does - "
+            f"--console is for: {', '.join(sorted(CONSOLES))}"
         ) from None

@@ -43,9 +43,15 @@
 #                      $HOME/tmp on /data.
 #   8. PATH            Put the `meshterm` of the venv on the login PATH of that user, through
 #                      ~/.profile.
-#   9. console font    Hand off to calculinux-console-font-6x12.sh (braille, node glyphs,
+#   9. display font    Download the Terminus font that MeshTerm draws the display in
+#                      (`meshterm emulate --fetch-fonts`). With it, MeshTerm draws the
+#                      display itself, in full colour. Without it, MeshTerm runs in the
+#                      Linux console, in 16 colours. The font has its own licence (OFL),
+#                      so the repository does not include it.
+#  10. console font    Hand off to calculinux-console-font-6x12.sh (braille, node glyphs,
 #                      rounded frame corners, and the list cursor that the bare console
-#                      cannot draw).
+#                      cannot draw). MeshTerm uses the console when it cannot draw the
+#                      display itself, and each command prints into it.
 #
 # This script cannot safely include two prerequisites. It checks for them and guides you:
 #   * The read-only deploy key at $KEY_PATH, if you want the SSH clone (never commit a
@@ -77,7 +83,7 @@ runas() { su - "$DEPLOY_USER" -c "$1"; }
 [ "$(id -u)" = 0 ] || die "run as root (installs packages, writes /etc, creates the user)"
 
 # --- 1. opkg packages ------------------------------------------------------------------
-log "1/9  system packages (opkg)"
+log "1/10  system packages (opkg)"
 if have opkg; then
     opkg update >/dev/null 2>&1 || info "opkg update failed (no network yet?) -- continuing"
     # git and kbd are in the base image. The stripped build removes the python parts.
@@ -95,7 +101,7 @@ fi
 have python3 || die "python3 still missing after opkg (check the opkg feed / network)"
 
 # --- 2. wi-fi boot-scan kick (rtl8xxxu race workaround) --------------------------------
-log "2/9  wi-fi boot-scan kick"
+log "2/10  wi-fi boot-scan kick"
 
 # Optional: provide the iwd network, so that the kick has a known network to join. The
 # secrets come only from the environment. The script writes nothing from this repository to
@@ -176,7 +182,7 @@ systemctl enable wifi-kick.service >/dev/null 2>&1 || info "could not enable wif
 info "installed /etc/wifi-kick.sh + wifi-kick.service (enabled)"
 
 # --- 3. time sync at boot (no battery-backed RTC on this board) ------------------------
-log "3/9  time sync at boot"
+log "3/10  time sync at boot"
 
 cat > /etc/time-sync.sh <<'TIMEEOF'
 #!/bin/sh
@@ -246,7 +252,7 @@ systemctl enable time-sync.service >/dev/null 2>&1 || info "could not enable tim
 info "installed /etc/time-sync.sh + time-sync.service (enabled)"
 
 # --- 4. timezone ($TIMEZONE -- America/Toronto/Eastern by default) ---------------------
-log "4/9  timezone ($TIMEZONE)"
+log "4/10  timezone ($TIMEZONE)"
 opkg install tzdata-americas tzdata-core >/dev/null 2>&1 || true
 if [ -f "/usr/share/zoneinfo/$TIMEZONE" ]; then
     if [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != "$TIMEZONE" ]; then
@@ -285,7 +291,7 @@ else
 fi
 
 # --- 5. deploy user --------------------------------------------------------------------
-log "5/9  deploy user '$DEPLOY_USER'"
+log "5/10  deploy user '$DEPLOY_USER'"
 if id "$DEPLOY_USER" >/dev/null 2>&1; then
     info "user exists"
 else
@@ -306,7 +312,7 @@ for grp in input dialout video; do
 done
 
 # --- 5. clone MeshTerm (SSH deploy key if present at $KEY_PATH, else public HTTPS) -----
-log "6/9  clone MeshTerm"
+log "6/10  clone MeshTerm"
 if [ -f "$KEY_PATH" ]; then
     CLONE_URL="$REPO_SSH"
     KNOWN_HOSTS="/home/$DEPLOY_USER/.ssh/known_hosts"
@@ -337,7 +343,7 @@ else
 fi
 
 # --- 6. venv + editable install (TMPDIR not on the RAM tmpfs) --------------------------
-log "7/9  python venv + install"
+log "7/10  python venv + install"
 if runas "test -x ~/MeshTerm/.venv/bin/python"; then
     info "venv exists"
 else
@@ -349,7 +355,7 @@ runas "mkdir -p ~/tmp && cd ~/MeshTerm && TMPDIR=\$HOME/tmp .venv/bin/pip instal
     || die "pip install failed"
 
 # --- 7. PATH (login shells) ------------------------------------------------------------
-log "8/9  login PATH"
+log "8/10  login PATH"
 PROFILE="/home/$DEPLOY_USER/.profile"
 if [ -f "$PROFILE" ] && grep -q 'MeshTerm/.venv/bin' "$PROFILE"; then
     info "already on PATH"
@@ -359,8 +365,32 @@ else
     chown "$DEPLOY_USER:$DEPLOY_USER" "$PROFILE"
 fi
 
-# --- 8. console font -------------------------------------------------------------------
-log "9/9  console font"
+# --- 9. display font (full colour) -----------------------------------------------------
+log "9/10  display font (full colour)"
+FONT_FILE="/home/$DEPLOY_USER/.meshterm/fonts/ter-u12n.bdf"
+ARCHIVE="/home/$DEPLOY_USER/tmp/terminus-font.tar.gz"
+if [ -f "$FONT_FILE" ]; then
+    info "already installed"
+elif runas "~/MeshTerm/.venv/bin/meshterm emulate --fetch-fonts"; then
+    info "installed in ~/.meshterm/fonts"
+else
+    # The download of Python can fail where curl does not (a certificate store). MeshTerm
+    # checks the archive against the digest of the release in both cases.
+    info "the download failed -- trying again with curl"
+    FONT_URL=$(runas "~/MeshTerm/.venv/bin/python -c 'from meshterm.emulator.fetch import URL; print(URL)'" 2>/dev/null || true)
+    if [ -n "$FONT_URL" ] && have curl \
+        && runas "mkdir -p ~/tmp && curl -fsSL --max-time 120 -o $ARCHIVE '$FONT_URL'" \
+        && runas "~/MeshTerm/.venv/bin/meshterm emulate --archive $ARCHIVE"; then
+        info "installed in ~/.meshterm/fonts"
+    else
+        info "no font (offline?) -- MeshTerm will run in the console, in 16 colours."
+        info "for full colour, run later as $DEPLOY_USER:  meshterm emulate --fetch-fonts"
+    fi
+    rm -f "$ARCHIVE"
+fi
+
+# --- 10. console font ------------------------------------------------------------------
+log "10/10  console font"
 if [ -f "$SCRIPT_DIR/calculinux-console-font-6x12.sh" ]; then
     sh "$SCRIPT_DIR/calculinux-console-font-6x12.sh"
 else

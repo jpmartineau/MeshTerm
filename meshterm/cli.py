@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import typer
@@ -171,6 +172,29 @@ _state: AppContext | None = None
 _platform_resolution: Resolution | None = None
 
 
+@dataclass(frozen=True)
+class _DisplayRequest:
+    """What the command line said about who draws the display of the PicoCalc.
+
+    Attributes:
+        asked: ``True`` for ``--own-display``, ``False`` for ``--no-own-display``, and
+            ``None`` when the user gave neither. Then the ``own_display`` preference
+            decides.
+        source: Where a given answer came from: ``flag`` or ``env``. ``""`` for ``None``.
+    """
+
+    asked: bool | None = None
+    source: str = ""
+
+
+# The request that the callback read, for the ``platform`` subcommand to report.
+_display_request = _DisplayRequest()
+
+# Why the menu of this run is not on a display that MeshTerm draws, when the preference
+# asked for one. The callback finds it before there is a log, and it reports it after.
+_display_fallback: Exception | None = None
+
+
 @app.callback(invoke_without_command=True)
 def main_callback(
     ctx: typer.Context,
@@ -219,11 +243,15 @@ def main_callback(
             "instead of auto-detecting it"
         ),
     ),
-    own_display: bool = typer.Option(
-        False,
-        "--own-display",
+    own_display: bool | None = typer.Option(
+        None,
+        "--own-display/--no-own-display",
         envvar="MESHTERM_OWN_DISPLAY",
-        help="On the PicoCalc: draw the display in full colour, in place of its Linux console",
+        help=(
+            "On the PicoCalc: draw the display in full colour, or leave it to the Linux "
+            "console  [default: the Full colour preference]"
+        ),
+        show_default=False,
     ),
 ) -> None:
     """Build the application context, then go to the menu or to a subcommand.
@@ -248,10 +276,12 @@ def main_callback(
         platform: An explicit ``--platform`` override. Refer to
             :func:`meshterm.platforms.resolve`.
         own_display: On the PicoCalc, run the menu on a display that MeshTerm draws
-            itself (refer to :func:`_menu_on_own_display`). A subcommand ignores it,
-            because a subcommand prints into the terminal that started it.
+            itself (``True``), or in the Linux console (``False``). ``None`` follows the
+            ``own_display`` preference (refer to :func:`_menu_on_own_display`). A
+            subcommand ignores it, because a subcommand prints into the terminal that
+            started it.
     """
-    global _state, _platform_resolution
+    global _state, _platform_resolution, _display_request
 
     # MeshTerm resolves and installs the platform first, before the code below it reads the
     # active platform (make_console, the theme, and the TuiSession that follows).
@@ -278,11 +308,13 @@ def main_callback(
         active = drawn_platform(active)
     set_platform(active)
 
-    if own_display and ctx.invoked_subcommand is None and not json_output:
-        # The MeshTerm that the emulator starts gets the same variable from the
-        # environment. It draws the display already, so the request is met there.
-        if not drawing_itself():
-            raise typer.Exit(_menu_on_own_display(ctx, active))
+    _display_request = _DisplayRequest(own_display, _option_source(ctx, "own_display"))
+    if ctx.invoked_subcommand is None and not json_output and not drawing_itself():
+        # The MeshTerm that the emulator starts comes here too, with the same variable in
+        # its environment. It draws the display already, so the request is met there.
+        status = _menu_on_own_display(ctx, active, _display_request, demo=demo)
+        if status is not None:
+            raise typer.Exit(status)
 
     named_radios = [
         flag
@@ -385,6 +417,7 @@ def main_callback(
         from .emulator.emoji import report_damage
 
         report_damage(active, get_logger())
+    _report_display_fallback(get_logger())
 
     if profile is not None and settings.resolve_profile(profile) is None:
         # If MeshTerm continued to the ordinary discovery, it would pick the radio that is
@@ -727,6 +760,11 @@ def platform_command() -> None:
     It also reports the emoji decision for the terminal. This is a separate question from
     the flavour. It is the usual reason why a Windows session looks plainer than the
     screenshots (refer to :func:`meshterm.ui.termfont.emoji_support`).
+
+    The last three rows say who draws the menu: MeshTerm itself, as it does by default
+    on the PicoCalc, or the terminal that started it. They are the answer for a PicoCalc
+    that shows 16 colours where its user expected them all (refer to
+    :func:`_display_report`).
     """
     from .ui import fields
     from .ui.report import Facts
@@ -735,6 +773,7 @@ def platform_command() -> None:
     assert _state is not None  # the same
     r = _platform_resolution
     emoji = emoji_support()
+    display, display_source, display_problem = _display_report(r.platform, _state.preferences)
     renderers.for_format(_state.output, _state.console).render(
         (
             Facts(
@@ -747,6 +786,9 @@ def platform_command() -> None:
                     fields.word("device_tree_model", "device_tree_model"),
                     fields.flag("icons", "icons"),
                     fields.word("icons_source", "icons_source"),
+                    fields.word("display", "display"),
+                    fields.word("display_source", "display_source"),
+                    fields.word("display_problem", "display_problem"),
                 ),
                 values={
                     "platform": r.platform.name,
@@ -756,6 +798,9 @@ def platform_command() -> None:
                     "device_tree_model": r.detected_model or None,
                     "icons": emoji.supported,
                     "icons_source": emoji.source,
+                    "display": display,
+                    "display_source": display_source,
+                    "display_problem": display_problem,
                 },
             ),
         )
@@ -799,7 +844,7 @@ def specimen_command() -> None:
 
 #: Global options that the emulated MeshTerm must not inherit. The emulator names its own
 #: platform, it refuses a machine-readable face, and it answers ``--version`` before
-#: anything runs. ``--own-display`` is the request to start that MeshTerm, so the
+#: anything runs. ``--own-display`` is about whether to start that MeshTerm, so the
 #: MeshTerm that it starts does not get it again.
 _NOT_FORWARDED = {"platform", "json_output", "version", "help", "own_display"}
 
@@ -829,41 +874,147 @@ def _forwarded_globals(ctx: typer.Context) -> list[str]:
     return out
 
 
-def _menu_on_own_display(ctx: typer.Context, platform: Platform) -> int:
-    """Run the menu on the display of the PicoCalc, drawn by MeshTerm (``--own-display``).
+def _option_source(ctx: typer.Context, name: str) -> str:
+    """Where the value of a global option came from: ``flag``, ``env``, or ``""`` for neither."""
+    # The name of the member, and not the member: Typer has its own copy of Click in some
+    # versions, and the enumeration is then not the one that an import of Click gives.
+    source = getattr(ctx.get_parameter_source(name), "name", "")
+    return {"COMMANDLINE": "flag", "ENVIRONMENT": "env"}.get(source, "")
 
-    On the PicoCalc, a Linux console draws MeshTerm, with the 16 colours and the 512
-    glyphs of that console. With this option, MeshTerm draws the display itself, as it
-    does on the Cardputer Zero: it takes the display and the keyboard from the console,
-    runs in its own emulator in full colour, and gives both back when it ends (refer to
+
+def _prefers_own_display(demo: bool) -> bool:
+    """Whether the preferences of this run ask for a display that MeshTerm draws itself.
+
+    The callback asks before it loads anything, because the answer decides which
+    MeshTerm loads the rest: this one, or the one that the emulator starts. So this
+    function reads the one file again, from the directory that the run will use.
+    """
+    directory = Settings.load().config_dir
+    if demo:
+        from .demo.home import demo_home
+
+        directory = demo_home(directory)
+    return bool(Preferences.load(directory / PREFERENCES_FILENAME).get("own_display"))
+
+
+def _menu_on_own_display(
+    ctx: typer.Context, platform: Platform, request: _DisplayRequest, *, demo: bool
+) -> int | None:
+    """Run the menu on the display of the PicoCalc, drawn by MeshTerm, if this run can.
+
+    On the PicoCalc, a Linux console can draw MeshTerm, with the 16 colours and the 512
+    glyphs of that console. MeshTerm can also draw the display itself, as it does on the
+    Cardputer Zero: it takes the display and the keyboard from the console, runs in its
+    own emulator in full colour, and gives both back when it ends (refer to
     :mod:`meshterm.emulator.console`). That MeshTerm is a second run in this process,
     which gets each global option that the user gave, as under ``emulate``.
 
-    The option is a request, so a machine that cannot meet it gets an error and not a
-    menu in the console: another handheld, or a terminal that is not the console of
-    the PicoCalc (an SSH session).
+    The second way is the default (JP, 2026-12-28), and the ``own_display`` preference
+    is its switch. A default must not fail where it cannot apply. An SSH session has no
+    display to take, and a PicoCalc can be without the font of the emulator. There the
+    menu runs in the terminal that started it, as it did before, and the log says why
+    (:func:`_report_display_fallback`).
+
+    ``--own-display`` is different, because it is a request. A machine that cannot meet
+    it gets an error and not a menu in the console: another handheld, or a terminal that
+    is not the console of the PicoCalc. ``--no-own-display`` is the request for the
+    console, for one run.
 
     Args:
         ctx: The context of the root command, which has the global options.
         platform: The platform that this run resolved.
+        request: What the command line said about the display.
+        demo: Whether this run is the demo, which has preferences of its own.
 
     Returns:
-        The exit status of the MeshTerm that ran on the display, or ``1`` if it could
-        not start.
+        The exit status of the MeshTerm that ran on the display, or ``1`` if the user
+        asked for the display and it could not start. ``None`` if the menu must run in
+        the terminal that started this run.
     """
+    global _display_fallback
+
+    if request.asked is False:
+        return None
     if platform.name != PICOCALC_LYRA.name:
-        raise typer.BadParameter(
-            f"only the PicoCalc has a console to draw in place of (this is {platform.name})",
-            param_hint="--own-display",
-        )
-    from .emulator.__main__ import start
+        if request.asked:
+            raise typer.BadParameter(
+                f"only the PicoCalc has a console to draw in place of (this is {platform.name})",
+                param_hint="--own-display",
+            )
+        return None
+    if request.asked is None and not _prefers_own_display(demo):
+        return None
+    from .emulator import __main__ as emulator
 
-    def complain(problem: str) -> None:
-        script.stderr_console().print(
-            f"meshterm: --own-display: {problem}", style="err", highlight=False
+    try:
+        build, emulated = emulator.prepare(platform.name, framebuffer=True)
+    except (FileNotFoundError, RuntimeError) as why:
+        if request.asked:
+            script.stderr_console().print(
+                f"meshterm: --own-display: {why}", style="err", highlight=False
+            )
+            return exitcodes.FAILURE
+        _display_fallback = why
+        return None
+    from .emulator.run import run
+
+    return run(_forwarded_globals(ctx), build, emulated)
+
+
+def _report_display_fallback(log: logging.Logger) -> None:
+    """Write to the log why the Linux console draws this menu, and not MeshTerm.
+
+    The callback finds the reason before there is a log, so it reports it here. A
+    terminal that is not the console of the handheld is no fault: the user is in an SSH
+    session, and that session is where the menu belongs. Each other reason is a PicoCalc
+    that could show MeshTerm in full colour and does not, and its user sees 16 colours
+    with no word about why. That reason is a warning, and it says what to do.
+    """
+    why = _display_fallback
+    if why is None:
+        return
+    from .emulator.console import NotTheConsole
+
+    if isinstance(why, NotTheConsole):
+        log.debug("the display is not MeshTerm's to draw: %s", why)
+    else:
+        log.warning(
+            "MeshTerm cannot draw the display itself, so the console draws it in 16 colours: %s",
+            why,
         )
 
-    return start(platform.name, _forwarded_globals(ctx), framebuffer=True, complain=complain)
+
+def _display_report(platform: Platform, prefs: Preferences) -> tuple[str, str, str | None]:
+    """What draws the menu on this machine, which input decided it, and what is in the way.
+
+    The answer is for ``meshterm platform``, which runs no menu. Thus it asks each
+    question that the menu asks, and takes nothing
+    (:func:`meshterm.emulator.framebuffer.picocalc_problem`).
+
+    Returns:
+        ``(display, source, problem)``. ``display`` is ``own`` when MeshTerm draws the
+        display itself, and ``terminal`` when the terminal that started it does (on the
+        PicoCalc, its Linux console). ``source`` is the input that decided: ``flag``,
+        ``env``, ``preference``, ``platform`` for a platform that has no display to take,
+        or ``fallback`` when the preference asked for the display and MeshTerm cannot
+        take it. ``problem`` is the sentence that says why not. With ``--own-display``,
+        a problem stops the menu, because the option is a request.
+    """
+    request = _display_request
+    if platform.name != PICOCALC_LYRA.name:
+        return "terminal", "platform", None
+    if request.asked is False:
+        return "terminal", request.source, None
+    if request.asked is None and not prefs.get("own_display"):
+        return "terminal", "preference", None
+    from .emulator.framebuffer import picocalc_problem
+
+    why = picocalc_problem()
+    if request.asked:
+        return "own", request.source, str(why) if why else None
+    if why is None:
+        return "own", "preference", None
+    return "terminal", "fallback", str(why)
 
 
 @app.command(
@@ -877,6 +1028,9 @@ def emulate_command(
         None, help="The handheld: cardputer-zero or picocalc-lyra", show_default=False
     ),
     scale: int = typer.Option(3, "--scale", min=1, help="Window zoom, in whole pixels"),
+    console: bool = typer.Option(
+        False, "--console", help="Show the PicoCalc as its Linux console draws it, in 16 colours"
+    ),
     fetch_fonts: bool = typer.Option(
         False, "--fetch-fonts", help="Download the Terminus font the emulator draws in, once"
     ),
@@ -891,6 +1045,10 @@ def emulate_command(
     the colours that it can show, and the keys that drive its F-key lane (refer to
     :mod:`meshterm.emulator`). The command passes each global option that the user gives
     (``--mock``, ``--port``, ``--ble``…) to the MeshTerm that runs in the window.
+
+    The window shows each handheld as MeshTerm draws it there by default. Two things can
+    draw the display of the PicoCalc: MeshTerm, in full colour, or the Linux console of
+    that handheld, in 16 colours. ``--console`` shows the second.
 
     Like ``specimen``, it has no machine-readable face, because a window is not a document.
     Thus it refuses ``--json`` as a usage error.
@@ -915,7 +1073,11 @@ def emulate_command(
         return
     try:
         status = start(
-            device, [*_forwarded_globals(ctx), *ctx.args], scale=scale, complain=complain
+            device,
+            [*_forwarded_globals(ctx), *ctx.args],
+            scale=scale,
+            console=console,
+            complain=complain,
         )
     except ValueError as why:
         raise typer.BadParameter(str(why), param_hint="DEVICE") from None

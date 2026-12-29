@@ -282,16 +282,32 @@ def test_the_preference_is_offered_on_the_handheld_only() -> None:
     # The other gated preferences are the sound preferences, which the PicoCalc does not
     # offer because it has no sound, the layout of the F-key lane, which only a platform
     # that draws a lane can answer, the navigation keys of the Cardputer Zero, which is
-    # the one keyboard with an Fn layer to give back, and the powerline verdict, which a
-    # handheld already knows from its own console font. All other preferences are offered
-    # on all platforms.
+    # the one keyboard with an Fn layer to give back, the powerline verdict, which a
+    # handheld already knows from its own console font, and the choice of who draws the
+    # display of the PicoCalc. All other preferences are offered on all platforms.
     gated = {
         s.key
         for group, specs in by_group()
         for s in specs
         if s.platforms is not None and group != "Sound"
     }
-    assert gated == {"bare_nav", "console_font", "lane_up_side", "powerline"}
+    assert gated == {"bare_nav", "console_font", "lane_up_side", "own_display", "powerline"}
+
+
+def test_the_page_does_not_offer_the_font_of_a_console_that_draws_nothing() -> None:
+    """Where MeshTerm draws the display itself, the Console font row has nothing to change.
+
+    The row that chooses who draws stays in each case, because it is the way back to the
+    console and to its fonts.
+    """
+    font, who_draws = get_spec("console_font"), get_spec("own_display")
+    assert font.offered_on("picocalc-lyra", own_display=True) is False
+    assert who_draws.offered_on("picocalc-lyra", own_display=True) is True
+    assert who_draws.offered_on("picocalc-lyra") is True and who_draws.relaunch
+    assert who_draws.offered_on("regular") is False
+    on_the_console = {s.key for _, specs in by_group("picocalc-lyra") for s in specs}
+    drawn = {s.key for _, specs in by_group("picocalc-lyra", own_display=True) for s in specs}
+    assert on_the_console - drawn == {"console_font"}
 
 
 @pytest.mark.parametrize("platform", [REGULAR, PICOCALC_LYRA])

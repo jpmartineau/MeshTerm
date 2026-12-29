@@ -31,21 +31,31 @@ version.
   The emulator on the desktop draws them too. Thank you to **Hao Liu** (@TheRealHaoLiu),
   who wrote it.
 
-- **A first step to full colour on the PicoCalc.** On the PicoCalc, the Linux console
-  draws MeshTerm. Thus MeshTerm has the 16 colours and the 512 characters of that console.
-  With the new `--own-display` option, MeshTerm draws the display itself, as it does on
-  the Cardputer Zero. The screen is the same screen of the PicoCalc, with the colours of
-  a desktop terminal and the font of the Cardputer Zero, which has more characters.
-  Start it on the PicoCalc itself with `meshterm --own-display`, or set
-  `MESHTERM_OWN_DISPLAY=1` to get it at each start. When MeshTerm ends, the console
-  comes back as it was. An SSH session has no display to draw on, so the option gives
-  an error there.
+- **The PicoCalc shows MeshTerm in full colour.** Until now, the Linux console of the
+  PicoCalc drew MeshTerm. Thus MeshTerm had the 16 colours and the 512 characters of that
+  console. Now MeshTerm draws the display itself, as it does on the Cardputer Zero. The
+  screen is the same screen of the PicoCalc, with each colour that a desktop terminal
+  shows, and with the font of the Cardputer Zero, which has more characters. With a file
+  of emoji pictures, it draws emoji too, as the Cardputer Zero does. And Esc acts as soon
+  as you release the key.
 
-  This is a first step, and it stays off unless you ask for it. Some things are not
-  done. The screen has 26 rows only, so the 6x8 choice of the **Console font**
-  preference has no effect there. The display does not go dark after five minutes.
-  And the display needs the font of the emulator, which `meshterm emulate --fetch-fonts`
-  downloads one time.
+  It needs one thing: the font in which MeshTerm draws the display. Run
+  `meshterm emulate --fetch-fonts` one time on the PicoCalc. The setup script of the
+  guide does this for a new install. Without the font, MeshTerm runs in the console as
+  before, and its log says why. It also runs as before in an SSH session, which has no
+  display to draw on. `meshterm platform` now says who draws the menu, and what is in
+  the way.
+
+  The console is still there. Set the new **Full colour** preference to off to keep it,
+  or start MeshTerm with `--no-own-display` for one run. One thing is only in the console:
+  its 6x8 font and the 40 rows of that font. In full colour, the screen has 26 rows. When
+  MeshTerm ends, in any way, the console comes back as it was. The display goes dark after
+  five minutes with no key press, and a key press wakes it. In the console, the display
+  stops after the same time, but it keeps its last picture.
+
+  The emulator on the desktop shows the PicoCalc in full colour too.
+  `meshterm emulate picocalc-lyra --console` shows it as the console draws it. The
+  [guide to the PicoCalc](docs/devices/picocalc-lyra.md#full-colour) has the details.
 
 ### Changed
 
@@ -58,8 +68,8 @@ version.
   half a second after you released the key. MeshTerm waited for more characters, because
   a terminal can send an arrow key as an Esc and then the rest. But where MeshTerm draws
   the display itself, each key arrives whole, so that wait gave nothing. Now a screen
-  closes as soon as you release Esc. The emulator on the desktop and the `--own-display`
-  option of the PicoCalc have the same change. A hold of Esc still quits.
+  closes as soon as you release Esc. The emulator on the desktop and the PicoCalc in
+  full colour have the same change. A hold of Esc still quits.
 
 ## [1.0.5] - 2026-12-27
 

@@ -64,7 +64,7 @@ _LISTINGS: list[tuple[str, list[str], list[str]]] = [
     ("config", ["show"], ["name", "radio_freq", "tx_power"]),
     ("preferences", ["show"], ["PREFERENCE", "VALUE", "DEFAULT", "DESCRIPTION"]),
     ("chat", ["list"], ["CONVERSATION", "KIND", "UNREAD", "LAST", "LAST_TEXT"]),
-    ("platform", [], ["platform", "icons"]),
+    ("platform", [], ["platform", "icons", "display"]),
 ]
 
 

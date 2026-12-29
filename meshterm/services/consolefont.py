@@ -92,8 +92,9 @@ def applies() -> bool:
 
     - The platform must be the PicoCalc, because it is the only platform whose fonts this
       module knows.
-    - The console must draw the display. When MeshTerm draws the display itself
-      (``--own-display``), the font of the console draws nothing that the user sees.
+    - The console must draw the display. When MeshTerm draws the display itself, which
+      is the default on that console, the font of the console draws nothing that the
+      user sees.
     - stdin must be the Linux VT whose font changes (the pty of an ssh session has no font
       of its own).
     - ``setfont`` must exist. On the handheld, this means the ``kbd`` package, which the

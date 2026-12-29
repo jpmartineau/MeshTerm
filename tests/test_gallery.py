@@ -69,6 +69,7 @@ from meshterm.platforms import (
     REGULAR,
     Platform,
     get_platform,
+    in_full_colour,
     set_platform,
     with_emoji_tiles,
 )
@@ -2443,6 +2444,19 @@ _COMBOS: list[tuple[Platform, int, int]] = [
 #: test draws each specimen on it too, with :data:`_ICON_TILES` as the file of pictures.
 _TILED = with_emoji_tiles(CARDPUTER_ZERO)
 
+#: The PicoCalc as it runs by default: MeshTerm draws its display itself, in full colour
+#: and in the font of the emulator, on the 53x26 grid of the handheld. The PicoCalc in
+#: :data:`_COMBOS` is the same handheld as its Linux console draws it.
+_DRAWN_PICOCALC = in_full_colour(PICOCALC_LYRA)
+
+#: The platforms that MeshTerm draws with the pictures for emoji, and the ending of the
+#: case id of each. The fit test draws each specimen on each of them at its one size.
+_DRAWN: list[tuple[Platform, str]] = [
+    (_DRAWN_PICOCALC, "full-colour"),
+    (_TILED, "tiles"),
+    (with_emoji_tiles(_DRAWN_PICOCALC), "full-colour-tiles"),
+]
+
 #: A picture for each icon of MeshTerm that is not in the cell font. This is the widest case
 #: for a screen: the display draws each such icon as its emoji, in two cells, where the
 #: compact glyph was one cell. The pixels do not matter here.
@@ -2524,13 +2538,14 @@ def _cases():
                     )
                 )
             yield pytest.param(entry, platform, cols, rows, id=case_id, marks=marks)
-        yield pytest.param(
-            entry,
-            _TILED,
-            _TILED.readable_cols,
-            _TILED.readable_rows,
-            id=f"{entry.name}-{_TILED.name}-tiles",
-        )
+        for platform, ending in _DRAWN:
+            yield pytest.param(
+                entry,
+                platform,
+                platform.readable_cols,
+                platform.readable_rows,
+                id=f"{entry.name}-{platform.name}-{ending}",
+            )
 
 
 def _assert_fits(lines: list[str], cols: int, where: str) -> None:

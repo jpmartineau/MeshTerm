@@ -264,8 +264,14 @@ def font_dir() -> Path:
     return Path(override) if override else default_config_dir() / "fonts"
 
 
-def find_font() -> Font:
-    """Read the font of the emulator from :func:`font_dir`.
+def installed_font() -> Path:
+    """The regular face of the font of the emulator, after a check that the file is there.
+
+    The check reads no font. Thus a caller can ask the question before a step that it
+    must not do for nothing, and pay for the font (0.64 s on the PicoCalc) only after it.
+
+    Returns:
+        The path of the regular face in :func:`font_dir`.
 
     Raises:
         FileNotFoundError: There is no regular face in that directory. The error tells how
@@ -279,6 +285,18 @@ def find_font() -> Font:
             "`meshterm emulate --fetch-fonts` (or set "
             f"{FONT_ENV} to a directory holding it)"
         )
+    return regular_path
+
+
+def find_font() -> Font:
+    """Read the font of the emulator from :func:`font_dir`.
+
+    Raises:
+        FileNotFoundError: There is no regular face in that directory. The error tells how
+            to download one.
+    """
+    regular_path = installed_font()
+    directory = regular_path.parent
     bold_path = directory / BOLD_BDF
     bold = load_bdf(bold_path) if bold_path.is_file() else None
     from .emoji import find_tiles

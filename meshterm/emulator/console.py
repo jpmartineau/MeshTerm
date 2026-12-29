@@ -17,7 +17,9 @@ it ends. This module does both.
   its text but does not draw it, and it does not blank the display. The mode belongs to
   the console and not to the process. Thus a process that stops without a word leaves a
   display that shows its last frame for ever, in front of a shell that the user cannot
-  see. This is the reason for the watchdog below.
+  see. This is the reason for the watchdog below. And because the console does not
+  blank the display in that time, MeshTerm does, after the time that the console waits
+  (:func:`blank_interval`, :meth:`meshterm.emulator.framebuffer.Device._sleep`).
 
 **How MeshTerm gives it back** (:meth:`Console.give_back`). The console draws its text
 again, and it gets the text that waited for it (refer to "The text that waits" below).
@@ -35,9 +37,9 @@ console does not draw:
 3. A small child process, the *watchdog*, does it for a process that could not: after
    SIGKILL, after a crash of the interpreter, or when the kernel stops MeshTerm because
    the memory is full. The watchdog holds one end of a pipe. When the other end closes,
-   MeshTerm is gone, and the watchdog puts the console in text mode. It costs 2.4 MB of
-   the 104 MB of the PicoCalc, and its start of 235 ms does not delay MeshTerm (measured
-   on the handheld, 2026-12-28).
+   MeshTerm is gone, and the watchdog wakes the display and puts the console in text
+   mode. It costs 2.4 MB of the 104 MB of the PicoCalc, and its start of 235 ms does not
+   delay MeshTerm (measured on the handheld, 2026-12-28).
 
 **The text that waits.** A console in graphics mode still accepts text, but it does not
 scroll the copy of the text that it draws from. Thus a line that MeshTerm writes at the
@@ -49,7 +51,11 @@ file to the console. An output that the user sent to a file or to a pipe does no
 
 Only the console of the handheld can do this. ``KDSETMODE`` needs the console as the
 controlling terminal of the process (or root). Thus an SSH session cannot take the
-display, and :func:`take` refuses it with a sentence that says so.
+display, and :func:`take` refuses it with a sentence that says so. That refusal has a
+class of its own (:class:`NotTheConsole`), because it is no fault: MeshTerm asks for the
+display at each start on the PicoCalc, and in an SSH session the menu then runs in the
+terminal of that session. :func:`problem` asks the same questions and takes nothing, for
+a caller that only reports.
 """
 
 from __future__ import annotations
@@ -94,6 +100,14 @@ _EVIOCGKEY = (2 << 30) | (96 << 16) | (ord("E") << 8) | 0x18
 #: wake the display, so MeshTerm wakes it first.
 _UNBLANK = b"\x1b[13]"
 
+#: ``FBIOBLANK`` (linux/fb.h), and its argument for a display that is on. The watchdog
+#: makes this request for a MeshTerm that stopped while its display slept.
+_FBIOBLANK = 0x4611
+_FB_BLANK_UNBLANK = 0
+
+#: Where the kernel says after how many seconds a console blanks its display.
+_BLANK_INTERVAL = Path("/sys/module/kernel/parameters/consoleblank")
+
 #: The major number of a Linux virtual terminal (``/dev/tty1`` is 4, 1).
 _VT_MAJOR = 4
 
@@ -117,8 +131,9 @@ _HELD_MAX = 4096
 
 #: The watchdog: a program of its own, because it must live when MeshTerm does not. It
 #: ignores the signals that a shell sends to all the processes of a terminal, and it ends
-#: only when the pipe on its standard input closes. Then it puts the console in text mode,
-#: which changes nothing if MeshTerm did that itself.
+#: only when the pipe on its standard input closes. Then it wakes the display, which can
+#: sleep (refer to :func:`blank_interval`), and it puts the console in text mode. The two
+#: steps change nothing if MeshTerm did them itself.
 _WATCHDOG = f"""\
 import fcntl, os, signal, sys
 for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"):
@@ -130,6 +145,10 @@ try:
 except OSError:
     pass
 try:
+    fcntl.ioctl(os.open(sys.argv[2], os.O_RDWR), {_FBIOBLANK}, {_FB_BLANK_UNBLANK})
+except (OSError, IndexError):
+    pass
+try:
     fcntl.ioctl(tty, {_KDSETMODE}, {_KD_TEXT})
 except OSError:
     pass
@@ -139,6 +158,16 @@ _NOT_THE_CONSOLE = (
     "this terminal is not the console of the handheld, so there is no display to take "
     "(an SSH session has none)"
 )
+
+
+class NotTheConsole(RuntimeError):
+    """This process does not run on the console of the handheld, so it has no display to take.
+
+    It is a refusal of its own class because it is not a fault. A MeshTerm that a user
+    starts in an SSH session, or on a desktop that shows the platform of the handheld,
+    draws in the terminal that started it, and that is the correct result there. Each
+    other refusal of :func:`take` is a handheld that cannot do what it is made to do.
+    """
 
 
 def _ioctl(fd: int, request: int, arg: int | bytearray = 0) -> int:
@@ -274,8 +303,29 @@ def _wait_for_keys_up(keyboard: int, limit_s: float = KEYS_UP_S) -> None:
         time.sleep(0.02)
 
 
-def _start_watchdog(tty: int) -> tuple[subprocess.Popen[bytes], int] | None:
-    """Start the watchdog for the console at ``tty``.
+def blank_interval() -> float | None:
+    """The seconds with no key press after which a console of this machine blanks its display.
+
+    The PicoCalc starts its kernel with ``consoleblank=300``, which is five minutes. The
+    display that MeshTerm draws itself goes dark after the same time, so the two ways to
+    run MeshTerm on the handheld stop at the same moment. They do not look the same. A
+    console that blanks sends nothing to the display of the PicoCalc, so the display keeps
+    its last picture, with its light on, and shows nothing new until a key press
+    (measured on the handheld, 2026-12-29).
+
+    Returns:
+        The seconds, or ``None`` when a console never blanks its display (the kernel
+        says 0), or when the kernel does not say.
+    """
+    try:
+        seconds = int(_BLANK_INTERVAL.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return float(seconds) if seconds > 0 else None
+
+
+def _start_watchdog(tty: int, framebuffer: str = "") -> tuple[subprocess.Popen[bytes], int] | None:
+    """Start the watchdog for the console at ``tty``, whose display is at ``framebuffer``.
 
     Returns:
         The process and the end of the pipe that keeps it waiting, or ``None`` if it did
@@ -288,7 +338,7 @@ def _start_watchdog(tty: int) -> tuple[subprocess.Popen[bytes], int] | None:
     read_end, write_end = os.pipe()
     try:
         process = subprocess.Popen(
-            [sys.executable, "-I", "-S", "-c", _WATCHDOG, str(tty)],
+            [sys.executable, "-I", "-S", "-c", _WATCHDOG, str(tty), framebuffer],
             stdin=read_end,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -306,15 +356,19 @@ def _start_watchdog(tty: int) -> tuple[subprocess.Popen[bytes], int] | None:
 class Console:
     """The console that lent its keyboard, and then its display, to MeshTerm."""
 
-    def __init__(self, tty: int, keyboard: int, vt: int | None = None) -> None:
+    def __init__(
+        self, tty: int, keyboard: int, vt: int | None = None, framebuffer: str = ""
+    ) -> None:
         """Keep the two open files: the console, and the keyboard that MeshTerm grabbed.
 
         ``vt`` is the number of the console. With it, the text that the process writes for
-        the console waits while the display is MeshTerm's.
+        the console waits while the display is MeshTerm's. ``framebuffer`` is the path of
+        the display, which the watchdog wakes for a MeshTerm that stopped while it slept.
         """
         self._tty = tty
         self._keyboard = keyboard
         self._vt = vt
+        self._framebuffer = framebuffer
         self._held: _HeldOutput | None = None
         self._lock = threading.Lock()
         self._display_taken = False
@@ -335,7 +389,7 @@ class Console:
         with self._lock:
             if self._display_taken or self._given_back:
                 return
-            self._watchdog = _start_watchdog(self._tty)
+            self._watchdog = _start_watchdog(self._tty, self._framebuffer)
             self._hold_output()
             try:
                 os.write(self._tty, _UNBLANK)
@@ -416,20 +470,73 @@ def take(keyboard: str, *, framebuffer: str) -> Console:
 
     Raises:
         RuntimeError: This process cannot take the console. The message is a sentence for
-            the user that says why.
+            the user that says why. A :class:`NotTheConsole` is the refusal of a terminal
+            that is not the console of the handheld.
+    """
+    tty, ours, events = _open(keyboard, framebuffer)
+    # The console must see the release of each keyboard key that it saw go down. If it
+    # did not, it took that key for held until the next press of the same key.
+    _wait_for_keys_up(events)
+    try:
+        _ioctl(events, _EVIOCGRAB, 1)
+    except OSError:
+        os.close(events)
+        os.close(tty)
+        raise RuntimeError("another program holds the keyboard now - close it first") from None
+    console = Console(tty, events, vt=ours, framebuffer=framebuffer)
+    atexit.register(console.give_back)
+    return console
+
+
+def problem(keyboard: str, *, framebuffer: str) -> RuntimeError | None:
+    """Why this process cannot take the console of the handheld, if it cannot.
+
+    The function does each check of :func:`take` and takes nothing: the keyboard stays
+    the console's, and so does the display. It is the answer for a caller that only
+    reports (``meshterm platform``). One thing it cannot know is a keyboard that another
+    program holds, because only a grab can find that.
+
+    Args:
+        keyboard: The keyboard, by a part of the name of its input device.
+        framebuffer: The framebuffer of the display.
+
+    Returns:
+        The refusal that :func:`take` would raise, or ``None`` if each check passes.
+    """
+    try:
+        tty, _vt, events = _open(keyboard, framebuffer)
+    except RuntimeError as why:
+        return why
+    os.close(events)
+    os.close(tty)
+    return None
+
+
+def _open(keyboard: str, framebuffer: str) -> tuple[int, int, int]:
+    """Open the console and the keyboard of the handheld, after each check that can fail.
+
+    Nothing changes here: no grab, and no mode.
+
+    Returns:
+        The open console, the number of its virtual terminal, and the open keyboard.
+
+    Raises:
+        NotTheConsole: This process does not run on a Linux console that it can command.
+        RuntimeError: It does, and something else is in the way. The message is a sentence
+            for the user that says what.
     """
     if fcntl is None:
-        raise RuntimeError("only a Linux console can give its display to MeshTerm")
+        raise NotTheConsole("only a Linux console can give its display to MeshTerm")
     ours = _controlling_vt()
     if ours is None:
-        raise RuntimeError(_NOT_THE_CONSOLE)
+        raise NotTheConsole(_NOT_THE_CONSOLE)
     shown = _active_vt()
     if shown is not None and shown != ours:
         raise RuntimeError(f"the display shows console {shown}, and this is console {ours}")
     try:
         tty = os.open(_TTY, os.O_RDWR | getattr(os, "O_NOCTTY", 0))
     except OSError:
-        raise RuntimeError(_NOT_THE_CONSOLE) from None
+        raise NotTheConsole(_NOT_THE_CONSOLE) from None
     try:
         mode = bytearray(4)
         _ioctl(tty, _KDGETMODE, mode)
@@ -440,7 +547,7 @@ def take(keyboard: str, *, framebuffer: str) -> Console:
         _ioctl(tty, _KDSETMODE, _KD_TEXT)
     except OSError:
         os.close(tty)
-        raise RuntimeError(_NOT_THE_CONSOLE) from None
+        raise NotTheConsole(_NOT_THE_CONSOLE) from None
     except RuntimeError:
         os.close(tty)
         raise
@@ -456,15 +563,4 @@ def take(keyboard: str, *, framebuffer: str) -> Console:
     except OSError:
         os.close(tty)
         raise RuntimeError(f"cannot read the keyboard at {path} (the input group can)") from None
-    # The console must see the release of each keyboard key that it saw go down. If it
-    # did not, it took that key for held until the next press of the same key.
-    _wait_for_keys_up(events)
-    try:
-        _ioctl(events, _EVIOCGRAB, 1)
-    except OSError:
-        os.close(events)
-        os.close(tty)
-        raise RuntimeError("another program holds the keyboard now - close it first") from None
-    console = Console(tty, events, vt=ours)
-    atexit.register(console.give_back)
-    return console
+    return tty, ours, events

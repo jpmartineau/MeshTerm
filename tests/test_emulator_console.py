@@ -74,9 +74,10 @@ def machine(tmp_path, monkeypatch):
     watchdogs: list[_Watchdog] = []
     flushed: list[int] = []
 
-    def start_watchdog(fd: int):
+    def start_watchdog(fd: int, framebuffer: str = ""):
         watchdogs.append(_Watchdog())
         kernel.calls.append(("watchdog", 1))
+        kernel.watched = framebuffer
         return watchdogs[-1], os.pipe()[1]
 
     monkeypatch.setattr(console, "fcntl", object())  # all its calls go through _ioctl
@@ -124,6 +125,22 @@ def test_the_display_is_taken_with_the_watchdog_in_place_and_the_console_awake(m
     taken.take_display()  # a second call changes nothing
     assert machine.calls == [("watchdog", 1), ("mode", console._KD_GRAPHICS)]
     assert machine.tty.read_bytes() == b"\x1b[13]"
+    assert machine.watched == str(machine.display)  # the watchdog can wake this display
+
+
+def test_the_display_goes_dark_after_the_time_that_the_kernel_gives_its_consoles(
+    tmp_path, monkeypatch
+) -> None:
+    """The PicoCalc says 300 seconds. A zero is a console that never blanks its display."""
+    said = tmp_path / "consoleblank"
+    monkeypatch.setattr(console, "_BLANK_INTERVAL", said)
+    assert console.blank_interval() is None  # a kernel that does not say
+    said.write_text("300\n")
+    assert console.blank_interval() == 300.0
+    said.write_text("0\n")
+    assert console.blank_interval() is None
+    said.write_text("soon\n")
+    assert console.blank_interval() is None
 
 
 def test_the_give_back_puts_the_text_back_then_waits_for_the_keys_then_lets_go(machine) -> None:
@@ -222,6 +239,46 @@ def test_a_machine_with_no_such_keyboard_or_display_is_refused(machine, monkeypa
     with pytest.raises(RuntimeError, match="found no picocalc keyboard"):
         _take(machine)
     assert not machine.grabbed
+
+
+def test_a_terminal_that_is_not_the_console_has_a_refusal_of_its_own(machine, monkeypatch) -> None:
+    """An SSH session is no fault of the handheld, and a caller can tell the two apart.
+
+    The own display is the default on the PicoCalc. A start in an SSH session is refused
+    each time, and it must not read as a handheld that has a problem.
+    """
+    monkeypatch.setattr(console, "_controlling_vt", lambda: None)
+    with pytest.raises(console.NotTheConsole):
+        _take(machine)
+    monkeypatch.setattr(console, "_controlling_vt", lambda: 1)
+    machine.refuse = {_SET}
+    with pytest.raises(console.NotTheConsole):
+        _take(machine)
+    machine.refuse = set()
+    monkeypatch.setattr(console, "fcntl", None)
+    with pytest.raises(console.NotTheConsole, match="only a Linux console"):
+        _take(machine)
+    # A handheld that cannot do what it is made to do is a different refusal.
+    monkeypatch.setattr(console, "fcntl", object())
+    monkeypatch.setattr(console.modifier_watch, "find_keyboard", lambda name: None)
+    with pytest.raises(RuntimeError) as refused:
+        _take(machine)
+    assert not isinstance(refused.value, console.NotTheConsole)
+
+
+def test_the_probe_asks_each_question_and_takes_nothing(machine, monkeypatch) -> None:
+    """``problem`` gives the refusal of ``take``, and the console keeps all that it has."""
+    assert console.problem("picocalc", framebuffer=str(machine.display)) is None
+    assert machine.calls == [("mode?", console._KD_TEXT), ("mode", console._KD_TEXT)]
+    assert not machine.grabbed and machine.watchdogs == []
+
+    machine.mode = console._KD_GRAPHICS
+    why = console.problem("picocalc", framebuffer=str(machine.display))
+    assert "another program draws" in str(why) and machine.mode == console._KD_GRAPHICS
+    machine.mode = console._KD_TEXT
+    monkeypatch.setattr(console, "_controlling_vt", lambda: None)
+    why = console.problem("picocalc", framebuffer=str(machine.display))
+    assert isinstance(why, console.NotTheConsole)
 
 
 def test_the_console_refuses_the_display_and_the_watchdog_ends(machine) -> None:
@@ -396,6 +453,7 @@ def test_the_device_reads_a_keyboard_that_the_console_opened_and_does_not_close_
     typed: list[str] = []
     device = object.__new__(front.Device)
     device._closing = False
+    device._dark = False
     device._handheld = front.PICOCALC
     device._keyboard = fd
     device._type = typed.append

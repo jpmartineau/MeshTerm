@@ -182,8 +182,11 @@ def _page_groups() -> list[tuple[str, list[PrefSpec]]]:
     a desktop) is a row whose question this machine cannot answer, so the page does not draw
     it. Its value is still in the registry, and it still goes through the file and back.
     Thus a desktop does not quietly empty a ``preferences.toml`` that a handheld wrote.
+    The same is true of the font of a console that does not draw this session: MeshTerm
+    draws the display of the PicoCalc itself there, and the row has nothing to change.
     """
-    return by_group(get_platform().name)
+    platform = get_platform()
+    return by_group(platform.name, own_display=platform.own_display)
 
 
 def _all_specs() -> list[PrefSpec]:

@@ -301,7 +301,12 @@ def run_demo(
 
         threading.Thread(target=drive, name="capture", daemon=True).start()
         output = panel_output(terminal, lock, capture.frame_ready, depth)
-        with create_app_session(input=pipe, output=output), platforms.drawn_by_meshterm():
+        # A handheld that no console draws is in full colour, also when the platform of
+        # its name has the 16 colours of a console (the PicoCalc).
+        drawn = platforms.drawn_by_meshterm(
+            full_colour=handheld is not None and not handheld.console
+        )
+        with create_app_session(input=pipe, output=output), drawn:
             try:
                 cli.app(args=["--platform", platform, "--demo"], windows_expand_args=False)
             except SystemExit:
