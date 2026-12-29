@@ -11,6 +11,29 @@ version.
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-29
+
+**MeshTerm is now on PyPI.** `pip install mesh-term` installs it, and you do not have to
+give the address of the repository. The app itself is the same as in 1.0.6.
+
+### Added
+
+- **`pip install mesh-term` installs MeshTerm.** Until now, an install with `pip` or with
+  `pipx` took the address of the repository on GitHub. It got the code of that moment, and
+  not a release. MeshTerm is now a package on [PyPI](https://pypi.org/project/mesh-term/).
+  Thus `pip install mesh-term` and `pipx install mesh-term` get the newest release, and
+  `pip install --upgrade mesh-term` gets each later one.
+
+  The name of the package has a hyphen, because PyPI does not permit the name `meshterm`.
+  The command stays `meshterm`, with no hyphen. The install from the repository still
+  works. It is now the way to get a change before its release. The
+  [README](README.md#or-install-with-pip) has the commands.
+
+### Changed
+
+- The guide to the PicoCalc now recommends two batteries. It also says what the PicoCalc
+  uses the network for: its clock, the map, the place names, and the updates.
+
 ## [1.0.6] - 2026-12-29
 
 **The PicoCalc now shows MeshTerm in full colour, and the Cardputer Zero can draw colour
@@ -1647,7 +1670,8 @@ commands.
 MeshTerm is free and open source, under the Apache 2.0 licence. The licence does not cover
 the name and the logo (refer to `NOTICE`). A fork is welcome under its own name.
 
-[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.6...HEAD
+[Unreleased]: https://github.com/jpmartineau/MeshTerm/compare/v1.0.7...HEAD
+[1.0.7]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.7
 [1.0.6]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.6
 [1.0.5]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.5
 [1.0.4]: https://github.com/jpmartineau/MeshTerm/releases/tag/v1.0.4
