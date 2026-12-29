@@ -146,6 +146,15 @@ replacement = '](https://github.com/jpmartineau/MeshTerm/blob/v$HFPR_VERSION/\1)
 pattern = '\bhref="(?![a-zA-Z][a-zA-Z0-9+.-]*:|#)([^"]+)"'
 replacement = 'href="https://github.com/jpmartineau/MeshTerm/blob/v$HFPR_VERSION/\1"'
 
+# GitHub plays the demo video from the URL of an attachment that is alone on its line. Only
+# the page of the README on GitHub can open that URL. To a reader who is not logged in to
+# GitHub, the URL answers `404`. Thus on PyPI the line becomes the play card of the video,
+# with a link to the copy of the video on the website. `scripts/video.py` makes the two
+# files (`demo-play.png` and `demo.mp4`), and the website serves them at these addresses.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(?m)^https://github\.com/user-attachments/assets/[0-9a-f-]+$'
+replacement = '<p align="center"><a href="https://meshterm.net/assets/demo.mp4"><img src="https://meshterm.net/assets/demo-play.png" alt="Play the demo video of MeshTerm"></a></p>'
+
 [tool.hatch.build.targets.wheel]
 packages = ["meshterm"]
 

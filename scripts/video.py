@@ -32,7 +32,9 @@ them:
 * ``demo-poster.png``: the video frame that the website shows before the video plays (the
   paths of the message).
 * ``demo-play.png``: the same image with a play mark and the length of the video. A page
-  that cannot play the video links to it with this image.
+  that cannot play the video links to it with this image. The page of the package on PyPI
+  is such a page (refer to ``[tool.hatch.metadata.hooks.fancy-pypi-readme]`` in
+  ``pyproject.toml``, which names this file and ``demo.mp4`` at their website addresses).
 
 Each run gives the same video to the eye, but not the same file. The tour types the same
 keys at the same pace, and the demo plays the same messages and packets at the same times

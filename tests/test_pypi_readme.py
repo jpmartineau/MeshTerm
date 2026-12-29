@@ -7,6 +7,11 @@ goes nowhere. Thus the build changes each relative path of ``README.md`` into a 
 GitHub, at the tag of the version (refer to
 ``[tool.hatch.metadata.hooks.fancy-pypi-readme]`` in ``pyproject.toml``).
 
+The demo video is a different problem with the same repair. GitHub plays the video from
+the URL of an attachment, and that URL answers ``404`` to a reader who is not logged in to
+GitHub. Thus the build puts the play card of the video in the place of that line, with a
+link to the copy of the video on the website.
+
 These tests apply the patterns of that table to ``README.md`` and examine the result. PyPI
 accepts a version only one time, and it keeps the page of that version as the upload made
 it. Thus a reference that the patterns do not find must fail here, before a release.
@@ -40,6 +45,15 @@ _ABSOLUTE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:|#")
 _ATTRIBUTE = re.compile(r"""\b(src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
 #: The tokens of the parser that hold code: a block, an indented block, and code font.
 _CODE = ("fence", "code_block", "code_inline")
+#: The line of the README that GitHub shows as a video player (``ATTACHMENT_LINE`` in
+#: ``scripts/video.py``, which writes the line).
+_VIDEO_LINE = re.compile(r"^https://github\.com/user-attachments/assets/[0-9a-f-]+$", re.M)
+#: What PyPI shows in the place of that line: a link to the video on the website, around
+#: the play card. ``scripts/video.py`` makes the two files, and the website serves them.
+_PLAY_CARD = [
+    ("link", "https://meshterm.net/assets/demo.mp4"),
+    ("image", "https://meshterm.net/assets/demo-play.png"),
+]
 
 
 def _readme() -> str:
@@ -92,10 +106,10 @@ def test_each_relative_reference_becomes_a_url_at_the_tag_of_the_version() -> No
 
     Each URL names the tag of the version. Thus the page of a version on PyPI keeps the
     screenshots and the documents of that version. A reference that is not relative stays
-    as it is.
+    as it is. The play card of the video is new on PyPI, and it has its own test below.
     """
     before, _ = _parts(_readme())
-    after, _ = _parts(_pypi_readme())
+    after = [reference for reference in _parts(_pypi_readme())[0] if reference not in _PLAY_CARD]
 
     # With no reference, the comparison below proves nothing.
     assert before, "the parser found no reference in README.md"
@@ -126,6 +140,22 @@ def test_each_relative_reference_names_a_file_of_the_repository() -> None:
     )
     missing = [target for target in targets if not (_ROOT / target).exists()]
     assert not missing, f"README.md names files that the repository does not have: {missing}"
+
+
+def test_the_video_is_a_play_card_that_each_reader_can_open() -> None:
+    """On PyPI, the play card is in the place of the attachment URL, and the URL is gone.
+
+    Only the page of the README on GitHub can play the attachment. The play card links to
+    the copy of the video on the website, which each reader can open.
+    """
+    readme = _readme()
+    pypi = _pypi_readme()
+
+    # ``scripts/video.py`` writes this line again at each release, and it needs one line.
+    assert len(_VIDEO_LINE.findall(readme)) == 1
+    assert "user-attachments" not in pypi
+    references, _ = _parts(pypi)
+    assert [reference for reference in references if reference in _PLAY_CARD] == _PLAY_CARD
 
 
 def test_the_patterns_do_not_change_code() -> None:
