@@ -21,6 +21,11 @@ version.
   stays the better way, because Homebrew must build Python from the source there
   ([#48](https://github.com/jpmartineau/MeshTerm/issues/48)).
 
+### Changed
+
+- The guides to the uConsole and to the Cardputer Zero now install the package from PyPI:
+  `pip install 'mesh-term[spi]'` gets MeshTerm and the library for a radio on the SPI bus.
+
 ## [1.0.7] - 2026-12-29
 
 **MeshTerm is now on PyPI.** `pip install mesh-term` installs it, and you do not have to

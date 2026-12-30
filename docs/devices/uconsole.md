@@ -138,7 +138,7 @@ the route that agrees with how you installed MeshTerm.
   (refer to [Step 3](#step-3-install-meshterm)):
 
   ```bash
-  pip install 'mesh-term[spi] @ git+https://github.com/jpmartineau/MeshTerm'
+  pip install 'mesh-term[spi]'
   ```
 
 - **Do you run the one-file Linux ARM64 build?** It is a single frozen binary, and it
@@ -169,11 +169,12 @@ chmod +x meshterm
 sudo mv meshterm /usr/local/bin/meshterm
 ```
 
-You can also install it from the repository with `pipx`:
+You can also install it from PyPI with `pipx`. The name of the package is `mesh-term`, with
+a hyphen, and the command is `meshterm`:
 
 ```bash
 sudo apt install pipx
-pipx install git+https://github.com/jpmartineau/MeshTerm
+pipx install mesh-term
 pipx ensurepath
 pipx inject mesh-term 'openhop-core[hardware]'
 ```
@@ -181,7 +182,7 @@ pipx inject mesh-term 'openhop-core[hardware]'
 Or use `pip`, which adds the radio library as its own extra in one line:
 
 ```bash
-pip install 'mesh-term[spi] @ git+https://github.com/jpmartineau/MeshTerm'
+pip install 'mesh-term[spi]'
 ```
 
 ---

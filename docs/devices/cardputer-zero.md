@@ -290,7 +290,7 @@ radio library. The package from the store has it. If you install MeshTerm with p
 install the library next to it:
 
 ```bash
-pip install 'mesh-term[spi] @ git+https://github.com/jpmartineau/MeshTerm'
+pip install 'mesh-term[spi]'
 ```
 
 When MeshTerm connects, it does three things that the Cardputer Zero needs before the
