@@ -484,18 +484,15 @@ class ChatTool(Tool):
         Returns:
             A :class:`ToolResult` with the number of heard messages.
         """
-        from ..ui import script
-
         seconds = params.get("seconds") or 0
         await ctx.device()
         await ctx.chat.start()  # also starts to store the received messages in the history
         # This line is about the run, and is not part of its answer. Thus it goes to stderr,
         # so that a redirected stdout holds only messages.
-        script.stderr_console().print(
-            "listening for messages"
-            + (f" for {seconds}s" if seconds else " — press Ctrl-C to stop"),
-            style="muted",
-            highlight=False,
+        ctx.ui.ack(
+            "[muted]listening for messages"
+            + (f" for {seconds}s" if seconds else " — press Ctrl-C to stop")
+            + "[/muted]"
         )
         seen = 0
 

@@ -80,18 +80,19 @@ class MonitorTool(Tool):
         Returns:
             A :class:`ToolResult` with the packet count and the node count of the window.
         """
-        from ..ui import script
-
         seconds = int(params.get("seconds") or 0)
         await ctx.device()  # show a connection problem before the capture is announced
         await ctx.monitor.start()  # register history storage before the hub sends events
         await ctx.events.start()
-        # The announcement is about the run, and it is not part of the answer. Thus it goes
-        # to stderr, and it stays out of `meshterm monitor -s 60 > packets.txt`.
-        script.stderr_console().print(
-            "monitoring" + (f" for {seconds}s" if seconds else " — press Ctrl-C to stop"),
-            style="muted",
-            highlight=False,
+        # The announcement is about the run, and it is not part of the answer. Thus it is
+        # an acknowledgement: on the command line it goes to stderr, and it stays out of
+        # `meshterm monitor -s 60 > packets.txt`. It goes through the surface and not
+        # straight to stderr, because a session of `meshterm.api` has no terminal to
+        # write on.
+        ctx.ui.ack(
+            "[muted]monitoring"
+            + (f" for {seconds}s" if seconds else " — press Ctrl-C to stop")
+            + "[/muted]"
         )
         seen: list[Observation] = []
 
@@ -139,15 +140,15 @@ class MonitorTool(Tool):
             by_node.setdefault(obs.node, []).append(obs)
         nodes = [HeardNode.from_observations(node, group) for node, group in by_node.items()]
         nodes.sort(key=lambda n: n.last_seen, reverse=True)
-        # The window is over, so its facts are useful. They go to stderr, where all the
-        # information about a run goes. Thus the packets, which are the reason that the
-        # caller redirected the output, stay alone on stdout.
-        script.stderr_console().print(
-            f"captured {len(seen)} packet{'' if len(seen) == 1 else 's'} "
+        # The window is over, so its facts are useful. They are an acknowledgement, which
+        # goes to stderr on the command line, where all the information about a run goes.
+        # Thus the packets, which are the reason that the caller redirected the output,
+        # stay alone on stdout.
+        ctx.ui.ack(
+            f"[muted]captured {len(seen)} packet{'' if len(seen) == 1 else 's'} "
             f"from {len(nodes)} node{'' if len(nodes) == 1 else 's'}"
-            + (f" in {seconds}s" if seconds else ""),
-            style="muted",
-            highlight=False,
+            + (f" in {seconds}s" if seconds else "")
+            + "[/muted]"
         )
         return ToolResult(
             summary={"seconds": seconds, "packets": len(seen), "nodes": len(nodes)},

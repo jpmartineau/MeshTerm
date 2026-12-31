@@ -111,24 +111,22 @@ class DevicesTool(Tool):
         # is missing.
         blocked = ble_unavailable_reason()
         if blocked:
-            from ..ui import script
+            from rich.markup import escape
 
-            script.stderr_console().print(
-                f"meshterm: Bluetooth not scanned — {blocked}", style="warn", highlight=False
-            )
+            # The reason is text from the operating system, so a square bracket in it is
+            # text and not a style tag. The line is an acknowledgement and does not go
+            # straight to stderr, because a session of `meshterm.api` has no terminal.
+            ctx.ui.ack(f"[warn]meshterm: Bluetooth not scanned — {escape(blocked)}[/warn]")
 
         if not devices:
-            # Not an error: the scan ran and found nothing. The message goes to stderr, so
-            # that a caller that redirects stdout still gets it. The exit status is
-            # NO_RESULT, so that a script can branch on it without a match on the text.
-            # The empty listing still goes to the machine face as `[]`, which is a document
-            # that a consumer can read. An empty stdout is a parse error, and the consumer
-            # must then tell it apart from a real parse error.
-            from ..ui import script
-
-            script.stderr_console().print(
-                "meshterm: no companion devices detected", style="warn", highlight=False
-            )
+            # Not an error: the scan ran and found nothing. The message is an
+            # acknowledgement, which goes to stderr on the command line, so that a caller
+            # that redirects stdout still gets it. The exit status is NO_RESULT, so that a
+            # script can branch on it without a match on the text. The empty listing still
+            # goes to the machine face as `[]`, which is a document that a consumer can
+            # read. An empty stdout is a parse error, and the consumer must then tell it
+            # apart from a real parse error.
+            ctx.ui.ack("[warn]meshterm: no companion devices detected[/warn]")
 
         return ToolResult(
             summary={"count": len(devices)},

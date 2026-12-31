@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The output surface: one small API that tools use for input and output, in either front end.
 
-Tools do not use ``questionary`` or a raw console. They talk to ``ctx.ui``. Two
+Tools do not use ``questionary`` or a raw console. They talk to ``ctx.ui``. Three
 implementations are behind it:
 
 * :class:`PlainUi` (the scripted CLI) prints at once and uses a Rich progress bar. Thus the
@@ -12,6 +12,9 @@ implementations are behind it:
   dialog with an OK button and not on a full result screen (refer to
   :func:`_collapse_to_message`). It sends each prompt and each progress display through
   the full-screen :class:`~meshterm.ui.tui.session.TuiSession`.
+* :class:`QuietUi` (a session of :mod:`meshterm.api`) prints nothing, because a program
+  owns the terminal there. It keeps what a tool says, and the session gives those lines
+  to its caller with the answer.
 
 Only the ``prompt_params`` of a tool (menu only) can reach the interactive prompt methods,
 so :class:`PlainUi` does not support them.
@@ -132,7 +135,10 @@ def _collapse_to_message(buffered: list[RenderableType]) -> Text | None:
 
 
 class Ui:
-    """Abstract output surface. :class:`PlainUi` and :class:`TuiUi` are the two backends."""
+    """Abstract output surface, with three backends.
+
+    The backends are :class:`PlainUi`, :class:`TuiUi`, and :class:`QuietUi`.
+    """
 
     def show(self, *renderables: RenderableType) -> None:
         """Show one or more Rich renderables (tables, panels, text)."""
@@ -704,6 +710,96 @@ class PlainUi(Ui):
 
     async def path(self, title: str, *, prompt: str = "", default: str = "") -> str | None:
         """Unsupported in scripted CLI mode."""
+        raise self._no_prompt()
+
+
+class PromptRefused(RuntimeError):
+    """Raised when a tool asks a question on a surface that has nobody to answer it."""
+
+
+def _plain(markup: str) -> str:
+    """The text of a markup line, with its style tags resolved and removed.
+
+    Malformed markup is what a *name* that has a square bracket looks like. It is not an
+    error to report but a string to keep, so the function returns it as it is.
+    """
+    from rich.errors import MarkupError
+    from rich.markup import render
+
+    try:
+        return render(markup).plain
+    except MarkupError:
+        return markup
+
+
+class QuietUi(PlainUi):
+    """The backend of a session (:mod:`meshterm.api`): it prints nothing, and keeps each note.
+
+    A program runs the commands of a session, and that program owns stdout and stderr. A
+    library that writes on them damages the output of its caller, and the caller cannot
+    prevent it. Thus this backend sends nothing to a terminal:
+
+    * A note and an acknowledgement go into a list, as plain text. The session takes the
+      list after each command (:meth:`take`) and gives it to the caller with the answer.
+    * A progress bar is switched off.
+    * A question is refused with :class:`PromptRefused`. This includes :meth:`text`, which
+      :class:`PlainUi` asks on the terminal. A program that waits on the keyboard of a
+      machine that nobody watches does not fail. It stops, and that is the worse result.
+
+    The answer itself never comes through here. A tool returns it as a report (refer to
+    :mod:`meshterm.ui.report`), the same as on the command line.
+    """
+
+    def __init__(self, console: Console) -> None:
+        """Connect the backend to a console, which the session gives a stream to nowhere.
+
+        Args:
+            console: The console for :meth:`show` and :meth:`view`. No scripted run uses
+                these two for its answer, so what they print is not kept.
+        """
+        super().__init__(console)
+        self._said: list[str] = []
+
+    def note(self, markup: str) -> None:
+        """Keep the line, as plain text, for the caller of the session."""
+        self._said.append(_plain(markup))
+
+    def ack(self, markup: str) -> None:
+        """Keep the acknowledgement, as plain text, for the caller of the session."""
+        self._said.append(_plain(markup))
+
+    def take(self) -> list[str]:
+        """Return the lines that the tools said since the last call, and forget them."""
+        said, self._said = self._said, []
+        return said
+
+    def progress(self, title: str = "Working"):  # noqa: ANN201
+        """Return a progress bar that draws nothing. A program does not watch a bar."""
+        from .widgets import make_progress
+
+        progress = make_progress(self.console)
+        progress.disable = True
+        return progress
+
+    def _no_prompt(self) -> RuntimeError:
+        """Build the error for a question that a session cannot answer."""
+        return PromptRefused(
+            "the command asked a question, and a session has nobody to answer it; "
+            "give the value as an option"
+        )
+
+    async def text(
+        self,
+        title: str,
+        *,
+        prompt: str = "",
+        default: str = "",
+        validate: Validator | None = None,
+        help_text: str = "",
+        password: bool = False,
+        floating: bool = False,
+    ) -> str | None:
+        """Refuse the question. A session never reads the keyboard."""
         raise self._no_prompt()
 
 
