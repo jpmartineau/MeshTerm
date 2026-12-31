@@ -154,6 +154,22 @@ line, held open**, and every rule below exists so the two cannot drift.
   lock, the installed preferences, `transmit_gate.paced`. A tool that writes to
   `sys.stdout`/`sys.stderr` directly, rather than through `ctx.console` or `ctx.ui`,
   breaks this for every caller — `test_a_session_prints_nothing` is the gate.
+  **A library under us that reports to the event loop is ours to catch**: a serial port
+  that disappears is reported by its transport to `loop.call_exception_handler`, never to
+  a caller, and the default handler ends on stderr in a program with no logging (found on
+  hardware, 2026-12-30). `connection._own_serial_errors` takes the reports about a port
+  MeshTerm holds, logs one line, and passes every other report to the handler that was
+  there; the menu's log loses a traceback for the same event. Never a `NullHandler` on
+  the `asyncio` logger: that would also swallow the host's own errors.
+- **A session waits for a fact rather than answer with an old one.** The device-state
+  cache is stale-while-revalidate for the menu (a screen never waits); held open for days,
+  that makes `contacts` as old as the call before it. A session sets
+  `ctx.devstate.stale_while_revalidate = False`: past its TTL (contacts 90 s, self-info
+  60 s) a read waits for the device, and nothing reads in the background outside the
+  session's turn. The TTLs stay — a fresh read per command would cost a BLE session
+  seconds each time — so "the `--json` document" means that document, at most one TTL old,
+  and the guide says so. Facts only a write changes stay cached, which is why a session's
+  `info` can count the channels where the one-shot CLI answers `null`.
 - **One per process, one caller at a time.** Preferences, the platform and the transmit
   clock are process globals, so a second open session is refused. Everything a session
   does with its device takes the same turn (`Session._turn`, one `asyncio.Lock`): a

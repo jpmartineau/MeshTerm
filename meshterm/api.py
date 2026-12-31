@@ -524,6 +524,12 @@ class Session:
             raise UsageError(str(exc)) from None
         ui = QuietUi(console)
         ctx.ui = ui
+        # The menu answers a screen at once from the copy that it has of the contacts and
+        # of the settings of our node, and it reads the device in the background. A
+        # session has no screen to keep quick, and its copy can be days old. Thus a
+        # command waits for the read, and no answer is older than the time limit of the
+        # copy.
+        ctx.devstate.stale_while_revalidate = False
         clock = transmit_gate.current()
         closing.callback(setattr, clock, "paced", clock.paced)
         clock.paced = True

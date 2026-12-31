@@ -189,6 +189,45 @@ def test_self_info_refreshes_in_background_past_ttl() -> None:
     asyncio.run(run())
 
 
+def test_a_reader_that_can_wait_gets_the_new_contacts_past_ttl() -> None:
+    """With no screen to keep quick, a read after the TTL waits for the device.
+
+    A session of ``meshterm.api`` reads this way. The old copy can be as old as the read
+    before it, which is days in a program that stays open. A program that asks for the
+    contacts wants the contacts of now, and it can wait for them.
+    """
+    dev = FakeDevice()
+    ds = _devstate(dev)
+    ds.stale_while_revalidate = False
+
+    async def run() -> None:
+        first = await ds.contacts()
+        assert await ds.contacts() is first and dev.contacts_calls == 1  # within the TTL
+        ds._contacts_at = time.monotonic() - _CONTACTS_TTL_S - 1
+        assert (await ds.contacts())[0].name == "contact-2"  # read again, before the answer
+        assert dev.contacts_calls == 2
+        assert not ds._tasks  # and nothing reads the device in the background
+
+    asyncio.run(run())
+
+
+def test_a_reader_that_can_wait_gets_the_new_self_info_past_ttl() -> None:
+    """The same rule for the facts of our own node: after the TTL, the read waits."""
+    dev = FakeDevice()
+    ds = _devstate(dev)
+    ds.stale_while_revalidate = False
+
+    async def run() -> None:
+        first = await ds.self_info()
+        assert await ds.self_info() is first and dev.self_info_calls == 1  # within the TTL
+        ds._self_info_at = time.monotonic() - _SELF_INFO_TTL_S - 1
+        assert await ds.self_info() is not first
+        assert dev.self_info_calls == 2
+        assert not ds._tasks
+
+    asyncio.run(run())
+
+
 def test_heard_time_takes_the_later_of_the_device_and_our_own_receptions() -> None:
     """The heard time of a contact is the latest of the advert time of the device and our evidence.
 

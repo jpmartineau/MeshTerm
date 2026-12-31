@@ -34,8 +34,9 @@ from meshterm.core import exitcodes, preferences, transmit_gate
 from meshterm.core.connection import DeviceCommandError
 from meshterm.core.device_config import DeviceConfigError
 from meshterm.core.instancelock import hold_instance_lock
+from meshterm.core.models import Contact
 from meshterm.core.selection import DeviceSelectionError
-from meshterm.services import link_watch
+from meshterm.services import device_state, link_watch
 from meshterm.tools.base import Tool, ToolResult
 from meshterm.tools.chat import live_messages
 from meshterm.tools.monitor import live_packets
@@ -690,6 +691,26 @@ async def test_a_message_stream_gives_each_message_that_arrives(mesh: Session) -
     assert message["channel"] is None  # the simulator sends a direct message
     assert message["node"]["hash"]
     assert json.loads(json.dumps(message)) == message
+
+
+async def test_a_session_does_not_answer_with_an_old_list_of_contacts(mesh: Session) -> None:
+    """A session that stays open reads the contacts again when its copy is old.
+
+    The menu answers a screen at once with the list that it has, and it reads the device
+    in the background, because a screen must not wait. In a session, that gave the list of
+    the call before, however long ago that call was. The hardware check found it on
+    2026-12-30: a radio with 350 contacts answered ``contacts`` in 16 ms.
+    """
+    names = [row["node"]["name"] for row in (await mesh.run("contacts")).data]
+    assert "Newcomer" not in names
+    device = await mesh._ctx.device()
+    # The radio heard an advert and added the node. No command of the session did it.
+    await device.add_contact(Contact(name="Newcomer", public_key="5e" * 32))
+    names = [row["node"]["name"] for row in (await mesh.run("contacts")).data]
+    assert "Newcomer" not in names  # a copy of a moment ago is not read again
+    mesh._ctx.devstate._contacts_at -= device_state._CONTACTS_TTL_S + 1
+    names = [row["node"]["name"] for row in (await mesh.run("contacts")).data]
+    assert "Newcomer" in names
 
 
 async def test_a_session_hears_nothing_until_a_stream_asks(mesh: Session) -> None:

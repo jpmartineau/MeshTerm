@@ -37,6 +37,12 @@ cached copy to the screens immediately. Two rules keep the cache correct:
   ``invalidate_*`` methods). Only the writer can change these facts. Thus only the writer
   must remove them from the cache.
 
+*Stale-while-revalidate* is right where a person moves between screens. It is wrong for a
+program that keeps one connection open for days (a session of :mod:`meshterm.api`). There,
+the old copy is as old as the read before it, and nothing sets a limit on that age. Such a
+caller sets :attr:`DeviceState.stale_while_revalidate` to ``False``. Then a read after the
+TTL reads the device and waits for the answer, and no copy is older than its TTL.
+
 The cache does not depend on the transport, because it is above
 :meth:`~meshterm.context.AppContext.device`. Thus a serial session gets the same benefit.
 The benefit is smaller, because serial round trips are faster. The ``--mock`` simulator is
@@ -111,6 +117,12 @@ class DeviceState:
                 getter.
         """
         self._ctx = ctx
+        #: Whether a read of the contacts or of the self-info after its TTL answers at once
+        #: with the old copy and reads the device in the background. That is right for the
+        #: menu, where navigation must not wait. A caller with no screen sets it to
+        #: ``False``. Then the read waits for the device, and the answer is never older
+        #: than the TTL (refer to the module docstring).
+        self.stale_while_revalidate = True
         self._contacts: list[Contact] | None = None
         self._contacts_at: float = 0.0
         self._self_info: dict | None = None
@@ -140,7 +152,9 @@ class DeviceState:
         The first call reads the table from the device (a slow round trip on a busy node) and
         keeps it. Later calls return the cached list immediately. When the list is older than
         :data:`_CONTACTS_TTL_S`, a read also starts a refresh in the background. Thus the list
-        stays current, and navigation never waits for the slow call.
+        stays current, and navigation never waits for the slow call. A caller that set
+        :attr:`stale_while_revalidate` to ``False`` waits for that read instead, and gets
+        the new list.
 
         Args:
             force: Read from the device again now, wait for the result, and do not use the
@@ -156,6 +170,8 @@ class DeviceState:
         if self._contacts is None:
             return await self._fetch_contacts()
         if time.monotonic() - self._contacts_at > _CONTACTS_TTL_S:
+            if not self.stale_while_revalidate:
+                return await self._fetch_contacts()
             self._spawn(self._refresh_contacts_quietly())
         return self._contacts
 
@@ -305,8 +321,9 @@ class DeviceState:
 
         The first call reads it from the device. Later calls return the cached copy
         immediately. After :data:`_SELF_INFO_TTL_S`, a call also reads it again in the
-        background, because a GPS can change the position. When the config editor writes,
-        it also invalidates the cached copy immediately.
+        background, because a GPS can change the position. A caller that set
+        :attr:`stale_while_revalidate` to ``False`` waits for that read instead. When the
+        config editor writes, it also invalidates the cached copy immediately.
 
         Returns:
             The self-info payload (identity, radio tuning, coordinates, tx power). If the
@@ -317,6 +334,8 @@ class DeviceState:
         if self._self_info is None:
             return await self._fetch_self_info()
         if time.monotonic() - self._self_info_at > _SELF_INFO_TTL_S:
+            if not self.stale_while_revalidate:
+                return await self._fetch_self_info()
             self._spawn(self._refresh_self_info_quietly())
         return self._self_info
 

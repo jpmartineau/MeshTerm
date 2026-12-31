@@ -228,6 +228,25 @@ that reads them. Each fact that a program needs is in `data`.
 [exit statuses](../cli/README.md#exit-status) of the command line. It is `0`, or `5` for
 nothing to report.
 
+### How current an answer is
+
+A command on the command line starts with nothing, so it reads each fact from the device.
+A session stays connected, and it keeps two facts for a short time, so that each command
+does not wait for them again:
+
+- The list of contacts of the device, for 90 seconds.
+- The facts of your own node (its name, its radio settings, its position), for 60 seconds.
+
+After that time, the next command that needs the fact reads the device again and waits
+for the answer. A command of the session that changes a fact removes the copy at once.
+
+Thus the document of `contacts` can be 90 seconds old: a node that the device added one
+minute ago can be absent from it. A session reads each other value when the command runs.
+
+A session also remembers the channels of the device until a command changes them. Thus
+`info` gives the number of channels after a command of the session read them, for example
+`channels list`. On the command line, that field is always `null`.
+
 ## When a command fails
 
 A command that fails raises an error. There are four, and each one answers the question
@@ -437,7 +456,8 @@ message that you sent may have gone out.
 A library that changes the program around it is a bad guest. A session keeps to these
 limits:
 
-- **It prints nothing.** The stdout and the stderr of the process are yours.
+- **It prints nothing.** The stdout and the stderr of the process are yours. This is
+  also true when the cable of the device comes out.
 - **It configures no logging.** MeshTerm sends its log records to the Python logger named
   `meshterm`. To see them, configure logging as you do for each other library, for example
   with `logging.basicConfig(level=logging.INFO)`. A session does not write the
