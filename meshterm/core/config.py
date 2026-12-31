@@ -436,18 +436,52 @@ class Settings:
             return None
         return self.profiles.get(key)
 
+    def place_database(self, *, db_path: Path | None = None, mock: bool = False) -> None:
+        """Choose the database of one run: a file that the caller named, or the simulator's own.
+
+        A file that the caller named wins, because to name a database is a deliberate claim
+        about where a run stores its data. ``~`` in it is opened out here: a shell does not
+        always do it, and PowerShell gives a native command the character itself. A relative
+        path stays relative to the working directory, because that is where the caller
+        wrote it, which is not true of the same key in ``config.toml`` (refer to
+        :func:`configured_path`).
+
+        The simulator is a fake radio, but it is not a fake MeshTerm. MeshTerm stored all
+        that the simulator sent as adverts to the real history, in the same way as anything
+        that a companion said. Then its four invented contacts appeared in the mesh walk,
+        the dashboard, and the map of the mesh that you really run. Thus a pretend radio
+        gets a pretend history: :data:`MOCK_DB_FILENAME` in the config directory, which
+        MeshTerm creates at first use. ``$MESHTERM_HOME`` is still the only thing that
+        isolates a whole run. The contact and channel caches, the outbox, and the remembered
+        devices are next to the database in each case (refer to docs/cli/README.md).
+
+        With neither argument, the database stays where ``config.toml`` or the default
+        puts it.
+
+        Args:
+            db_path: The file that the caller named, if the caller named one.
+            mock: Whether the run uses the simulator.
+        """
+        if db_path is not None:
+            self.db_path = db_path.expanduser()
+        elif mock:
+            self.db_path = self.config_dir / MOCK_DB_FILENAME
+
     @classmethod
-    def load(cls, config_path: Path | None = None) -> Settings:
+    def load(cls, config_path: Path | None = None, *, config_dir: Path | None = None) -> Settings:
         """Read the config from a TOML file, and return the defaults if the file is absent.
 
         Args:
             config_path: An explicit path to a config file. The default is
                 ``<config_dir>/config.toml``.
+            config_dir: The directory for the config and the data, for a caller that names
+                one itself (a session of :mod:`meshterm.api`). The default is
+                :func:`default_config_dir`, which reads ``$MESHTERM_HOME``.
 
         Returns:
             A populated :class:`Settings` instance.
         """
-        config_dir = default_config_dir()
+        config_dir = config_dir.expanduser() if config_dir is not None else default_config_dir()
         path = config_path or (config_dir / "config.toml")
         data: dict[str, Any] = {}
         if path.exists():

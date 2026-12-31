@@ -12,7 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from meshterm.core.config import CONFIG_DIR_ENV, Settings, configured_path, default_config_dir
+from meshterm.core.config import (
+    CONFIG_DIR_ENV,
+    DB_FILENAME,
+    MOCK_DB_FILENAME,
+    Settings,
+    configured_path,
+    default_config_dir,
+)
 
 
 def test_connect_on_start_defaults_true() -> None:
@@ -122,3 +129,44 @@ def test_configured_path_answers_an_absolute_path(tmp_path: Path) -> None:
     """The helper gives back an absolute path without reading it against the base."""
     wanted = tmp_path / "db" / "meshterm.db"
     assert configured_path(str(wanted), tmp_path / "other") == wanted
+
+
+def test_a_named_config_directory_wins_over_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A caller that names the directory itself gets it, whatever ``$MESHTERM_HOME`` says.
+
+    A session of :mod:`meshterm.api` takes the directory as an argument. A program must not
+    have to change the environment of its own process to say where its data is.
+    """
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(tmp_path / "from-the-environment"))
+    named = tmp_path / "named"
+    named.mkdir()
+    (named / "config.toml").write_text("connect_on_start = false\n", encoding="utf-8")
+
+    settings = Settings.load(config_dir=named)
+
+    assert settings.config_dir == named
+    assert settings.connect_on_start is False  # read from the config of that directory
+    assert settings.db_path == named / DB_FILENAME
+
+
+def test_the_simulator_gets_a_database_of_its_own(tmp_path: Path) -> None:
+    """A ``--mock`` run that names no database stores next to the real history, not in it."""
+    settings = Settings(config_dir=tmp_path)
+    settings.place_database(mock=True)
+    assert settings.db_path == tmp_path / MOCK_DB_FILENAME
+
+
+def test_a_named_database_wins_over_the_simulator_database(tmp_path: Path) -> None:
+    """To name a database is a deliberate claim, so it wins, also for the simulator."""
+    settings = Settings(config_dir=tmp_path)
+    settings.place_database(db_path=tmp_path / "mine.db", mock=True)
+    assert settings.db_path == tmp_path / "mine.db"
+
+
+def test_a_real_run_keeps_the_database_that_the_config_gave(tmp_path: Path) -> None:
+    """With no named file and no simulator, the database stays where the settings put it."""
+    settings = Settings(config_dir=tmp_path, db_path=tmp_path / "from-config.db")
+    settings.place_database()
+    assert settings.db_path == tmp_path / "from-config.db"

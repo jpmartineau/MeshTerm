@@ -31,7 +31,7 @@ from .core.preferences import install as install_preferences
 from .core.region_store import RegionStore
 from .core.remote_store import RemoteStore
 from .core.room_store import RoomStore
-from .core.selection import resolve_device
+from .core.selection import RadioChoice, UnknownProfile, resolve_device
 from .core.settings_store import SettingsStore
 from .core.watch_store import WatchStore
 from .persistence.logging import get_logger
@@ -1205,3 +1205,68 @@ class AppContext:
                 pass
             self._device = None
         self.repo.close()
+
+
+def build_context(
+    *,
+    console: Console,
+    settings: Settings,
+    preferences: Preferences,
+    choice: RadioChoice,
+    output: OutputFormat = OutputFormat.PLAIN,
+    interactive: bool = True,
+) -> AppContext:
+    """Build the context of one run from where its files are and which device it uses.
+
+    The command line and a session (:mod:`meshterm.api`) both start here. Thus the two
+    cannot disagree about where a store is, or about what counts as an explicit choice of
+    device. The caller decides the things that are different for each front end before it
+    calls this function: the console, the place of the database
+    (:meth:`~meshterm.core.config.Settings.place_database`), and the logging.
+
+    The function opens the database. The caller closes it, through
+    :meth:`AppContext.aclose` or through ``repo.close()``.
+
+    Args:
+        console: The console that the tools print on.
+        settings: The loaded settings, with the database already in its place.
+        preferences: The loaded preferences. The caller loads them, because the logging
+            reads one of them before a context exists.
+        choice: What the caller said about the device. This function does not call
+            :meth:`~meshterm.core.selection.RadioChoice.check`, because each front end
+            reports a contradiction in its own words, and does it before it reads a file.
+        output: The format in which a scripted run prints its answer.
+        interactive: Whether this run can stop and ask a person a question.
+
+    Returns:
+        The context. Its device is not open yet: it opens at the first use.
+
+    Raises:
+        UnknownProfile: If ``choice`` names a profile that the settings do not define. If
+            MeshTerm continued to the ordinary discovery, it would choose the radio that is
+            attached. Then a typing error in a scheduled ``--profile yagi config advert``
+            would transmit from the wrong node, and would not fail. To name a profile is a
+            claim about which device to use, and a claim that MeshTerm cannot keep is a bad
+            argument.
+    """
+    if choice.profile is not None and settings.resolve_profile(choice.profile) is None:
+        raise UnknownProfile(choice.profile, sorted(settings.profiles))
+    return AppContext(
+        preferences=preferences,
+        console=console,
+        settings=settings,
+        repo=Repository(settings.db_path),
+        device_store=DeviceStore(settings.config_dir / "devices.json"),
+        admin_store=AdminStore(settings.config_dir / "admin.json"),
+        profile=settings.resolve_profile(choice.profile),
+        mock=choice.mock or choice.demo,
+        demo=choice.demo,
+        port_override=choice.port,
+        ble_override=choice.ble,
+        tcp_override=choice.tcp,
+        spi_override=choice.spi,
+        ble_pin=choice.ble_pin,
+        output=output,
+        interactive=interactive,
+        explicit_selection=choice.explicit,
+    )

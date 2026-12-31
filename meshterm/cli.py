@@ -21,13 +21,11 @@ from rich.console import Console
 from typer.core import TyperGroup
 
 from . import __version__
-from .context import AppContext
+from .context import AppContext, build_context
 from .core import exitcodes, win32dll
-from .core.admin_store import AdminStore
-from .core.config import DB_FILENAME, MOCK_DB_FILENAME, Settings
+from .core.config import DB_FILENAME, Settings
 from .core.connection import DeviceCommandError, is_connection_lost
 from .core.device_config import DeviceConfigError
-from .core.device_store import DeviceStore
 from .core.instancelock import InstanceBusy, hold_instance_lock
 from .core.models import utcnow
 from .core.preferences import (
@@ -37,9 +35,13 @@ from .core.preferences import (
     report_dropped,
 )
 from .core.preferences import install as install_preferences
-from .core.selection import DeviceSelectionError
+from .core.selection import (
+    ConflictingRadios,
+    DeviceSelectionError,
+    RadioChoice,
+    UnknownProfile,
+)
 from .persistence.logging import configure_logging, get_logger, level_from_name, log_path
-from .persistence.repository import Repository
 from .platforms import (
     PICOCALC_LYRA,
     Platform,
@@ -316,23 +318,24 @@ def main_callback(
         if status is not None:
             raise typer.Exit(status)
 
-    named_radios = [
-        flag
-        for flag, given in (("--port", port), ("--ble", ble), ("--tcp", tcp), ("--spi", spi))
-        if given
-    ]
-    if spi and len(named_radios) > 1:
-        # The SPI radio is on this machine. Each other flag names a radio that is not.
-        raise typer.BadParameter(f"--spi and {named_radios[0]} name different devices; pass one")
-    if mock and named_radios:
-        # One flag says "pretend", and the other names one exact radio. `--mock` used to win
-        # without a message. Thus a scheduled `--port COM7 --mock info` reported on a
-        # simulator, and it looked as if it had reached the radio. Two claims that
-        # contradict each other about the device to talk to are a bad command line. They are
-        # not a question of precedence.
-        raise typer.BadParameter(f"--mock and {named_radios[0]} name different devices; pass one")
-    if demo and named_radios:
-        raise typer.BadParameter(f"--demo and {named_radios[0]} name different devices; pass one")
+    choice = RadioChoice(
+        profile=profile,
+        port=port,
+        ble=ble,
+        ble_pin=ble_pin,
+        tcp=tcp,
+        spi=spi,
+        mock=mock,
+        demo=demo,
+    )
+    try:
+        choice.check()
+    except ConflictingRadios as exc:
+        # The check is shared with a session (refer to RadioChoice.check for the reasons).
+        # The command line reports it in the words that the user typed, which are flags.
+        raise typer.BadParameter(
+            f"--{exc.first} and --{exc.second} name different devices; pass one"
+        ) from None
     if demo and db_path is not None:
         # The demo writes its database again at each start. If it took --db, a typing error
         # would put a demo history over the history of the user.
@@ -346,7 +349,6 @@ def main_callback(
         # the same flag and prepares it there.
         from .demo.home import demo_home, prepare
 
-        mock = True
         settings.config_dir = demo_home(settings.config_dir)
         settings.db_path = settings.config_dir / DB_FILENAME
         if ctx.invoked_subcommand != "emulate":
@@ -354,24 +356,11 @@ def main_callback(
                 prepare(settings.config_dir, utcnow())
             except InstanceBusy as exc:
                 raise typer.BadParameter(str(exc), param_hint="--demo") from None
-    elif db_path is not None:
-        # ``~`` from the command line, which a shell does not always open out: PowerShell
-        # gives a native command the character itself. A relative path stays relative to
-        # the working directory, because that is where the person typed it, which is not
-        # true of the same key in ``config.toml`` (refer to :func:`core.config.configured_path`).
-        settings.db_path = db_path.expanduser()
-    elif mock:
-        # The simulator is a fake radio, but it is not a fake MeshTerm. MeshTerm stored all
-        # that the simulator sent as adverts to the real history, in the same way as
-        # anything that a companion said. Then its four invented contacts appeared in the
-        # mesh walk, the dashboard, and the map of the mesh that you really run. A pretend
-        # radio gets a pretend history: ``<config_dir>/meshterm-mock.db``, which MeshTerm
-        # creates at first use. ``--db`` still wins, because to name a database is a
-        # deliberate claim about where a run stores its data. ``$MESHTERM_HOME`` is still the
-        # only thing that isolates a whole run. The contact and channel caches, the outbox,
-        # and the remembered devices are next to the database in each case (refer to
-        # docs/cli/README.md).
-        settings.db_path = settings.config_dir / MOCK_DB_FILENAME
+    else:
+        # ``--db`` wins, and a ``--mock`` run with no ``--db`` gets the simulator's own
+        # history. The rule and its reasons are in Settings.place_database, which a session
+        # also uses.
+        settings.place_database(db_path=db_path, mock=mock)
 
     # There are two front ends and two consoles. This code decides which console the process
     # gets. A named subcommand is a scripted run. It prints on the plain console, without
@@ -419,37 +408,22 @@ def main_callback(
         report_damage(active, get_logger())
     _report_display_fallback(get_logger())
 
-    if profile is not None and settings.resolve_profile(profile) is None:
-        # If MeshTerm continued to the ordinary discovery, it would pick the radio that is
-        # attached. Then a typing error in a scheduled `--profile yagi config advert` would
-        # transmit from the wrong node, and would not fail. To name a profile is a claim
-        # about which device to use, and a claim that MeshTerm cannot keep is a bad argument.
-        known = ", ".join(sorted(settings.profiles)) or "none are defined"
-        raise typer.BadParameter(f"no device profile named {profile!r} (known: {known})")
-
-    app_ctx = AppContext(
-        preferences=prefs,
-        console=console,
-        settings=settings,
-        repo=Repository(settings.db_path),
-        device_store=DeviceStore(settings.config_dir / "devices.json"),
-        admin_store=AdminStore(settings.config_dir / "admin.json"),
-        profile=settings.resolve_profile(profile),
-        mock=mock,
-        demo=demo,
-        port_override=port,
-        ble_override=ble,
-        tcp_override=tcp,
-        spi_override=spi,
-        ble_pin=ble_pin,
-        output=OutputFormat.JSON if json_output else OutputFormat.PLAIN,
-        # Whether a tool can stop and ask. This is a different question from the question
-        # of what its output looks like. A pipe on stdin means that nobody is there to answer.
-        interactive=_stdin_is_a_person(),
-        explicit_selection=(
-            profile is not None or port is not None or ble is not None or tcp is not None or spi
-        ),
-    )
+    try:
+        app_ctx = build_context(
+            console=console,
+            settings=settings,
+            preferences=prefs,
+            choice=choice,
+            output=OutputFormat.JSON if json_output else OutputFormat.PLAIN,
+            # Whether a tool can stop and ask. This is a different question from the
+            # question of what its output looks like. A pipe on stdin means that nobody is
+            # there to answer.
+            interactive=_stdin_is_a_person(),
+        )
+    except UnknownProfile as exc:
+        # A profile that does not exist is a bad argument (refer to build_context for the
+        # reason). The message already lists the profiles that are defined.
+        raise typer.BadParameter(str(exc)) from None
     _state = app_ctx
     ctx.call_on_close(app_ctx.repo.close)
 

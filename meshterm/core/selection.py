@@ -32,6 +32,110 @@ class DeviceSelectionError(ValueError):
     """
 
 
+class RadioChoiceError(ValueError):
+    """Raised when what a caller said about the device of a run cannot be true.
+
+    It is a fault of the request, not of the hardware. MeshTerm finds it before it looks
+    for a device, so nothing was transmitted. Each front end says it in its own words: the
+    command line names its flags (``--mock``), and a session names its keywords (``mock``).
+    Thus the subclasses carry the facts, and the message here is only the neutral form.
+    """
+
+
+class ConflictingRadios(RadioChoiceError):
+    """Two options of one run name two different devices.
+
+    Attributes:
+        first: The name of one option, with no dashes (``mock``, ``spi``, ``demo``).
+        second: The name of the option that contradicts it (``port``, ``ble``, ``tcp``,
+            ``spi``).
+    """
+
+    def __init__(self, first: str, second: str) -> None:
+        """Make the neutral message from the two option names."""
+        super().__init__(f"{first} and {second} name different devices; pass one")
+        self.first = first
+        self.second = second
+
+
+class UnknownProfile(RadioChoiceError):
+    """The caller named a device profile that ``config.toml`` does not define.
+
+    Attributes:
+        name: The profile that the caller asked for.
+        known: The names of the profiles that are defined, in alphabetical order.
+    """
+
+    def __init__(self, name: str, known: list[str]) -> None:
+        """Make the message, which lists the profiles that do exist."""
+        listed = ", ".join(known) or "none are defined"
+        super().__init__(f"no device profile named {name!r} (known: {listed})")
+        self.name = name
+        self.known = known
+
+
+@dataclass(frozen=True, slots=True)
+class RadioChoice:
+    """What a caller said about which device a run uses, before MeshTerm looks for one.
+
+    The command line and a session (:mod:`meshterm.api`) take the same eight values, under
+    the same names. This class holds them, and :meth:`check` refuses the combinations that
+    contradict each other. Before, the checks were in the callback of the command line, so
+    a second front end had to repeat them or go without them.
+
+    Attributes:
+        profile: The name of a device profile, or ``None`` for the default profile.
+        port: An explicit serial port.
+        ble: An explicit Bluetooth address.
+        ble_pin: The BLE pairing PIN of the Bluetooth companion, if it has one.
+        tcp: An explicit network address ``host[:port]``.
+        spi: Whether to run a node on the radio on the SPI bus of this machine.
+        mock: Whether to use the simulator.
+        demo: Whether the simulator is the demo world, which implies ``mock``.
+    """
+
+    profile: str | None = None
+    port: str | None = None
+    ble: str | None = None
+    ble_pin: str | None = None
+    tcp: str | None = None
+    spi: bool = False
+    mock: bool = False
+    demo: bool = False
+
+    @property
+    def named(self) -> list[str]:
+        """The options that name one exact radio, of ``port``, ``ble``, ``tcp``, and ``spi``."""
+        given = (("port", self.port), ("ble", self.ble), ("tcp", self.tcp), ("spi", self.spi))
+        return [name for name, value in given if value]
+
+    @property
+    def explicit(self) -> bool:
+        """Whether the caller named a device or a profile, which turns off auto-discovery."""
+        return self.profile is not None or bool(self.named)
+
+    def check(self) -> None:
+        """Refuse two options that name two different devices.
+
+        The SPI radio is on this machine, and each other option names a radio that is not.
+        ``mock`` and ``demo`` say "pretend", and a named radio says "this one". ``mock``
+        once won without a message. Thus a scheduled ``--port COM7 --mock info`` reported on
+        a simulator, and it looked as if it had reached the radio. Two claims that
+        contradict each other about the device to talk to are a bad request. They are not a
+        question of precedence.
+
+        Raises:
+            ConflictingRadios: If two options contradict each other.
+        """
+        named = self.named
+        if self.spi and len(named) > 1:
+            raise ConflictingRadios("spi", named[0])
+        if self.mock and named:
+            raise ConflictingRadios("mock", named[0])
+        if self.demo and named:
+            raise ConflictingRadios("demo", named[0])
+
+
 @dataclass(slots=True)
 class Resolution:
     """The result of the decision about which device to use.
