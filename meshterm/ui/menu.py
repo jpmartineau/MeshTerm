@@ -29,7 +29,7 @@ from .. import __version__
 from ..context import AppContext
 from ..persistence.logging import get_logger
 from ..platforms import get_platform
-from ..services import hold_to_quit
+from ..services import hold_to_quit, link_watch
 from ..tools import all_tools
 from .braillechart import activity_peak, activity_sparkline
 from .menus import (
@@ -60,37 +60,6 @@ from .widgets import battery_cell
 #: joins of the interpreter. The period is much longer than a usual teardown
 #: (approximately 1 s), so the watchdog fires only when the exit is really stuck.
 _EXIT_WATCHDOG_S = 5.0
-
-#: How often (seconds) the liveness watcher checks that the serial port of the connected
-#: companion is still present, while the menu is idle. The ``meshcore`` client gives
-#: cached data and never raises an error when the cable is disconnected. Thus this poll of
-#: the port in the OS, and not a failed command, is what finds a disconnected cable
-#: (refer to :func:`~meshterm.core.connection.serial_port_present`).
-_LIVENESS_POLL_S = 2.0
-
-#: Debounce (seconds): when the port first seems to be gone, wait this long and check
-#: again before MeshTerm says that the link is lost. Thus a short gap in the enumeration
-#: (driver changes while the cable is connected again) cannot cause a false
-#: "disconnected" prompt.
-_LIVENESS_CONFIRM_S = 0.4
-
-#: How long (seconds) each round of the reconnect flow listens for the BLE advertisement
-#: of a Bluetooth companion that disconnected. The scan stops immediately when it hears
-#: the address. Thus this value is a limit for a miss, not a cost for a success. It is
-#: long enough for several advertising intervals of a companion that has just started.
-_BLE_PRESENCE_SCAN_S = 8.0
-
-#: The pause (seconds) between BLE presence scans. The scan window is the real wait. This
-#: pause only stops a fast loop when the scan fails immediately (no adapter, or Bluetooth
-#: is off).
-_BLE_RESCAN_PAUSE_S = 1.0
-
-#: After a reboot that we sent, how long (seconds) MeshTerm waits before the first try to
-#: connect again. The dialog opens immediately after the command goes out, and at that
-#: time the board possibly did not start its restart. Without this wait, a port that
-#: stays through the reboot is opened again against the old session, and that session
-#: stops a moment later.
-_REBOOT_SETTLE_S = 1.5
 
 #: How many tries to connect again must fail in sequence before the dialog shows the
 #: reason. At that time the device is present (each try waits for its port or its BLE
@@ -1390,83 +1359,19 @@ async def _session_loop(ctx: AppContext, session: TuiSession) -> None:
     """
     while True:
         worker = asyncio.ensure_future(_menu_loop(ctx, session))
-        watcher = asyncio.ensure_future(_wait_for_disconnect(ctx))
+        watcher = asyncio.ensure_future(link_watch.wait_for_disconnect(ctx))
         done, _ = await asyncio.wait({worker, watcher}, return_when=asyncio.FIRST_COMPLETED)
         if worker in done:
-            await _cancel_and_wait(watcher)
+            await link_watch.cancel_and_wait(watcher)
             worker.result()  # the user quit (or re-raise a menu-loop error)
             return
         # The device link is lost. Stop the work of the menu, clear the screens that it
         # left, and ask the user to reconnect or quit, over a clean frame.
-        await _cancel_and_wait(worker)
+        await link_watch.cancel_and_wait(worker)
         session.reset()
         if await _handle_disconnect(ctx, session):
             return  # the user selected Quit
         # Reconnected: loop, and start a new menu (with a new watcher).
-
-
-async def _cancel_and_wait(task: asyncio.Future) -> None:
-    """Cancel ``task`` and await its unwind, and ignore the cancellation and each error.
-
-    MeshTerm uses this function to stop the other task of the pair (the menu worker or the
-    watcher). When this function awaits the cancelled task, the ``finally`` blocks of
-    that task run (and pop the screens that it pushed) before we continue. The error of
-    the task is no longer important (the link is gone), so this function ignores it
-    intentionally. The await also gets the result of a task that is already finished, so
-    asyncio does not log an unwanted "exception never retrieved" warning.
-    """
-    task.cancel()
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
-    except Exception:  # noqa: BLE001 - the error of a cancelled worker is not important
-        pass
-
-
-async def _wait_for_disconnect(ctx: AppContext) -> None:
-    """Resolve when the transport link of the connected companion is lost.
-
-    This function polls a fast liveness check that has no side effects
-    (:meth:`AppContext.link_alive`), and does not wait for a failed command. After a
-    serial disconnect, the ``meshcore`` client continues to give cached data and never
-    raises an error (this was confirmed on hardware). Thus an active liveness check is the
-    only reliable way to find a disconnected cable. The check also reads the connection
-    flag of the ``meshcore`` client, which changes immediately when the transport closes.
-    For Bluetooth, that flag is the only signal (the peripheral disconnects or goes out of
-    range). For serial, it finds a port that stays listed after its link is dead (a laptop
-    that wakes from sleep can hang up the port). The function never resolves for the
-    simulator (it cannot be disconnected), or before a real device opens.
-
-    Args:
-        ctx: The shared application context (read for the connection state and liveness).
-    """
-    if ctx.mock:
-        await asyncio.Event().wait()  # the simulator is never "unplugged": wait forever
-        return
-    # A reboot that we sent is a disconnect that we already know about. Race it against
-    # the poll, so that the reconnect dialog opens when the command goes out. Without the
-    # race, the dialog opens only when a poll occurs during the reboot, if a poll does.
-    announced = asyncio.ensure_future(ctx.link_going_down())
-    polled = asyncio.ensure_future(_poll_for_disconnect(ctx))
-    try:
-        await asyncio.wait({announced, polled}, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        await _cancel_and_wait(announced)
-        await _cancel_and_wait(polled)
-
-
-async def _poll_for_disconnect(ctx: AppContext) -> None:
-    """Resolve when the liveness check finds the link gone, debounced against a short gap."""
-    while True:
-        await asyncio.sleep(_LIVENESS_POLL_S)
-        if not ctx.is_connected:
-            continue  # nothing connected to watch yet (a deferred connect, or no device)
-        if await ctx.link_alive():
-            continue
-        await asyncio.sleep(_LIVENESS_CONFIRM_S)  # debounce a short enumeration or link gap
-        if not await ctx.link_alive():
-            return
 
 
 async def _handle_disconnect(ctx: AppContext, session: TuiSession) -> bool:
@@ -1519,13 +1424,13 @@ async def _handle_disconnect(ctx: AppContext, session: TuiSession) -> bool:
     session.push(dialog)
     animator = asyncio.ensure_future(_animate_dialog(session, dialog))
     reconnector = asyncio.ensure_future(
-        _auto_reconnect(ctx, dialog, settle_s=_REBOOT_SETTLE_S if rebooting else 0.0)
+        _auto_reconnect(ctx, dialog, settle_s=link_watch.REBOOT_SETTLE_S if rebooting else 0.0)
     )
     try:
         result = await dialog.future
     finally:
-        await _cancel_and_wait(reconnector)
-        await _cancel_and_wait(animator)
+        await link_watch.cancel_and_wait(reconnector)
+        await link_watch.cancel_and_wait(animator)
         session.pop(dialog)
         session.pop(base)
     return result == "quit"
@@ -1542,34 +1447,22 @@ async def _animate_dialog(session: TuiSession, dialog: ReconnectDialog) -> None:
 async def _auto_reconnect(
     ctx: AppContext, dialog: ReconnectDialog, *, settle_s: float = 0.0
 ) -> None:
-    """Poll for the device to return, reconnect when it returns, then close ``dialog``.
+    """Wait for the device to return, reconnect when it returns, then close ``dialog``.
 
-    First, this function releases the dead link
-    (:meth:`~meshterm.context.AppContext.release_link`), so that the peripheral can send
-    its BLE advertisement while we wait for it. Then each transport waits for its own
-    proof that the device is reachable, before it uses the device. Thus each try is made
-    only against a device that is present:
+    The wait and the tries are the work of
+    :func:`~meshterm.services.link_watch.reconnect_when_present`, which a session of
+    :mod:`meshterm.api` also uses. That function releases the dead link, waits for the
+    proof that each transport has that the device is reachable, and tries the connection
+    until one try succeeds. This function is the part that the user sees:
 
-    - Serial waits for the OS to enumerate again the port on which the connection opened.
-    - Bluetooth listens for the BLE advertisement of the companion
-      (:func:`~meshterm.core.discovery.find_ble_device`). This is the same question, asked
-      of the only registry that BLE has. Then it gives the live handle that it found to
-      :meth:`~meshterm.context.AppContext.reconnect`. After a power cycle, the peripheral
-      is a new one for the OS. Thus the scan is how we find that it came back, and also
-      how we get a handle that can open it. Before, this function tried again without a
-      scan, and that was wrong in two ways. It sent the internal address lookup of bleak
-      to a device that sent no BLE advertisement (a slow failure, which overlapped the
-      time window in which the device came back). And when a try finally succeeded, it
-      used the dead handle from the startup scan.
-    - TCP has no such probe, and only tries the connect again. The connect fails quickly
-      when the endpoint is absent.
+    - While the device is absent, the dialog shows the message that it opened with.
+    - A failed try (the device is back but the board is not ready yet) is only tried
+      again. After :data:`_REASON_AFTER_FAILURES` tries fail in sequence, the dialog
+      shows the reason under its spinner, in the sentence of the connection.
+    - At the first success, the future of the dialog is resolved with ``"reconnected"``,
+      and this closes the dialog.
 
-    A failed try (the device is back but the board is not ready yet, or the device was
-    lost again) loops and tries again. After :data:`_REASON_AFTER_FAILURES` tries fail in
-    sequence, the dialog shows the reason under its spinner, in the sentence of the
-    connection. At the first success, the future of the dialog is resolved with
-    ``"reconnected"``, and this closes the dialog. The function runs until it succeeds or
-    the task is cancelled (when the user quits).
+    The function runs until it succeeds or the task is cancelled (when the user quits).
 
     Args:
         ctx: The shared application context.
@@ -1580,8 +1473,6 @@ async def _auto_reconnect(
             port that stayed present, against a board that has not started its restart
             yet.
     """
-    from ..core.connection import serial_port_present
-    from ..core.discovery import find_ble_device
     from .device_picker import connect_failure_text
 
     failures = 0
@@ -1597,56 +1488,26 @@ async def _auto_reconnect(
             dialog.set_message(waiting_message)
             dialog.set_detail(None)
 
-    # Release the dead link before you look for the device. A Bluetooth companion to which
-    # we are still connected in name sends no BLE advertisement. Without the release, the
-    # scan below waits for a peripheral that is on and silent only because we did not
-    # release it.
-    await ctx.release_link()
-    if settle_s:
-        await asyncio.sleep(settle_s)
+    def refused(exc: Exception) -> None:
+        # A board can refuse one time while it boots, so after the first failure, the
+        # watch only tries again. A failure that continues shows under the spinner (for
+        # example, another program holds the port, or a pairing is old). If not, the user
+        # waits for it forever. The log has one line for each reason, not one line for
+        # each try.
+        nonlocal failures, last_reason
+        failures += 1
+        reason = connect_failure_text(exc)
+        if reason.plain != last_reason:
+            last_reason = reason.plain
+            get_logger().warning("reconnect failed: %s", last_reason)
+        if failures >= _REASON_AFTER_FAILURES:
+            dialog.set_message("Still trying to reconnect…")
+            dialog.set_detail(reason)
 
-    while True:
-        ble_device: object | None = None
-        transport = ctx.active_transport
-        if transport == "serial":
-            port = ctx.active_port
-            # Outside the event loop: the probe enumerates ports, and this blocks for long
-            # enough to stop the spinner that this dialog shows while it waits.
-            if port is not None and not await asyncio.to_thread(serial_port_present, port):
-                gone_again()
-                await asyncio.sleep(_LIVENESS_POLL_S)
-                continue
-        elif transport == "ble":
-            address = ctx.active_address
-            if address is not None:
-                ble_device = await find_ble_device(address, timeout=_BLE_PRESENCE_SCAN_S)
-                if ble_device is None:
-                    # The scan window is itself the wait (it listened for several seconds),
-                    # so only a short pause is necessary. The pause stops a fast loop when a
-                    # scan fails immediately (Bluetooth switched off during the session).
-                    gone_again()
-                    await asyncio.sleep(_BLE_RESCAN_PAUSE_S)
-                    continue
-        try:
-            await ctx.reconnect(ble_device=ble_device)
-        except Exception as exc:  # noqa: BLE001 - not reachable yet: keep the dialog, try again
-            # A board can refuse one time while it boots, so after the first failure, the
-            # task only tries again. A failure that continues shows under the spinner (for
-            # example, another program holds the port, or a pairing is old). If not, the
-            # user waits for it forever. The log has one line for each reason, not one line
-            # for each try.
-            failures += 1
-            reason = connect_failure_text(exc)
-            if reason.plain != last_reason:
-                last_reason = reason.plain
-                get_logger().warning("reconnect failed: %s", last_reason)
-            if failures >= _REASON_AFTER_FAILURES:
-                dialog.set_message("Still trying to reconnect…")
-                dialog.set_detail(reason)
-            await asyncio.sleep(_LIVENESS_POLL_S)
-            continue
-        dialog.resolve("reconnected")
-        return
+    await link_watch.reconnect_when_present(
+        ctx, settle_s=settle_s, absent=gone_again, refused=refused
+    )
+    dialog.resolve("reconnected")
 
 
 # Exposed for the tools that must have a standalone console outside a context (rare).

@@ -30,6 +30,7 @@ from meshterm.core.connection import DeviceCommandError, is_connection_lost
 from meshterm.core.device_store import DeviceStore
 from meshterm.core.discovery import DiscoveredDevice
 from meshterm.persistence.repository import Repository
+from meshterm.services import link_watch
 from meshterm.ui import menu
 
 
@@ -1285,10 +1286,10 @@ async def test_wait_for_disconnect_fires_when_port_vanishes(tmp_path: Path, monk
         return checks["n"] < 2  # The port is present on the first poll, and gone after that.
 
     monkeypatch.setattr(connection, "serial_port_present", fake_present)
-    monkeypatch.setattr(menu, "_LIVENESS_POLL_S", 0.0)
-    monkeypatch.setattr(menu, "_LIVENESS_CONFIRM_S", 0.0)
+    monkeypatch.setattr(link_watch, "LIVENESS_POLL_S", 0.0)
+    monkeypatch.setattr(link_watch, "LIVENESS_CONFIRM_S", 0.0)
     try:
-        await asyncio.wait_for(menu._wait_for_disconnect(ctx), timeout=2.0)
+        await asyncio.wait_for(link_watch.wait_for_disconnect(ctx), timeout=2.0)
     finally:
         ctx.repo.close()
 
@@ -1298,7 +1299,7 @@ async def test_wait_for_disconnect_ignores_the_simulator(tmp_path: Path) -> None
     ctx = _make_ctx(tmp_path)  # mock=True
     try:
         with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(menu._wait_for_disconnect(ctx), timeout=0.2)
+            await asyncio.wait_for(link_watch.wait_for_disconnect(ctx), timeout=0.2)
     finally:
         ctx.repo.close()
 
@@ -1319,7 +1320,7 @@ async def test_wait_for_disconnect_fires_on_an_announced_reboot(
     # The port never leaves.
     monkeypatch.setattr(connection, "serial_port_present", lambda port: True)
     try:
-        watcher = asyncio.ensure_future(menu._wait_for_disconnect(ctx))
+        watcher = asyncio.ensure_future(link_watch.wait_for_disconnect(ctx))
         await asyncio.sleep(0)
         assert not watcher.done()
         ctx.announce_reboot()
@@ -1328,7 +1329,7 @@ async def test_wait_for_disconnect_fires_on_an_announced_reboot(
         # The first call consumed the reboot, so the next drop is an unplug.
         assert ctx.take_reboot() is False
         with pytest.raises(asyncio.TimeoutError):  # Also, the next watcher waits for one.
-            await asyncio.wait_for(menu._wait_for_disconnect(ctx), timeout=0.2)
+            await asyncio.wait_for(link_watch.wait_for_disconnect(ctx), timeout=0.2)
     finally:
         ctx.repo.close()
 
@@ -1399,11 +1400,11 @@ async def test_wait_for_disconnect_fires_when_ble_link_drops(tmp_path: Path, mon
     async def drop_soon() -> None:
         device.is_connected = False  # The peripheral goes out of range.
 
-    monkeypatch.setattr(menu, "_LIVENESS_POLL_S", 0.0)
-    monkeypatch.setattr(menu, "_LIVENESS_CONFIRM_S", 0.0)
+    monkeypatch.setattr(link_watch, "LIVENESS_POLL_S", 0.0)
+    monkeypatch.setattr(link_watch, "LIVENESS_CONFIRM_S", 0.0)
     try:
         await drop_soon()
-        await asyncio.wait_for(menu._wait_for_disconnect(ctx), timeout=2.0)
+        await asyncio.wait_for(link_watch.wait_for_disconnect(ctx), timeout=2.0)
     finally:
         ctx.repo.close()
 
@@ -1446,7 +1447,7 @@ async def test_handle_disconnect_auto_reconnects_when_port_returns(
 
     monkeypatch.setattr(connection, "serial_port_present", fake_present)
     monkeypatch.setattr(AppContext, "reconnect", fake_reconnect)
-    monkeypatch.setattr(menu, "_LIVENESS_POLL_S", 0.0)
+    monkeypatch.setattr(link_watch, "LIVENESS_POLL_S", 0.0)
     monkeypatch.setattr(menu, "spinner_interval", lambda: 0.0)
 
     session = _FakeSession()
@@ -1467,7 +1468,7 @@ async def test_handle_disconnect_quits_when_user_presses_quit(tmp_path: Path, mo
 
     # The port never comes back, so the Quit button is the only way out.
     monkeypatch.setattr(connection, "serial_port_present", lambda port: False)
-    monkeypatch.setattr(menu, "_LIVENESS_POLL_S", 0.0)
+    monkeypatch.setattr(link_watch, "LIVENESS_POLL_S", 0.0)
     monkeypatch.setattr(menu, "spinner_interval", lambda: 0.0)
 
     session = _FakeSession()
@@ -1520,7 +1521,7 @@ async def test_session_loop_quits_without_touching_the_disconnect_path(monkeypat
         return True
 
     monkeypatch.setattr(menu, "_menu_loop", fake_menu)
-    monkeypatch.setattr(menu, "_wait_for_disconnect", lambda ctx: _never())
+    monkeypatch.setattr(link_watch, "wait_for_disconnect", lambda ctx: _never())
     monkeypatch.setattr(menu, "_handle_disconnect", fake_handle)
 
     session = SimpleNamespace(reset=lambda: None)
@@ -1547,7 +1548,7 @@ async def test_session_loop_cancels_worker_and_prompts_on_disconnect(monkeypatch
         return True
 
     monkeypatch.setattr(menu, "_menu_loop", busy_menu)
-    monkeypatch.setattr(menu, "_wait_for_disconnect", fires_now)
+    monkeypatch.setattr(link_watch, "wait_for_disconnect", fires_now)
     monkeypatch.setattr(menu, "_handle_disconnect", quit_at_dialog)
 
     session = SimpleNamespace(reset=lambda: resets.__setitem__("n", resets["n"] + 1))
@@ -1577,7 +1578,7 @@ async def test_session_loop_resumes_a_fresh_menu_after_reconnect(monkeypatch) ->
         return False  # The device came back.
 
     monkeypatch.setattr(menu, "_menu_loop", flaky_menu)
-    monkeypatch.setattr(menu, "_wait_for_disconnect", watch)
+    monkeypatch.setattr(link_watch, "wait_for_disconnect", watch)
     monkeypatch.setattr(menu, "_handle_disconnect", reconnected)
 
     session = SimpleNamespace(reset=lambda: None)
@@ -1710,7 +1711,7 @@ async def test_ble_reconnect_waits_for_the_advertisement_and_hands_over_the_fres
 
     monkeypatch.setattr(discovery, "find_ble_device", fake_find)
     monkeypatch.setattr(AppContext, "reconnect", fake_reconnect)
-    monkeypatch.setattr(menu, "_BLE_RESCAN_PAUSE_S", 0.0)
+    monkeypatch.setattr(link_watch, "BLE_RESCAN_PAUSE_S", 0.0)
     monkeypatch.setattr(menu, "spinner_interval", lambda: 0.0)
 
     session = _FakeSession()
@@ -2055,7 +2056,7 @@ async def test_reconnect_says_why_once_the_failure_persists(tmp_path: Path, monk
     monkeypatch.setattr(connection, "serial_port_present", lambda port: True)
     monkeypatch.setattr(AppContext, "reconnect", fake_reconnect)
     monkeypatch.setattr(AppContext, "release_link", fake_release)
-    monkeypatch.setattr(menu, "_LIVENESS_POLL_S", 0.0)
+    monkeypatch.setattr(link_watch, "LIVENESS_POLL_S", 0.0)
     try:
         await asyncio.wait_for(menu._auto_reconnect(ctx, dialog), timeout=2.0)
         assert dialog.future.result() == "reconnected"
@@ -2101,7 +2102,7 @@ async def test_reconnect_forgets_the_reason_when_the_device_goes_again(
     monkeypatch.setattr(connection, "serial_port_present", port_present)
     monkeypatch.setattr(AppContext, "reconnect", fake_reconnect)
     monkeypatch.setattr(AppContext, "release_link", fake_release)
-    monkeypatch.setattr(menu, "_LIVENESS_POLL_S", 0.0)
+    monkeypatch.setattr(link_watch, "LIVENESS_POLL_S", 0.0)
     try:
         await asyncio.wait_for(menu._auto_reconnect(ctx, dialog), timeout=2.0)
         assert "in use by another program" in bodies[2]  # The dialog says why, while it refuses.
