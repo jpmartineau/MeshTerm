@@ -44,6 +44,17 @@ version.
 - The guides to the uConsole and to the Cardputer Zero now install the package from PyPI:
   `pip install 'mesh-term[spi]'` gets MeshTerm and the library for a radio on the SPI bus.
 
+### Fixed
+
+- **`meshterm monitor` no longer loses the messages that arrive while it runs.** A device
+  gives its waiting messages to a program that listens, and then it deletes them. A
+  capture listened, and it stored the packets but not the messages. Thus a message that
+  arrived during a capture was in no history, and the menu never showed it. A capture now
+  stores each message, and `chat history` has it.
+- **`meshterm chat listen` is a command again.** It prints each message when it arrives,
+  and `--json` gives one record for each message. The command left the command line by
+  accident in an earlier version, although the manual still described it.
+
 ## [1.0.7] - 2026-12-29
 
 **MeshTerm is now on PyPI.** `pip install mesh-term` installs it, and you do not have to

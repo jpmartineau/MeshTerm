@@ -9,6 +9,7 @@ use the radio never opens a serial port.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -39,6 +40,8 @@ from .persistence.repository import Repository
 from .ui.renderers import OutputFormat
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from .services.advert_scheduler import AdvertScheduler
     from .services.basemap import BasemapSource
     from .services.battery_service import BatteryService
@@ -1050,6 +1053,54 @@ class AppContext:
             return
         if restored:
             self.log.info("channels: restored %d remembered channel(s) to the device", restored)
+
+    @asynccontextmanager
+    async def listening(self) -> AsyncIterator[None]:
+        """Listen to the device for a time, and store all that the device gives.
+
+        A command that listens (``monitor``, ``chat listen``) runs its time window in this
+        block. The block starts the two services that store: the monitor service for the
+        packets, and the chat service for the messages. Both start, whichever of the two
+        the command prints. The reason is the message pump of the event hub. While the
+        hub runs, the pump takes each waiting message from the device, and the device
+        deletes a message when it gives it. Thus a message that nothing stores is gone for
+        each program that asks later, the menu included.
+
+        At its end, the block puts back what it found. A service that the block started
+        stops. A service that ran before the block stays as it was (in a session of
+        :mod:`meshterm.api` that listens, for example). The hub stops first, so the device
+        gives no more messages, and it keeps those that arrive later for the next program
+        that asks. Then each service stores what it already has (``settle``), and stops.
+
+        If the link drops in the block, :meth:`release_link` stops the services and keeps
+        a record of them for :meth:`reconnect`. The block corrects that record, so that a
+        reconnect starts again only the services that ran before the block.
+
+        Raises:
+            Exception: Each error from the device or the hub at the start goes to the
+                caller, after the block puts back what it found.
+        """
+        ran = (self.events.active, self.monitor.active, self.chat.active)
+        hub_ran, monitor_ran, chat_ran = ran
+        link_was_released = self._resume_intent is not None
+        try:
+            # The monitor service first. It takes its place on the hub and touches no
+            # device. Thus it is there when the chat service starts the hub, and the first
+            # packets arrive.
+            await self.monitor.start()
+            await self.chat.start()
+            yield
+        finally:
+            if self._resume_intent is not None and not link_was_released:
+                self._resume_intent = ran
+            if not hub_ran:
+                await self.events.stop()
+            if not chat_ran:
+                await self.chat.settle()
+                await self.chat.stop()
+            if not monitor_ran:
+                await self.monitor.settle()
+                await self.monitor.stop()
 
     async def release_link(self) -> None:
         """Take down the dead connection and the services that use it, and keep what to resume.

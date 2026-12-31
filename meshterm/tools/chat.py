@@ -472,10 +472,11 @@ class ChatTool(Tool):
     async def _cli_listen(self, ctx: AppContext, params: dict[str, Any]) -> ToolResult:
         """Show the received messages live in the console (and store them in the history).
 
-        A receiver on the plain console, outside the full-screen menu. It starts the
-        listener that always runs, and prints each message when it arrives. It is also a
-        diagnostic: with the debug logging of the pump on (``--debug`` on the CLI), it
-        shows whether MeshTerm gets messages from the companion.
+        A receiver on the plain console, outside the full-screen menu. It listens in the
+        block of :meth:`~meshterm.context.AppContext.listening`, and prints each message
+        when it arrives. It is also a diagnostic: with the debug logging of the pump on
+        (``--debug`` on the CLI), it shows whether MeshTerm gets messages from the
+        companion.
 
         Args:
             ctx: The shared application context.
@@ -487,7 +488,6 @@ class ChatTool(Tool):
         """
         seconds = params.get("seconds") or 0
         await ctx.device()
-        await ctx.chat.start()  # also starts to store the received messages in the history
         # This line is about the run, and is not part of its answer. Thus it goes to stderr,
         # so that a redirected stdout holds only messages.
         ctx.ui.ack(
@@ -506,12 +506,17 @@ class ChatTool(Tool):
             emit(message_record(message))
 
         with renderers.stream(ctx, live_messages()) as emit:
+            # The tail takes its place on the hub before the block starts the hub. The
+            # messages that the companion kept arrive in the first moment of the start,
+            # and the tail must print them also.
             unsubscribe = ctx.events.subscribe(on_message, EventKind.MESSAGE)
             try:
-                if seconds:
-                    await asyncio.sleep(seconds)
-                else:
-                    await asyncio.Event().wait()  # until Ctrl-C or a cancellation
+                # The block stores each message and each packet for the time of the tail.
+                async with ctx.listening():
+                    if seconds:
+                        await asyncio.sleep(seconds)
+                    else:
+                        await asyncio.Event().wait()  # until Ctrl-C or a cancellation
             except (KeyboardInterrupt, asyncio.CancelledError):  # pragma: no cover - interactive
                 pass
             finally:
@@ -585,6 +590,19 @@ class ChatTool(Tool):
         @chat_app.command("list", help="List channels, rooms, contacts, and recent messages")
         def _list_cmd() -> None:
             run_tool_command(self, {"cli_action": "list"})
+
+        @chat_app.command("listen", help="Print each received message live as it arrives")
+        def _listen_cmd(
+            seconds: int = typer.Option(
+                0, "--seconds", "-s", help="How long to listen (0 = until Ctrl-C)"
+            ),
+            debug: bool = typer.Option(
+                False, "--debug", help="Log the message-pull activity (diagnostic)"
+            ),
+        ) -> None:
+            if debug:
+                _enable_receive_debug()
+            run_tool_command(self, {"cli_action": "listen", "seconds": seconds})
 
         app.add_typer(chat_app, name=self.name)
 

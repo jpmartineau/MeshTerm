@@ -12,7 +12,8 @@ one time as ``meshterm --mock --json <command>``, and one time through
 on both faces, and that is also a result to compare.
 
 A stream is held in the same way: a record of :meth:`meshterm.api.Session.packets` against
-a line of ``meshterm monitor --json``.
+a line of ``meshterm monitor --json``, and a record of
+:meth:`meshterm.api.Session.messages` against a line of ``meshterm chat listen --json``.
 """
 
 from __future__ import annotations
@@ -144,3 +145,32 @@ def test_the_packet_stream_of_a_session_is_the_stream_of_the_json_face(
 
     assert _shape(record) == _shape(line)
     assert record["node"]["key"] == line["node"]["key"]
+
+
+async def _first_message(home: Path) -> dict[str, Any]:
+    """Open a session of its own, and return the first record of its message stream."""
+    async with api.Session(mock=True, home=home) as mesh:
+        async with aclosing(mesh.messages()) as messages:
+            return await asyncio.wait_for(anext(messages), timeout=5.0)
+
+
+def test_the_message_stream_of_a_session_is_the_stream_of_the_json_face(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record of ``Session.messages`` has the shape of a line of ``chat listen --json``.
+
+    The command left the command line by accident on 2026-10-05, and its guide stayed. The
+    record builder stayed also, and a session used it. This test holds the two together,
+    and it fails if the command leaves again.
+    """
+    from meshterm.cli import app
+
+    monkeypatch.setenv("MESHTERM_HOME", str(tmp_path / "command-line"))
+    printed = CliRunner().invoke(app, ["--mock", "--json", "chat", "listen", "--seconds", "1"])
+    assert printed.exit_code == exitcodes.OK
+    line = json.loads(printed.stdout.splitlines()[0])
+
+    record = asyncio.run(_first_message(tmp_path / "session"))
+
+    assert _shape(record) == _shape(line)
+    assert record["node"]["hash"] == line["node"]["hash"]

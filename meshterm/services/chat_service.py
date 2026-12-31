@@ -59,6 +59,12 @@ _AWAITING_CAP = 16
 #: be worth resolving, and far longer than a burst of messages.
 _NAME_RESOLVER_TTL_S = 10.0
 
+#: How long (seconds) :meth:`ChatService.settle` waits for the worker to store the messages
+#: that already arrived. Each message costs one read of its channel slot, which is a small
+#: part of a second, so this is enough for the backlog of a companion. It is also short
+#: enough that a worker which waits for a dead device does not hold the caller.
+_SETTLE_S = 5.0
+
 #: Called with a message when its ack arrives after the send stopped its wait for the ack.
 LateAck = Callable[[ChatMessage], None]
 
@@ -392,6 +398,35 @@ class ChatService:
         if self._run_id is not None:
             self._ctx.repo.finish_run(self._run_id, "ok", {"messages": self._session_count})
             self._run_id = None
+
+    async def settle(self, timeout_s: float = _SETTLE_S) -> None:
+        """Wait, for a limited time, until each message that arrived is stored.
+
+        The hub gives a message to this service in one step, and the worker stores it in a
+        later step (refer to :meth:`_process_inbound`). :meth:`stop` cancels the worker.
+        Thus a message that waits in the queue at that moment is lost: the device deleted
+        it when it gave it. A caller that stops the service at a moment of its own choice
+        (the end of a capture, refer to :meth:`~meshterm.context.AppContext.listening`)
+        stops the hub first, and then calls this method before :meth:`stop`.
+
+        If the service does not store messages, this method does nothing.
+
+        Args:
+            timeout_s: The longest wait (seconds). After it, the method writes a warning
+                to the log, and returns.
+        """
+        queue = self._queue
+        if queue is None:
+            return
+        try:
+            await asyncio.wait_for(queue.join(), timeout_s)
+        except asyncio.TimeoutError:
+            self._ctx.log.warning(
+                "chat: the storage did not end in the %.0f s before the stop "
+                "(%d message(s) still in the queue)",
+                timeout_s,
+                queue.qsize(),
+            )
 
     async def aclose(self) -> None:
         """Stop the storage of messages at the end of the session."""

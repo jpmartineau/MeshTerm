@@ -55,6 +55,12 @@ _ORIGIN_TTL_S = 300.0
 #: before it tries that read again. Until then, a channel packet is recorded with no origin.
 _ORIGIN_RETRY_S = 30.0
 
+#: How long (seconds) :meth:`MonitorService.settle` waits for the worker to store the
+#: packets that already arrived. A packet costs one database write, so this is much more
+#: than a full queue needs. It is short enough that a worker which waits for a dead device
+#: does not hold the caller.
+_SETTLE_S = 5.0
+
 
 class MonitorService:
     """Store heard packets in the history, as a subscriber of the event hub (always on).
@@ -402,6 +408,35 @@ class MonitorService:
             self._ctx.repo.finish_run(self._run_id, "ok", {"observations": captured})
             self._ctx.log.info("passive monitor stopped (run %s, %s pkts)", self._run_id, captured)
             self._run_id = None
+
+    async def settle(self, timeout_s: float = _SETTLE_S) -> None:
+        """Wait, for a limited time, until each packet that arrived is stored.
+
+        The hub gives a packet to this service in one step, and the worker stores it in a
+        later step (refer to :meth:`_process_observations`). :meth:`stop` cancels the
+        worker, so a packet that waits in the queue at that moment is not stored. A caller
+        that stops the service at a moment of its own choice (the end of a capture, refer
+        to :meth:`~meshterm.context.AppContext.listening`) calls this method first. Then
+        the history holds each packet that the capture printed.
+
+        If the service does not record, this method does nothing.
+
+        Args:
+            timeout_s: The longest wait (seconds). After it, the method writes a warning
+                to the log, and returns.
+        """
+        queue = self._queue
+        if queue is None:
+            return
+        try:
+            await asyncio.wait_for(queue.join(), timeout_s)
+        except asyncio.TimeoutError:
+            self._ctx.log.warning(
+                "monitor: the storage did not end in the %.0f s before the stop "
+                "(%d packet(s) still in the queue)",
+                timeout_s,
+                queue.qsize(),
+            )
 
     async def aclose(self) -> None:
         """Stop the capture at the end of the session."""

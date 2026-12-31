@@ -356,7 +356,7 @@ async def test_text_from_the_mesh_is_never_read_as_an_option(mesh: Session) -> N
         ((), {}, "give the command"),
         (("nope",), {}, "no command 'nope'"),
         ((7,), {}, "no command 7"),
-        (("chat",), {}, "chat needs one of: history, list, send"),
+        (("chat",), {}, "chat needs one of: history, list, listen, send"),
         (("contacts",), {"bogus": 1}, "contacts has no option --bogus"),
         (("contacts",), {"help": True}, "contacts has no option --help"),
         (("contacts",), {"json": True}, "contacts has no option --json"),
@@ -750,7 +750,7 @@ async def test_a_packet_stream_also_makes_the_session_store_the_messages(mesh: S
 async def test_a_command_does_not_stop_a_session_from_listening(
     mesh: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``monitor`` stops the packet storage when its window ends. The session starts it again."""
+    """A command that stops the packet storage does not end it. The session starts it again."""
     await _take(mesh.packets())
 
     async def stop_the_storage(ctx: Any) -> None:
@@ -759,6 +759,107 @@ async def test_a_command_does_not_stop_a_session_from_listening(
     _act(monkeypatch, stop_the_storage)
     await mesh.run("acting")
     assert mesh._ctx.monitor.active
+
+
+async def test_a_capture_stores_the_messages_that_arrive_in_its_window(mesh: Session) -> None:
+    """``monitor`` prints only packets, and it stores the messages also.
+
+    While a capture listens, the device gives its waiting messages, and it deletes each
+    message that it gives. Before, nothing stored a message during a capture, so the menu
+    never showed it. The hardware check found it on 2026-12-30.
+    """
+    await mesh.run("monitor", seconds=1)
+    assert mesh._ctx.repo.last_chat_messages()
+
+
+async def _listen_and(mesh: Session, monkeypatch: pytest.MonkeyPatch, work: Any = None) -> tuple:
+    """Run one command that enters the listening block, and return what ran in the block."""
+    inside: list[tuple[bool, bool, bool]] = []
+
+    async def listen(ctx: Any) -> None:
+        async with ctx.listening():
+            inside.append((ctx.events.active, ctx.monitor.active, ctx.chat.active))
+            if work is not None:
+                await work(ctx)
+
+    _act(monkeypatch, listen)
+    await mesh.run("acting")
+    return inside[0]
+
+
+def _running(mesh: Session) -> tuple[bool, bool, bool]:
+    """Whether the hub, the packet storage, and the message storage run."""
+    ctx = mesh._ctx
+    return ctx.events.active, ctx.monitor.active, ctx.chat.active
+
+
+async def test_the_listening_block_puts_back_what_it_found(
+    mesh: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A command that listens for a time does not make its session listen from then on.
+
+    The hub stops with the block. Thus the device keeps the messages that arrive later
+    for the next program that asks.
+    """
+    assert await _listen_and(mesh, monkeypatch) == (True, True, True)
+    assert _running(mesh) == (False, False, False)
+
+
+async def test_the_listening_block_leaves_a_session_that_listens_as_it_was(
+    mesh: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The block stops only what it started, so the storage of the session has no gap."""
+    await _take(mesh.packets())
+    storage = mesh._ctx.chat._run_id
+    await _listen_and(mesh, monkeypatch)
+    assert _running(mesh) == (True, True, True)
+    assert mesh._ctx.chat._run_id == storage  # the same storage, not one that started again
+
+
+async def test_the_listening_block_stores_a_message_that_waits_at_its_end(
+    mesh: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The block does not stop the storage while a message that the device gave waits.
+
+    The worker of the chat service stores a message a moment after the hub gave it. A stop
+    cancels the worker. Thus the block lets the worker end its work first.
+    """
+    from meshterm.services.chat_service import ChatService
+
+    with_the_worker = asyncio.Event()
+    the_stop_waits = asyncio.Event()
+    listed = ChatService._is_listed
+    settle = ChatService.settle
+
+    async def held(self: ChatService, *args: Any) -> bool:
+        with_the_worker.set()
+        await the_stop_waits.wait()
+        return await listed(self, *args)
+
+    async def settle_and_say_so(self: ChatService, *args: Any) -> None:
+        the_stop_waits.set()
+        await settle(self, *args)
+
+    monkeypatch.setattr(ChatService, "_is_listed", held)
+    monkeypatch.setattr(ChatService, "settle", settle_and_say_so)
+
+    async def until_a_message_is_with_the_worker(ctx: Any) -> None:
+        await asyncio.wait_for(with_the_worker.wait(), timeout=5.0)
+
+    await _listen_and(mesh, monkeypatch, until_a_message_is_with_the_worker)
+    assert mesh._ctx.repo.last_chat_messages()
+
+
+async def test_a_drop_in_the_listening_block_does_not_make_the_session_listen(
+    mesh: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reconnect starts again what ran before the block, not what the block started."""
+
+    async def the_link_drops(ctx: Any) -> None:
+        await ctx.release_link()
+
+    await _listen_and(mesh, monkeypatch, the_link_drops)
+    assert mesh._ctx._resume_intent == (False, False, False)
 
 
 async def test_two_streams_each_get_every_record(mesh: Session) -> None:

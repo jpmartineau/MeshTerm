@@ -954,13 +954,14 @@ class Session:
         self._listening = True
 
     async def _keep_listening(self, ctx: AppContext) -> None:
-        """Start the storage again after a command that stopped it.
+        """Start the storage again after a command that found it stopped.
 
-        ``monitor`` closes its capture when its window ends, and that stops the monitor
-        service of the whole session. A command that opened a new connection after a
-        drop finds the two services stopped. In both cases, a session that listens must
-        continue to listen. A failure here goes to the log, because the command that
-        just ran has an answer of its own to give.
+        A command that opened a new connection after a drop finds the two services
+        stopped, and a session that listens must continue to listen. A command that
+        listens for a time (``monitor``, ``chat listen``) does not stop them: its block
+        puts back what it found (refer to
+        :meth:`~meshterm.context.AppContext.listening`). A failure here goes to the log,
+        because the command that just ran has an answer of its own to give.
         """
         if not (self._listening and ctx.is_connected):
             return

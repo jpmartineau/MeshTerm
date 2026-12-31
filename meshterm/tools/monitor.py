@@ -66,11 +66,17 @@ class MonitorTool(Tool):
     async def run(self, ctx: AppContext, params: dict[str, Any]) -> ToolResult:
         """Store heard packets in the foreground for a limited time window.
 
-        The method connects the device, and it makes sure that the history storage and
-        the event hub run. Then it prints each heard packet to the console until the
-        window ends (or until the user interrupts it). The monitor service stores the
-        observations exactly as in an interactive session. This method adds a live
-        console output, and a summary of the nodes that were heard in the window.
+        The method connects the device, and it listens in the block of
+        :meth:`~meshterm.context.AppContext.listening`. Then it prints each heard packet
+        to the console until the window ends (or until the user interrupts it). The
+        monitor service stores the observations exactly as in an interactive session.
+        This method adds a live console output, and a summary of the nodes that were
+        heard in the window.
+
+        The chat service also runs for the window, although the capture prints no
+        message. While the hub listens, it takes each waiting message from the device,
+        and the device deletes a message when it gives it. The chat service stores those
+        messages, so that the menu still has them after a capture.
 
         Args:
             ctx: The shared application context.
@@ -82,8 +88,6 @@ class MonitorTool(Tool):
         """
         seconds = int(params.get("seconds") or 0)
         await ctx.device()  # show a connection problem before the capture is announced
-        await ctx.monitor.start()  # register history storage before the hub sends events
-        await ctx.events.start()
         # The announcement is about the run, and it is not part of the answer. Thus it is
         # an acknowledgement: on the command line it goes to stderr, and it stays out of
         # `meshterm monitor -s 60 > packets.txt`. It goes through the surface and not
@@ -104,17 +108,22 @@ class MonitorTool(Tool):
             emit(packet_record(ctx, obs))
 
         with renderers.stream(ctx, live_packets()) as emit:
+            # The capture takes its place on the hub before the block starts the hub, so
+            # it prints each packet that the block stores, the first ones included.
             unsubscribe = ctx.events.subscribe(on_observation, EventKind.OBSERVATION)
             try:
-                if seconds:
-                    await asyncio.sleep(seconds)
-                else:
-                    await asyncio.Event().wait()  # until Ctrl-C or cancellation
+                # The block stores the packets and the messages. At its end, it closes
+                # the run row of a capture that it started, so the capture is a full
+                # record.
+                async with ctx.listening():
+                    if seconds:
+                        await asyncio.sleep(seconds)
+                    else:
+                        await asyncio.Event().wait()  # until Ctrl-C or cancellation
             except (KeyboardInterrupt, asyncio.CancelledError):  # pragma: no cover - interactive
                 pass
             finally:
                 unsubscribe()
-                await ctx.monitor.stop()  # close the run row so the capture is a full record
 
         by_node: dict[str, list[Observation]] = {}
         for obs in seen:

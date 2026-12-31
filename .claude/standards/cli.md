@@ -39,6 +39,14 @@ the whole answer in a dialect nobody else could reuse.
   `monitor` and `chat listen` run until a window closes, so their answer cannot be a value
   handed back at the end. They open `renderers.stream(...)` and emit one typed row per
   record. Two commands use it; anything that can build a whole report builds one.
+  **A command that listens runs its window inside `async with ctx.listening():`** — the
+  one block that starts `ctx.monitor` and `ctx.chat` together (whichever the command
+  prints), stops only what it started, and lets each service `settle` (store what the hub
+  already gave) before it stops it. Never `ctx.events.start()` alone: once the hub runs,
+  its pump drains the companion's queue, the companion gives a message once, and a message
+  nothing stored is gone for the menu too. `monitor` did exactly that until 2026-12-31.
+  The command subscribes to the hub **before** it enters the block, so it prints what
+  arrives with the start (the companion's backlog).
 
 #### The plain face — for a person at a prompt
 
@@ -197,8 +205,11 @@ line, held open**, and every rule below exists so the two cannot drift.
   queue, and the companion gives a message once. A message a session took and did not
   store would be gone for the menu. For the same reason the services are not stopped when
   the last stream closes, and `run` re-asserts them after every command
-  (`_keep_listening`: `monitor` stops the monitor service when its window ends). A session
-  that never opened a stream starts no service and takes no message.
+  (`_keep_listening`: a command that opened a new connection after a drop finds them
+  stopped). A session that never opened a stream starts no service and takes no message,
+  except for the window of a command that listens (`monitor`, `chat listen`), whose block
+  puts back what it found: in a session that listens it stops nothing, and in one that
+  does not it stops the hub again, so the companion goes back to keeping its messages.
 - **A stream's backlog is bounded** (`_STREAM_BACKLOG`, drop-oldest, one log warning): the
   database has every record, so the bound loses nothing, and an abandoned generator
   cannot grow without limit.
@@ -219,5 +230,5 @@ line, held open**, and every rule below exists so the two cannot drift.
 
 `tests/test_api.py` holds each promise; `tests/test_api_contract.py` is the derived sweep:
 every registered one-shot command, once as `--mock --json` and once through a session,
-same status and same document shape, and the packet stream against a line of
-`monitor --json`. `docs/api/README.md` is the reader's guide.
+same status and same document shape, and each stream against a line of its command
+(`monitor --json`, `chat listen --json`). `docs/api/README.md` is the reader's guide.

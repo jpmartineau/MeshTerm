@@ -349,7 +349,8 @@ loop to come back.
 | `direction` | string | Always `"in"`. |
 | `acked` | null | Always `null`. |
 
-A record says only what the message carries, so it has a key prefix and not a name. To
+A record of `mesh.messages()` is one line of `meshterm chat listen --json`. A record says
+only what the message carries, so it has a key prefix and not a name. To
 answer a direct message, give the key prefix to `--to`. To find the name, look for the key
 prefix in the document of `contacts`.
 
@@ -388,7 +389,10 @@ Thus these things are true for a session that opened a stream:
 - Both types are stored, whichever stream you read.
 
 A session that only runs commands stores nothing of what the device hears, and it takes no
-message from the device.
+message from the device. Two commands are different, because their work is to listen:
+`run("monitor", seconds=10)` and `run("chat", "listen", seconds=10)`. Each one listens for
+its time, stores each message and each packet that arrives in that time, and then stops.
+After it, the device keeps its messages again for the next program that asks.
 
 A stream keeps the records that your loop did not read yet, to a limit of 10,000. Past
 that limit, it drops the oldest record. The database still has it.
@@ -505,8 +509,9 @@ mesh.
 - **It does not tell you when a sent message is acknowledged later.** `chat send` waits
   for the acknowledgement and reports it in `acked`. No stream gives an acknowledgement
   that comes after that wait.
-- **`run("monitor", seconds=...)` returns no document.** On the command line, the records
-  of `monitor` are a stream. In a session, that stream is `mesh.packets()`.
+- **`run("monitor", seconds=...)` and `run("chat", "listen", seconds=...)` return no
+  document.** On the command line, the records of these two commands are a stream. In a
+  session, those streams are `mesh.packets()` and `mesh.messages()`.
 - **It has no synchronous form.** Use `asyncio.run`.
 
 ## What is stable

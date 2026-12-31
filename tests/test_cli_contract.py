@@ -340,6 +340,18 @@ def test_the_sweep_actually_covers_the_whole_command_surface() -> None:
         assert expected in leaves, expected
 
 
+def test_each_command_that_the_sweep_leaves_out_exists() -> None:
+    """A name that the sweep leaves out must be the name of a real command.
+
+    The sweep cannot run a command that listens until an interrupt, so it leaves those
+    commands out by name. ``chat listen`` left the command line by accident on 2026-10-05.
+    Its name stayed in the list, so no test ran it, and no test said that it was gone.
+    """
+    leaves = _leaf_commands()
+    for left_out in sorted(_NOT_ONE_SHOT | _KEEPS_ITS_COLOUR):
+        assert left_out in leaves, f"`meshterm {' '.join(left_out)}` is not a command"
+
+
 def test_a_global_option_may_be_typed_after_the_subcommand(run) -> None:  # noqa: ANN001
     """``meshterm contacts --json`` is what a person types, so it must work.
 

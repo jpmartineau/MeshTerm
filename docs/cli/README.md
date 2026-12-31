@@ -1028,6 +1028,11 @@ Capture the packets that MeshTerm hears in the foreground, for a limited time. T
 summarize the capture. The command transmits nothing. It only listens. MeshTerm always
 records to the history, with or without this command. This command adds the live view.
 
+A capture prints packets only, but it also stores each message that arrives while it
+listens. The device gives its waiting messages to a program that listens, and then it
+deletes them. Thus `chat history` has those messages after the capture, and the menu shows
+them.
+
 | Option | What it does |
 | --- | --- |
 | `-s`, `--seconds N` | How long to capture. `0` (the default) runs until Ctrl-C. |
@@ -1353,8 +1358,9 @@ TIME                       PEER              SNR_DB  TEXT
 ```
 
 `listen` fixes its lanes and puts an instant on each row. The stream of `monitor` has the
-same shape, for the same reason. `--debug` sends the log of the message pull to stderr.
-Use it to find out if MeshTerm pulls messages from the companion at all.
+same shape, for the same reason. `listen` stores each message that it prints, so
+`chat history` has it later. `--debug` sends the log of the message pull to stderr. Use it
+to find out if MeshTerm pulls messages from the companion at all.
 
 **`--json`.** `send` reports what it sent, and to whom:
 
