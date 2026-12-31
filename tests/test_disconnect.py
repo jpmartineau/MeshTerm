@@ -835,6 +835,138 @@ async def test_an_unrecognised_connect_failure_is_said_in_its_own_words(
     assert records[1].exc_info is None  # After that, the log has only the line.
 
 
+def _transport_error(port: str) -> dict:
+    """The report of a serial transport whose port disappeared, as it gives it to the loop."""
+    return {
+        "message": "Fatal write error on serial transport",
+        "exception": SerialException("ClearCommError failed (PermissionError(13, ...))"),
+        "transport": SimpleNamespace(serial=SimpleNamespace(port=port)),
+        "protocol": object(),
+    }
+
+
+def _serial_client() -> SimpleNamespace:
+    """A stand-in for the ``meshcore`` client of an open serial connection."""
+
+    async def disconnect() -> None:
+        return None
+
+    return SimpleNamespace(is_connected=True, disconnect=disconnect)
+
+
+async def test_an_error_of_our_serial_transport_goes_to_our_log_and_not_to_the_loop(
+    monkeypatch, caplog
+) -> None:
+    """A cable that comes out prints nothing in a program that configured no logging.
+
+    The serial transport reports a port that disappeared to the exception handler of the
+    event loop. The default handler writes a traceback to the ``asyncio`` logger, and
+    with no logging configured, Python prints it on stderr. The hardware check of
+    ``meshterm.api`` found it on 2026-12-30: the cable of a radio came out under an open
+    session, and that traceback was on the stderr of the program.
+
+    While MeshTerm holds the port, it takes the reports about that port, and only those.
+    Each other report still reaches the handler of the program. After the disconnect, the
+    handler of the program is back as it was.
+    """
+    loop = asyncio.get_running_loop()
+    seen: list[dict] = []
+
+    def of_the_program(_loop: asyncio.AbstractEventLoop, context: dict) -> None:
+        seen.append(context)
+
+    loop.set_exception_handler(of_the_program)
+    try:
+
+        async def create_serial(*_args, **_kwargs):
+            return _serial_client()
+
+        _fake_meshcore(monkeypatch, create_serial=create_serial)
+        dev = connection.MeshCoreDevice(port="COM7")
+        await dev.connect()
+        caplog.set_level("WARNING", logger="meshterm.core.connection")
+
+        loop.call_exception_handler(_transport_error("COM7"))
+        assert seen == []  # ours: it stayed out of the handler of the program
+        (record,) = [r for r in caplog.records if "COM7" in r.getMessage()]
+        assert "ClearCommError" in record.getMessage()
+        assert record.exc_info is None  # one line, with no traceback
+
+        other_port = _transport_error("COM9")
+        not_a_transport = {"message": "Task exception was never retrieved"}
+        loop.call_exception_handler(other_port)
+        loop.call_exception_handler(not_a_transport)
+        assert seen == [other_port, not_a_transport]  # not ours: the program keeps them
+
+        await dev.disconnect()
+        assert loop.get_exception_handler() is of_the_program
+        await dev.disconnect()  # a second disconnect changes nothing
+        assert loop.get_exception_handler() is of_the_program
+    finally:
+        loop.set_exception_handler(None)
+
+
+async def test_a_serial_connect_that_fails_gives_the_handler_of_the_loop_back(
+    monkeypatch,
+) -> None:
+    """A port that did not open, or that nothing answered on, leaves no handler behind."""
+    loop = asyncio.get_running_loop()
+    assert loop.get_exception_handler() is None
+
+    async def refused(*_args, **_kwargs):
+        raise SerialException("[Errno 2] No such file or directory")
+
+    async def silent(*_args, **_kwargs):
+        return None  # This is the answer of meshcore when the handshake gets no answer.
+
+    for create_serial in (refused, silent):
+        _fake_meshcore(monkeypatch, create_serial=create_serial)
+        with pytest.raises(DeviceCommandError):
+            await connection.MeshCoreDevice(port="/dev/ttyACM0").connect()
+        assert loop.get_exception_handler() is None
+
+
+async def test_two_serial_ports_share_one_handler_and_leave_in_any_order(monkeypatch) -> None:
+    """The handler stays for as long as one port is open, whichever port closes first."""
+    loop = asyncio.get_running_loop()
+
+    async def create_serial(*_args, **_kwargs):
+        return _serial_client()
+
+    _fake_meshcore(monkeypatch, create_serial=create_serial)
+    first = connection.MeshCoreDevice(port="COM7")
+    second = connection.MeshCoreDevice(port="COM8")
+    await first.connect()
+    ours = loop.get_exception_handler()
+    await second.connect()
+    assert loop.get_exception_handler() is ours
+    await first.disconnect()
+    assert loop.get_exception_handler() is ours  # the second port is still open
+    await second.disconnect()
+    assert loop.get_exception_handler() is None
+
+
+async def test_a_handler_that_the_program_put_in_place_later_is_not_removed(monkeypatch) -> None:
+    """MeshTerm puts the earlier handler back only when its own handler is still there."""
+    loop = asyncio.get_running_loop()
+
+    async def create_serial(*_args, **_kwargs):
+        return _serial_client()
+
+    def of_the_program(_loop: asyncio.AbstractEventLoop, _context: dict) -> None:
+        return None
+
+    _fake_meshcore(monkeypatch, create_serial=create_serial)
+    dev = connection.MeshCoreDevice(port="COM7")
+    await dev.connect()
+    loop.set_exception_handler(of_the_program)
+    try:
+        await dev.disconnect()
+        assert loop.get_exception_handler() is of_the_program
+    finally:
+        loop.set_exception_handler(None)
+
+
 async def test_a_ble_connect_timeout_is_named_as_a_stall(monkeypatch) -> None:
     """A timeout of the Bluetooth stack says what stopped. It is not a bare ``TimeoutError``."""
     dev = connection.MeshCoreDevice(transport="ble", address=_OPEN_ADDR)

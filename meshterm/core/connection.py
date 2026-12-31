@@ -987,6 +987,86 @@ def _unrecognised(what: str, exc: BaseException) -> UnrecognisedConnectError:
     return UnrecognisedConnectError(message)
 
 
+#: For each event loop: the serial ports that MeshTerm holds open on it, the exception
+#: handler that MeshTerm put on the loop for them, and the handler that the loop had before.
+#: Refer to :func:`_own_serial_errors`.
+_SERIAL_PORTS_HELD: dict[asyncio.AbstractEventLoop, tuple[list[str], Any, Any]] = {}
+
+
+def _own_serial_errors(port: str) -> Callable[[], None]:
+    """Take the fatal errors of our serial transport on ``port`` off the handler of the loop.
+
+    When a serial port disappears under an open connection (the cable comes out), the
+    serial transport raises no error to a caller. It reports the error to the exception
+    handler of the event loop, and then it closes itself. The default handler writes the
+    error and its traceback to the ``asyncio`` logger. In a program that configured no
+    logging, Python then prints them on stderr. That is the terminal of a program that
+    uses a session of :mod:`meshterm.api`, which must print nothing. In the menu, it is a
+    traceback in the log for an event that the reconnect dialog already handles.
+
+    The error is ours, because the transport is ours. Thus, while MeshTerm holds a port
+    open, a handler of its own stands on the loop. It takes a report only when the
+    transport of the report is a serial transport on a port that MeshTerm holds, and it
+    writes one line to the log of MeshTerm. It gives each other report to the handler that
+    the loop had before, or to the default handler. Thus a program keeps each error that
+    is its own.
+
+    This function only moves the report. The watch on the link finds the closed transport
+    at its next look (refer to :meth:`MeshCoreDevice.link_present`).
+
+    Args:
+        port: The serial port that the caller opens.
+
+    Returns:
+        A function that ends the work for ``port``. When MeshTerm holds no more ports on
+        the loop, it puts the earlier handler back, unless the program put another handler
+        in place after ours. A second call does nothing.
+    """
+    loop = asyncio.get_running_loop()
+    held = _SERIAL_PORTS_HELD.get(loop)
+    if held is None:
+        ports: list[str] = []
+        before = loop.get_exception_handler()
+
+        def handler(loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+            name = getattr(getattr(context.get("transport"), "serial", None), "port", None)
+            if name not in ports:
+                if before is not None:
+                    before(loop, context)
+                else:
+                    loop.default_exception_handler(context)
+                return
+            error = context.get("exception")
+            if isinstance(error, OSError):
+                # The usual case: the port is gone. One line says it, and the traceback
+                # would say nothing more.
+                _log.warning("the serial port %s failed: %s", name, error)
+            else:
+                _log.error(
+                    "the serial port %s failed: %s", name, context.get("message"), exc_info=error
+                )
+
+        loop.set_exception_handler(handler)
+        held = _SERIAL_PORTS_HELD[loop] = (ports, handler, before)
+    ports, handler, before = held
+    ports.append(port)  # a list: two connections to one port each count
+    given_back = False
+
+    def give_back() -> None:
+        nonlocal given_back
+        if given_back:
+            return
+        given_back = True
+        ports.remove(port)
+        if ports or _SERIAL_PORTS_HELD.get(loop) is not held:
+            return
+        del _SERIAL_PORTS_HELD[loop]
+        if loop.get_exception_handler() is handler:
+            loop.set_exception_handler(before)
+
+    return give_back
+
+
 class _ConnectingClients(list):
     """Each bleak client for which a ``BLEConnection`` reported a disconnect during its connect.
 
@@ -2319,6 +2399,9 @@ class MeshCoreDevice(Device):
         #: :meth:`_release_ble_client` for why nothing else can close it, and for the cost
         #: when it stays open.
         self._ble_client = None  # type: ignore[var-annotated]  # bleak.BleakClient
+        #: Ends our handling of the errors of the serial transport (refer to
+        #: :func:`_own_serial_errors`). ``None`` while this device holds no serial port.
+        self._serial_errors: Callable[[], None] | None = None
         #: The BlueZ agent that answers the pairing of this device while a connect runs
         #: (Linux, refer to :meth:`_ble_pairing_agent`). With it, the connect can tell a
         #: pairing refusal from a lost link.
@@ -2391,6 +2474,11 @@ class MeshCoreDevice(Device):
                 _log.warning("couldn't connect to %s: %s", self.endpoint, exc)
                 raise DeviceCommandError(message) from exc
         else:
+            # A port that disappears reports to the event loop, and not to a caller. Take
+            # those reports before the port opens, because the cable can come out during
+            # the handshake too.
+            if self._port:
+                self._serial_errors = _own_serial_errors(self._port)
             try:
                 self._mc = await MeshCore.create_serial(
                     self._port, self._baudrate, default_timeout=self._connect_timeout
@@ -2404,6 +2492,11 @@ class MeshCoreDevice(Device):
                     raise _unrecognised(f"couldn't connect to the device on {port}", exc) from exc
                 _log.warning("couldn't open %s: %s", self._port, exc)
                 raise DeviceCommandError(message) from exc
+            finally:
+                # No client: the open failed, nothing answered, or the caller stopped the
+                # connect. Then no later disconnect has a port to let go of.
+                if self._mc is None:
+                    self._release_serial_errors()
         # ``create_*`` returns ``None`` (after it cleans up its own connection) when the node
         # never answers the identity handshake. That is, the endpoint is not a MeshCore
         # companion. Show that as a clean error that MeshTerm can recover from. Do not leave
@@ -3321,7 +3414,24 @@ class MeshCoreDevice(Device):
         Over Bluetooth, MeshTerm then also closes the ``bleak`` client directly, because
         none of the steps above reaches it when the peripheral is what went away. Refer to
         :meth:`_release_ble_client`.
+
+        On a serial port, the last step gives the exception handler of the event loop back
+        (refer to :func:`_own_serial_errors`). It comes after the close, because an error
+        of the close itself is still ours.
         """
+        try:
+            await self._close_link()
+        finally:
+            self._release_serial_errors()
+
+    def _release_serial_errors(self) -> None:
+        """Stop the handling of the errors of our serial transport. Idempotent."""
+        give_back, self._serial_errors = self._serial_errors, None
+        if give_back is not None:
+            give_back()
+
+    async def _close_link(self) -> None:
+        """Close the link, gracefully or by force. This is the work of :meth:`disconnect`."""
         if self._mc is None:
             await self._release_ble_client()  # a link that was lost before we tore it down
             return
