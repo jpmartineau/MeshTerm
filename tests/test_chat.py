@@ -2667,9 +2667,11 @@ async def test_badge_ignores_direct_messages_from_non_recipients(repo: Repositor
     try:
         await _record(chat, ctx, Message(text="> ok", sender="a1b2c3d4"))
         assert chat.unread("dm:a1b2c3d4") == 0
-        # Silent, but not dropped: the reply is in the transcript.
+        # Silent, but not dropped: the reply is in the transcript. The simulator sends a
+        # message of its own from the same repeater when the hub starts, so the reply is
+        # not the only row.
         stored = repo.recent_chat_messages(is_channel=False, peer="a1b2c3d4")
-        assert [m.text for m in stored] == ["> ok"]
+        assert "> ok" in [m.text for m in stored]
     finally:
         await chat.stop()
         await device.disconnect()

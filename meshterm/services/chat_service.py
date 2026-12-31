@@ -271,10 +271,6 @@ class ChatService:
         """
         if self.active:
             return
-        await self._ctx.events.start()
-        run_id = self._ctx.repo.start_run("chat", {"mode": "background"}, self._ctx.profile_name)
-        self._queue = asyncio.Queue()
-        self._worker = asyncio.ensure_future(self._process_inbound(run_id))
 
         def on_event(event: MeshEvent) -> None:
             # This runs on the event loop when messages arrive. Keep it fast, and do not let
@@ -286,7 +282,22 @@ class ChatService:
             if message is not None and queue is not None:
                 queue.put_nowait(message)
 
-        self._unsubscribe = self._ctx.events.subscribe(on_event, EventKind.MESSAGE)
+        # The service takes its place on the hub before the hub starts, as the monitor
+        # service does. When this call is the one that starts the hub, the first messages
+        # can arrive in the same moment as the start. They wait in the queue for the
+        # worker. If the hub does not start, the service takes its place back, and it
+        # leaves no run row.
+        self._queue = asyncio.Queue()
+        unsubscribe = self._ctx.events.subscribe(on_event, EventKind.MESSAGE)
+        try:
+            await self._ctx.events.start()
+        except BaseException:
+            unsubscribe()
+            self._queue = None
+            raise
+        run_id = self._ctx.repo.start_run("chat", {"mode": "background"}, self._ctx.profile_name)
+        self._worker = asyncio.ensure_future(self._process_inbound(run_id))
+        self._unsubscribe = unsubscribe
         self._ack_unsubscribe = self._ctx.events.subscribe(self._on_ack, EventKind.ACK)
         self._run_id = run_id
         self._ctx.log.info("chat recording (run %s)", run_id)
