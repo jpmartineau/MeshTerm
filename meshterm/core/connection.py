@@ -1834,6 +1834,11 @@ class Device(ABC):
         bare = normalize_region(scope) if scope else ""
         if bare and bare != REGION_WILDCARD:
             bare = validate_region(bare)
+        # A session of `meshterm.api` waits for the transmit cooldown itself. That wait
+        # must end before the lock is taken: inside it, the channel send below would hold
+        # the scope of this channel on the companion for seconds, and the window is safe
+        # only because it is three round trips long. Elsewhere this line does nothing.
+        await transmit_gate.wait()
         async with self.transmitting():
             if not bare:
                 await self.send_channel_message(index, text)
@@ -3763,7 +3768,7 @@ class MeshCoreDevice(Device):
     async def discover_route(  # noqa: D102 - inherited docstring
         self, node: Contact
     ) -> DiscoveredRoute | None:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         from meshcore import EventType
 
         mc = self._require()
@@ -4085,7 +4090,7 @@ class MeshCoreDevice(Device):
     async def send_remote_command(  # noqa: D102 - inherited docstring
         self, node: Contact, command: str, *, timeout: float = 8.0
     ) -> str | None:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         return await self._send_admin_cmd(node, command, timeout=timeout)
 
     async def get_remote_tx_power(self, node: Contact) -> int | None:  # noqa: D102
@@ -4135,7 +4140,7 @@ class MeshCoreDevice(Device):
     async def request_regions(self, node: Contact) -> list[str]:  # noqa: D102
         mc = self._require()
         pub = self._node_pubkey(node)
-        transmit_gate.mark()
+        await transmit_gate.turn()
         # ``min_timeout`` for the same reason as in the neighbour request: the suggested
         # timeout of the companion is optimistic for all nodes except a neighbour.
         async with self.transmitting():
@@ -4155,7 +4160,7 @@ class MeshCoreDevice(Device):
         path: str | None = None,
         timeout: float | None = None,
     ) -> TraceResult:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         from meshcore import EventType  # local import: the mock path runs without meshcore
 
         mc = self._require()
@@ -4541,7 +4546,7 @@ class MeshCoreDevice(Device):
     async def send_direct_message(  # noqa: D102 - inherited docstring
         self, contact: Contact, text: str
     ) -> Delivery:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         from meshcore import EventType
 
         mc = self._require()
@@ -4626,7 +4631,7 @@ class MeshCoreDevice(Device):
     async def send_channel_message(  # noqa: D102 - inherited docstring
         self, index: int, text: str
     ) -> None:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         async with self.transmitting():
             event = await self._require().commands.send_chan_msg(index, text)
         # For a channel send, "not found" is an empty slot, not a contact. The general
@@ -4980,7 +4985,7 @@ class MeshCoreDevice(Device):
         self._ok(event)
 
     async def send_advert(self, flood: bool = False) -> None:  # noqa: D102
-        transmit_gate.mark(flood_advert=flood)
+        await transmit_gate.turn(flood_advert=flood)
         async with self.transmitting():
             self._ok(await self._require().commands.send_advert(flood))
 
@@ -5370,7 +5375,7 @@ class MockDevice(Device):
     async def send_direct_message(  # noqa: D102 - inherited docstring
         self, contact: Contact, text: str
     ) -> Ack | None:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         async with self.transmitting():
             await asyncio.sleep(0)
         # Firmware can address only a contact that it has. Thus the simulator refuses a
@@ -5415,7 +5420,7 @@ class MockDevice(Device):
     async def send_channel_message(  # noqa: D102 - inherited docstring
         self, index: int, text: str
     ) -> None:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         async with self.transmitting():
             await asyncio.sleep(0)
             #: The scope of each channel message: the session scope at the moment when it
@@ -5498,7 +5503,7 @@ class MockDevice(Device):
     async def discover_route(  # noqa: D102 - inherited docstring
         self, node: Contact
     ) -> DiscoveredRoute | None:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         async with self.transmitting():
             await asyncio.sleep(0)
         key = self._mock_key(node)
@@ -5627,7 +5632,7 @@ class MockDevice(Device):
     async def send_remote_command(  # noqa: D102 - inherited docstring
         self, node: Contact, command: str, *, timeout: float = 8.0
     ) -> str | None:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         await asyncio.sleep(0)
         key = self._mock_key(node)
         if key not in self._admin_sessions:
@@ -5925,7 +5930,7 @@ class MockDevice(Device):
         self._clock_offset = epoch - int(_time.time())
 
     async def send_advert(self, flood: bool = False) -> None:  # noqa: D102
-        transmit_gate.mark(flood_advert=flood)
+        await transmit_gate.turn(flood_advert=flood)
         async with self.transmitting():
             await asyncio.sleep(0)
 
@@ -6156,7 +6161,7 @@ class MockDevice(Device):
         path: str | None = None,
         timeout: float | None = None,
     ) -> TraceResult:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         await asyncio.sleep(0.05)  # simulate the radio latency, so progress bars are visible
         forced = [h for h in path.split(",") if h.strip()] if path else None
         # As on the real device: the path-hash width is the byte length of a forced hop.

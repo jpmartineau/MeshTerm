@@ -172,7 +172,7 @@ class DemoDevice(MockDevice):
     ) -> str | None:
         verb = command.strip().split()[0].lower() if command.strip() else ""
         if verb == "neighbors" and self._mock_key(node) in self._admin_sessions:
-            transmit_gate.mark()
+            await transmit_gate.turn()
             await asyncio.sleep(0)
             table = self._neighbours_of(node)
             return "\n".join(f"{n.node} {n.snr:+.1f}dB {_ago(n)}s" for n in table) or "none"
@@ -244,7 +244,7 @@ class DemoDevice(MockDevice):
         path: str | None = None,
         timeout: float | None = None,
     ) -> TraceResult:
-        transmit_gate.mark()
+        await transmit_gate.turn()
         await asyncio.sleep(0.4)  # the time on the air, so that the progress is visible
         relays = _relays(target, path)
         width = len(path.split(",")[0].strip()) // 2 if path else 1

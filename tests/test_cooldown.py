@@ -286,3 +286,114 @@ async def test_a_real_send_is_what_arms_the_gate() -> None:
     transmit_gate.current().reset()
     await device.run_trace("Alice")
     assert transmit_gate.remaining() > 0
+
+
+# -- a process that paces itself ----------------------------------------------------
+
+
+def _long_cooldown() -> None:
+    """Install a cooldown that no test can wait for, so that a real wait fails the test."""
+    prefs = Preferences()
+    prefs.set("trace_cooldown_s", 30.0)
+    install(prefs)
+
+
+def _recorded_waits(
+    monkeypatch: pytest.MonkeyPatch, device: Any = None
+) -> list[tuple[float, bool]]:
+    """Replace the sleep of the transmit clock, and return the list that it fills.
+
+    Each entry is the wait that the clock asked for, and whether ``device`` held its
+    transmit lock at that moment. The replacement clears the clock, as the real wait does
+    when its time is over. Thus a second wait for the same cooldown is not recorded.
+    """
+    from types import SimpleNamespace
+
+    waits: list[tuple[float, bool]] = []
+
+    async def sleep(delay: float) -> None:
+        waits.append((delay, bool(device is not None and device.transmit_lock.locked)))
+        transmit_gate.current().reset()
+
+    monkeypatch.setattr(transmit_gate, "asyncio", SimpleNamespace(sleep=sleep))
+    return waits
+
+
+async def test_a_turn_only_marks_the_clock_where_something_else_does_the_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In the menu and on the command line, a send never waits by itself.
+
+    The menu waits before the send, with a countdown that the user can cancel. If the send
+    waited again, the screen would stop with no message.
+    """
+    _long_cooldown()
+    waits = _recorded_waits(monkeypatch)
+    transmit_gate.mark()
+
+    await transmit_gate.turn()
+
+    assert waits == []
+    assert transmit_gate.remaining() == pytest.approx(30.0, abs=0.5)  # the turn marked it
+
+
+async def test_a_paced_process_waits_before_it_transmits_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A session has no UI to do the wait, so each send waits for the cooldown itself."""
+    from meshterm.core.connection import MockDevice
+
+    _long_cooldown()
+    waits = _recorded_waits(monkeypatch)
+    transmit_gate.current().paced = True
+    device = MockDevice()
+    await device.connect()
+
+    await device.send_advert(False)
+    assert waits == []  # nothing went out before it, so the first send owes nothing
+
+    await device.send_channel_message(0, "hello")
+    assert [round(delay) for delay, _ in waits] == [30]
+    assert transmit_gate.remaining() > 0  # and the second send started the clock again
+
+
+async def test_a_paced_flood_advert_waits_for_its_own_longer_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second flood advert owes the flood cooldown, not only the short one."""
+    from meshterm.core.connection import MockDevice
+
+    waits = _recorded_waits(monkeypatch)
+    transmit_gate.current().paced = True
+    device = MockDevice()
+    await device.connect()
+
+    await device.send_advert(True)
+    await device.send_advert(True)
+
+    assert [round(delay) for delay, _ in waits] == [60]
+
+
+async def test_a_paced_channel_send_waits_before_it_takes_the_transmit_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wait is over before the scope window opens.
+
+    A scoped channel send holds the transmit lock for three commands, and the companion
+    has the scope of that channel for all that time. A cooldown inside the lock makes the
+    window seconds long, and each flood that the firmware sends in it goes out in the
+    wrong scope.
+    """
+    from meshterm.core.connection import MockDevice
+
+    _long_cooldown()
+    device = MockDevice()
+    await device.connect()
+    waits = _recorded_waits(monkeypatch, device)
+    transmit_gate.current().paced = True
+    transmit_gate.mark()
+
+    await device.send_channel_in_scope(0, "hello", None)
+
+    assert len(waits) == 1
+    assert waits[0][1] is False  # the lock was free while the send waited

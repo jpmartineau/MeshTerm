@@ -9,9 +9,15 @@ could go out a tenth of a second later, and no screen could tell why it made you
 This module is that missing clock. Each real transmission marks it (refer to the send
 methods in :mod:`meshterm.core.connection`, which are the only place that speaks to the
 radio). Code that is about to transmit can ask :func:`remaining` how long it must wait to
-transmit politely. The wait itself is the job of the UI. Refer to
+transmit politely. In the menu, the wait itself is the job of the UI. Refer to
 :func:`meshterm.ui.cooldown.wait_for_cooldown`, which changes a wait that is long enough
 to notice into a countdown that you can cancel.
+
+A session of :mod:`meshterm.api` has no UI to do that wait, and a program can ask for ten
+transmissions in one loop. There, the clock itself does the wait: the session sets
+:attr:`TransmitGate.paced`, and then :func:`turn`, which each send calls before it
+transmits, waits for the cooldown first. In the menu and on the command line,
+``paced`` is off and :func:`turn` only marks the clock, as :func:`mark` always did.
 
 There are two clocks, because two types of transmission cost the mesh very different
 amounts:
@@ -35,6 +41,7 @@ them changes each call between them, and gives no benefit.
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 
@@ -49,6 +56,12 @@ class TransmitGate:
         """Start an idle gate: nothing sent, and no wait."""
         self._last_sent: float | None = None
         self._last_flood_advert: float | None = None
+        #: Whether this process waits for the cooldown itself, in :func:`turn`, before each
+        #: transmission. It is off where a UI does the wait with a countdown that the user
+        #: can cancel (the menu), and where one run is one command (the command line). A
+        #: session of :mod:`meshterm.api` turns it on, because nothing else there stands
+        #: between a loop in a program and the air.
+        self.paced = False
 
     def mark(self, *, flood_advert: bool = False) -> None:
         """Store a transmission that finished at this moment.
@@ -100,7 +113,8 @@ class TransmitGate:
         """Forget both clocks, as if nothing was ever sent.
 
         This is for a new session and for tests. The user has no way to clear a cooldown,
-        because such a way makes the cooldown useless.
+        because such a way makes the cooldown useless. :attr:`paced` is not a clock, so it
+        stays as it is.
         """
         self._last_sent = None
         self._last_flood_advert = None
@@ -133,4 +147,43 @@ def remaining(*, flood_advert: bool = False) -> float:
     return _gate.remaining(flood_advert=flood_advert)
 
 
-__all__ = ["TransmitGate", "current", "mark", "remaining"]
+async def wait(*, flood_advert: bool = False) -> None:
+    """Wait for the cooldown to end, where this process paces its own transmissions.
+
+    Where :attr:`TransmitGate.paced` is off, the function returns at once. Something else
+    does the wait there, or one run transmits one time.
+
+    A send that holds the transmit lock for more than one command calls this function
+    before it takes the lock (refer to
+    :meth:`~meshterm.core.connection.Device.send_channel_in_scope`). A wait inside the lock
+    keeps the scope of a channel on the companion for seconds, and each flood that the
+    firmware sends in that time goes out in that scope.
+
+    Args:
+        flood_advert: Whether the planned transmission is a flood advert, which also waits
+            for its own longer clock.
+    """
+    if not _gate.paced:
+        return
+    delay = _gate.remaining(flood_advert=flood_advert)
+    if delay > 0:
+        await asyncio.sleep(delay)
+
+
+async def turn(*, flood_advert: bool = False) -> None:
+    """Take a turn to transmit: wait where the process paces itself, then mark the clock.
+
+    Each send method of a device calls this function as its first step. In the menu and on
+    the command line, it is the same as :func:`mark`: it does not wait, and it does not
+    give the event loop to another task. In a session of :mod:`meshterm.api`, it first
+    waits for the cooldown (refer to :func:`wait`). Thus a program that asks for a second
+    transmission too soon gets it after the cooldown, and never a burst.
+
+    Args:
+        flood_advert: Whether the transmission is a flood advert.
+    """
+    await wait(flood_advert=flood_advert)
+    _gate.mark(flood_advert=flood_advert)
+
+
+__all__ = ["TransmitGate", "current", "mark", "remaining", "turn", "wait"]

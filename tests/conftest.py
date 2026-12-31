@@ -178,12 +178,18 @@ def _reset_transmit_gate() -> Iterator[None]:
     This is correct for a session and wrong for a suite. If a test sent anything, it would
     leave a cooldown that is still active for the next test. Then the flow of the next test
     would stop on a countdown that nobody wrote in the script.
+
+    The clock also has a mode, ``paced``, which a session of :mod:`meshterm.api` turns on.
+    A test that fails inside a session can leave it on, and then each send of the next
+    tests waits for a real cooldown. Thus the fixture turns it off at both ends.
     """
     from meshterm.core.transmit_gate import current as transmit_clock
 
     transmit_clock().reset()
+    transmit_clock().paced = False
     yield
     transmit_clock().reset()
+    transmit_clock().paced = False
 
 
 @pytest.fixture(autouse=True)
