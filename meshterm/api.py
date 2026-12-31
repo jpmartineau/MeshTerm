@@ -33,6 +33,8 @@ the same process. It adds no command of its own, and it has no second vocabulary
   to the command line describes each document, and that description is true here.
 * A command that fails raises one of four errors. They match the exit statuses 1 to 4 of
   the command line (refer to :mod:`meshterm.core.exitcodes`).
+* :meth:`Session.packets` and :meth:`Session.messages` give what the device hears, one
+  record at a time. A record is one line of the stream that ``--json`` prints.
 
 **This module is the whole interface.** Each other module of the package is private. A
 release can change a private module without a notice, so import nothing but the names in
@@ -42,7 +44,7 @@ release can change a private module without a notice, so import nothing but the 
 released. It can change in a release that the changelog names. When that stops, the
 changelog says so.
 
-A session is different from a run of the command line in four ways:
+A session is different from a run of the command line in five ways:
 
 * It prints nothing. The stdout and the stderr of the process belong to the program. What
   a command says while it runs comes back in :attr:`Answer.notes`.
@@ -55,6 +57,9 @@ A session is different from a run of the command line in four ways:
   other node in range waits for. In the menu, a countdown makes the user wait between two
   transmissions. A session has no user to show a countdown to, so it does the wait itself
   and then sends. Thus a loop of commands cannot become a burst.
+* It watches the connection. A run of the command line is over in a moment. A session
+  stays open for hours, and a cable that somebody disconnects fails no command. Thus the
+  session asks the connection if it is alive, and reports :class:`LinkLost` when it is not.
 """
 
 from __future__ import annotations
@@ -65,6 +70,8 @@ import functools
 import io
 import logging
 import os
+from collections import deque
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,13 +85,17 @@ from .core import exitcodes, transmit_gate
 from .core.config import Settings
 from .core.connection import DeviceCommandError, is_connection_lost
 from .core.device_config import DeviceConfigError
+from .core.events import EventKind, MeshEvent
 from .core.instancelock import InstanceBusy, hold_instance_lock
 from .core.preferences import PREFERENCES_FILENAME, PreferenceError, Preferences
 from .core.preferences import current as current_preferences
 from .core.preferences import install as install_preferences
 from .core.selection import ConflictingRadios, DeviceSelectionError, RadioChoice, UnknownProfile
 from .persistence.logging import get_logger
+from .services import link_watch
 from .tools.base import Tool
+from .tools.chat import live_messages, message_record
+from .tools.monitor import live_packets, packet_record
 from .ui import renderers, script
 from .ui.renderers import OutputFormat
 from .ui.surface import PromptRefused, QuietUi, plain_text
@@ -165,12 +176,15 @@ class DeviceError(Error):
 
 
 class LinkLost(DeviceError):
-    """The connection to the device dropped while a command ran.
+    """The connection to the device dropped.
 
-    The device was disconnected, lost its power, or went out of range. The session lets
-    go of the dead connection, so the next :meth:`Session.run` opens a new one. The command
-    that was running did not finish. This error does not tell you how much of it reached
-    the mesh.
+    The device was disconnected, lost its power, went out of range, or restarted. A
+    command that was running did not finish, and this error does not tell you how much of
+    it reached the mesh. A stream that was open is over.
+
+    The session lets go of the dead connection. :meth:`Session.reconnect` waits for the
+    device and opens a new connection. Without it, the next :meth:`Session.run` tries one
+    time to open one.
     """
 
 
@@ -241,6 +255,72 @@ class _Nowhere(io.TextIOBase):
         return len(text)
 
 
+#: How many records a stream keeps for a program that did not read them yet. A mesh does
+#: not wait for the program that listens to it, and a list with no limit fills the memory
+#: of a program that stopped its loop and kept its stream. At a packet each second, this
+#: limit is almost three hours.
+_STREAM_BACKLOG = 10_000
+
+
+class _Heard:
+    """The records of one stream that the program did not read yet, oldest first.
+
+    A record arrives when the device hears something, and the program reads it when its
+    loop comes back. The two do not occur at the same rate, so the records wait here. When
+    more than :data:`_STREAM_BACKLOG` wait, the oldest one is dropped. Nothing is lost from
+    the database, because the session stores what it hears before a stream gets it.
+    """
+
+    def __init__(self) -> None:
+        """Make an empty list that is open."""
+        self._records: deque[dict[str, Any]] = deque(maxlen=_STREAM_BACKLOG)
+        self._changed = asyncio.Event()
+        self._over = False
+        self._lost = False
+        self.dropped = 0
+
+    def add(self, record: dict[str, Any]) -> None:
+        """Keep one record, and drop the oldest one if the list is full."""
+        if len(self._records) == self._records.maxlen:
+            self.dropped += 1
+            if self.dropped == 1:
+                get_logger().warning(
+                    "a stream holds %d records that nobody read; it drops the oldest ones",
+                    _STREAM_BACKLOG,
+                )
+        self._records.append(record)
+        self._changed.set()
+
+    def end(self, *, lost: bool = False) -> None:
+        """Say that no record comes after the ones that wait.
+
+        Args:
+            lost: Whether the cause is a connection that dropped. Then the stream raises
+                :class:`LinkLost` after its last record. In the other case, it only stops.
+        """
+        if not self._over:
+            self._over, self._lost = True, lost
+            self._changed.set()
+
+    async def next(self) -> dict[str, Any] | None:
+        """Wait for the oldest record, and return it.
+
+        Returns:
+            The record. ``None`` when the stream ended and no record waits.
+
+        Raises:
+            LinkLost: If the connection dropped and no record waits.
+        """
+        while not self._records:
+            if self._over:
+                if self._lost:
+                    raise LinkLost(_LINK_LOST)
+                return None
+            self._changed.clear()
+            await self._changed.wait()
+        return self._records.popleft()
+
+
 #: The session that is open in this process, if there is one. Refer to :class:`Session` for
 #: the reason why there can be only one.
 _open_session: Session | None = None
@@ -267,9 +347,19 @@ class Session:
     **One command at a time.** A device has one command channel. Calls to :meth:`run` from
     two tasks do not fail: the second call waits for the first to end.
 
-    **Nothing runs between two commands.** A session starts no background service. It does
-    not record the packets that the device hears while no command runs, and it does not
-    deliver the queued messages of the courier. Those are the work of the menu.
+    **It listens only when you ask.** A session that only runs commands hears nothing
+    between them. The first call to :meth:`packets` or :meth:`messages` makes the session
+    listen. From then until it closes, it stores each packet and each message that the
+    device hears in the database, as the menu does. It must: a device gives a waiting
+    message one time only, so a message that a session took and did not store would be
+    lost for the menu too.
+
+    **It does not do the other work of the menu.** A session does not deliver the queued
+    messages of the courier, and it sends no scheduled advert.
+
+    **It knows when the connection drops.** A session checks the connection every two
+    seconds. When the connection is gone, a command that is running and each open stream
+    raise :class:`LinkLost`. :meth:`reconnect` waits for the device to come back.
     """
 
     def __init__(
@@ -317,6 +407,16 @@ class Session:
         self._ui: QuietUi | None = None
         self._busy: asyncio.Lock | None = None
         self._closing = ExitStack()
+        # The watch on the connection (refer to _watch). ``_down`` is set from the moment
+        # the watch finds the link gone until the session let go of it.
+        self._watcher: asyncio.Future | None = None
+        self._down = asyncio.Event()
+        # Whether the device restarts because a command of this session told it to. Then
+        # the next reconnect gives the board time to go down before it tries.
+        self._restarting = False
+        # The open streams, and whether the session stores what the device hears.
+        self._streams: set[_Heard] = set()
+        self._listening = False
 
     async def __aenter__(self) -> Session:
         """Open the files, take the directory, and return the session.
@@ -343,6 +443,8 @@ class Session:
             raise
         self._closing = closing
         self._busy = asyncio.Lock()
+        self._down = asyncio.Event()
+        self._watcher = asyncio.ensure_future(self._watch(self._ctx))
         _open_session = self
         return self
 
@@ -350,7 +452,15 @@ class Session:
         """Close the connection and the files, and let go of the directory."""
         global _open_session
         ctx, self._ctx = self._ctx, None
+        watcher, self._watcher = self._watcher, None
         try:
+            if watcher is not None:
+                await link_watch.cancel_and_wait(watcher)
+            # A stream that another task still reads stops here. If it did not, that task
+            # would wait for a record from a session that hears nothing more.
+            for heard in tuple(self._streams):
+                heard.end()
+            self._listening = False
             if ctx is not None:
                 await ctx.aclose()
         finally:
@@ -456,65 +566,431 @@ class Session:
                 :class:`DeviceError`.
             Failure: If the command could not do its work and a retry does not help.
         """
-        if self._busy is None:
-            raise RuntimeError("the session is not open; use it in an 'async with' block")
-        async with self._busy:
-            ctx, ui = self._ctx, self._ui
-            if ctx is None or ui is None:
-                raise RuntimeError("the session is closed")
+        async with self._turn() as ctx:
+            ui = self._ui
+            assert ui is not None
             tool, params = _parse(words, options)
             ui.take()
             try:
-                result = await tool.execute(ctx, params)
-            except DeviceSelectionError as exc:
-                raise NoDevice(str(exc)) from exc
-            except DeviceCommandError as exc:
-                if is_connection_lost(exc):
-                    # A send method reports a failed command in its own words, also when the
-                    # cause under it is a link that dropped. For one run of the command line
-                    # the difference does not matter. A session must know it, because it
-                    # keeps the connection for the next command.
-                    await ctx.release_link()
-                    raise LinkLost(_LINK_LOST) from exc
-                raise DeviceError(str(exc)) from exc
-            except (DeviceConfigError, PreferenceError) as exc:
-                raise Failure(str(exc)) from exc
-            except PromptRefused as exc:
-                raise UsageError(str(exc)) from exc
-            except _parser_error() as exc:
-                # A tool refused one of its own arguments, in the words of the parser (a
-                # ``--to`` that names no contact, a path that is malformed).
-                raise UsageError(exc.format_message()) from exc
-            except typer.Exit as exc:
-                status = exc.exit_code
-                if status not in (exitcodes.OK, exitcodes.NO_RESULT):
-                    raise _ERRORS.get(status, Failure)(
-                        f"{tool.name} stopped with status {status}"
-                    ) from exc
-                return Answer(exit_code=status, notes=tuple(ui.take()))
-            except typer.Abort as exc:
-                raise Failure(f"{tool.name} stopped before it finished") from exc
-            except Exception as exc:
-                if not is_connection_lost(exc):
-                    raise
-                # The device object is dead. If the session kept it, each later command
-                # would talk to a connection that is not there. Without it, the next command
-                # opens a new connection, in the same way as the first command did.
-                await ctx.release_link()
+                return await self._answer(ctx, ui, tool, params)
+            finally:
+                if ctx.take_reboot():
+                    # The command told the device to restart, and the device does it now.
+                    # The connection is as good as gone, so the session lets go of it
+                    # before a later command talks to a board that is going down. The
+                    # command itself did its work, and its answer goes back as usual.
+                    self._restarting = True
+                    await self._let_go()
+                await self._keep_listening(ctx)
+
+    async def _answer(self, ctx: AppContext, ui: QuietUi, tool: Tool, params: dict) -> Answer:
+        """Run one parsed command, and state its result in the terms of a session.
+
+        Args:
+            ctx: The context of the session.
+            ui: The backend that keeps what the tool says.
+            tool: The tool to run.
+            params: Its parameters.
+
+        Returns:
+            The answer of the command.
+
+        Raises:
+            Error: The subclass that matches how the command failed.
+        """
+        try:
+            result = await self._watched(tool.execute(ctx, params))
+        except Error:
+            raise
+        except DeviceSelectionError as exc:
+            raise NoDevice(str(exc)) from exc
+        except DeviceCommandError as exc:
+            if is_connection_lost(exc):
+                # A send method reports a failed command in its own words, also when the
+                # cause under it is a link that dropped. For one run of the command line
+                # the difference does not matter. A session must know it, because it
+                # keeps the connection for the next command.
+                await self._let_go()
                 raise LinkLost(_LINK_LOST) from exc
-            answer = Answer(
-                data=renderers.as_data(result.report),
-                exit_code=result.exit_code,
-                message=plain_text(result.message) if result.message else None,
-                notes=tuple(ui.take()),
+            raise DeviceError(str(exc)) from exc
+        except (DeviceConfigError, PreferenceError) as exc:
+            raise Failure(str(exc)) from exc
+        except PromptRefused as exc:
+            raise UsageError(str(exc)) from exc
+        except _parser_error() as exc:
+            # A tool refused one of its own arguments, in the words of the parser (a
+            # ``--to`` that names no contact, a path that is malformed).
+            raise UsageError(exc.format_message()) from exc
+        except typer.Exit as exc:
+            status = exc.exit_code
+            if status not in (exitcodes.OK, exitcodes.NO_RESULT):
+                raise _ERRORS.get(status, Failure)(
+                    f"{tool.name} stopped with status {status}"
+                ) from exc
+            return Answer(exit_code=status, notes=tuple(ui.take()))
+        except typer.Abort as exc:
+            raise Failure(f"{tool.name} stopped before it finished") from exc
+        except Exception as exc:
+            if not is_connection_lost(exc):
+                raise
+            # The device object is dead. If the session kept it, each later command would
+            # talk to a connection that is not there. Without it, the next command opens a
+            # new connection, in the same way as the first command did.
+            await self._let_go()
+            raise LinkLost(_LINK_LOST) from exc
+        answer = Answer(
+            data=renderers.as_data(result.report),
+            exit_code=result.exit_code,
+            message=plain_text(result.message) if result.message else None,
+            notes=tuple(ui.take()),
+        )
+        if answer.exit_code not in (exitcodes.OK, exitcodes.NO_RESULT):
+            # A tool raises its failures. The exception is a tool that also has a document
+            # to give, which states the failure in its result.
+            raise _ERRORS.get(answer.exit_code, Failure)(
+                answer.message or f"{tool.name} failed", answer=answer
             )
-            if answer.exit_code not in (exitcodes.OK, exitcodes.NO_RESULT):
-                # A tool raises its failures. The exception is a tool that also has a
-                # document to give, which states the failure in its result.
-                raise _ERRORS.get(answer.exit_code, Failure)(
-                    answer.message or f"{tool.name} failed", answer=answer
-                )
-            return answer
+        return answer
+
+    async def packets(self) -> AsyncIterator[dict[str, Any]]:
+        """Give each packet that the device hears, when the device hears it.
+
+        Use it in an ``async for`` loop. The loop waits for the next packet, and it has
+        no end of its own::
+
+            async for packet in mesh.packets():
+                print(packet["node"]["name"], packet["snr_db"])
+
+        Each record is one line of ``meshterm monitor --json``, as Python values. The
+        guide to the command line describes its fields.
+
+        The stream transmits nothing. It starts at the packets that arrive after the loop
+        starts, and it gives nothing from the history. The first stream of a session makes
+        the session listen (refer to :class:`Session`).
+
+        Yields:
+            One record for each packet.
+
+        Raises:
+            NoDevice: If MeshTerm found no device to connect to.
+            LinkLost: If the connection dropped. The stream is over.
+        """
+        ctx = self._open_context()
+        listing = live_packets()
+
+        def record(event: MeshEvent) -> dict[str, Any] | None:
+            packet = event.observation
+            if packet is None:
+                return None
+            return renderers.record_as_data(listing, packet_record(ctx, packet))
+
+        async for item in self._heard(ctx, EventKind.OBSERVATION, record):
+            yield item
+
+    async def messages(self) -> AsyncIterator[dict[str, Any]]:
+        """Give each message that the device receives, when it arrives.
+
+        Use it in an ``async for`` loop. The loop waits for the next message, and it has
+        no end of its own::
+
+            async for message in mesh.messages():
+                if message["channel"] and message["text"].endswith("ping"):
+                    await mesh.run("chat", "send", "pong", channel=message["channel"]["slot"])
+
+        Each record has the shape of one line of the live message stream of the command
+        line: ``received_at``, ``node`` (the sender of a direct message or the room of a
+        post, ``None`` for a channel message), ``channel`` (``None`` unless it is a
+        channel message), ``author`` (the writer of a room post), ``snr_db``, ``text``,
+        ``direction`` (always ``"in"``), and ``acked`` (always ``None``).
+
+        A record says only what the message carries. A sender is a key prefix in
+        ``node["hash"]``, and a channel is its slot. In a channel message, the name of the
+        sender is the start of ``text`` (``Alice: hello``), because that is how MeshCore
+        sends it.
+
+        The stream gives the messages that arrive after the loop starts. If it is the
+        first stream of the session, it also gives the messages that the device kept
+        while nothing was connected to it. Each message is stored, so
+        ``run("chat", "history", ...)`` has it too.
+
+        Yields:
+            One record for each message.
+
+        Raises:
+            NoDevice: If MeshTerm found no device to connect to.
+            LinkLost: If the connection dropped. The stream is over.
+        """
+        ctx = self._open_context()
+        listing = live_messages()
+
+        def record(event: MeshEvent) -> dict[str, Any] | None:
+            message = event.message
+            if message is None:
+                return None
+            return renderers.record_as_data(listing, message_record(message))
+
+        async for item in self._heard(ctx, EventKind.MESSAGE, record):
+            yield item
+
+    async def reconnect(self, *, timeout: float | None = None) -> None:
+        """Wait for the device to be there again, and open a new connection to it.
+
+        Call it after :class:`LinkLost`. It waits for as long as the device is away: for a
+        serial port to be back in the list of the system, or for a Bluetooth device to
+        advertise again. Then it connects, and it tries again while the device refuses,
+        because a board that just started can refuse one time.
+
+        If the session was listening, it listens again. A stream that raised
+        :class:`LinkLost` stays over, so start a new loop.
+
+        On a connection that is alive, this method closes it and opens a new one. The open
+        streams continue.
+
+        Args:
+            timeout: How many seconds to wait for the device. ``None`` waits with no
+                limit, which is right for a program that has nothing to do without its
+                device.
+
+        Raises:
+            NoDevice: If the device did not come back in ``timeout`` seconds.
+        """
+        async with self._turn() as ctx:
+            settle = link_watch.REBOOT_SETTLE_S if self._restarting else 0.0
+            self._restarting = False
+            reasons: list[str] = []
+
+            def refused(exc: Exception) -> None:
+                # One line in the log for each reason, not one line for each try.
+                reason = str(exc)
+                if reasons[-1:] != [reason]:
+                    reasons.append(reason)
+                    ctx.log.warning("reconnect failed: %s", reason)
+
+            waiting = link_watch.reconnect_when_present(ctx, settle_s=settle, refused=refused)
+            try:
+                await asyncio.wait_for(waiting, timeout)
+            except BaseException as exc:
+                # A wait that stops in the middle of a try can leave a connection that is
+                # half open. The context would then give it to the next command as if it
+                # worked.
+                await ctx.release_link()
+                if not isinstance(exc, asyncio.TimeoutError):
+                    raise
+                why = f": {reasons[-1]}" if reasons else ""
+                raise NoDevice(f"the device did not come back in {timeout:g} s{why}") from None
+            self._down.clear()
+            if self._listening:
+                await self._start_to_listen(ctx)
+
+    # -- the turn of one caller -----------------------------------------------------------
+
+    def _open_context(self) -> AppContext:
+        """Return the context of the session, or say why there is none."""
+        if self._busy is None:
+            raise RuntimeError("the session is not open; use it in an 'async with' block")
+        if self._ctx is None:
+            raise RuntimeError("the session is closed")
+        return self._ctx
+
+    def _turn(self) -> _Turn:
+        """Take the command channel of the device for one caller at a time."""
+        self._open_context()
+        assert self._busy is not None
+        return _Turn(self, self._busy)
+
+    # -- the connection -------------------------------------------------------------------
+
+    async def _watch(self, ctx: AppContext) -> None:
+        """Find a connection that dropped, for as long as the session is open.
+
+        A command that fails on a dead link reports it (refer to :meth:`_answer`). But a
+        session can wait for a message for hours and send nothing. And after a serial
+        cable is disconnected, the ``meshcore`` client gives cached data and raises no
+        error. Thus this task asks the link itself, every few seconds (refer to
+        :mod:`meshterm.services.link_watch`).
+
+        When the link is gone, the task sets ``_down``. A command that runs sees it at
+        once, stops, and lets go of the link (:meth:`_watched`). With no command, this
+        task takes the turn and does it.
+
+        Args:
+            ctx: The context of the session.
+        """
+        assert self._busy is not None
+        while True:
+            await link_watch.poll_for_disconnect(ctx)
+            self._down.set()
+            try:
+                async with self._busy:
+                    if self._down.is_set():
+                        await self._let_go()
+            except Exception as exc:  # noqa: BLE001 - the watch must live as long as the session
+                ctx.log.warning("session: could not let go of the lost link: %s", exc)
+
+    async def _watched(self, work: Coroutine[Any, Any, Any]) -> Any:
+        """Run the work of one command, and stop it if the connection drops under it.
+
+        Without this, a command on a dead link runs to its own timeout, and then reports
+        a node that did not answer. That is a different fault, and a program that reads
+        it tries the command again on a link that is not there.
+
+        Args:
+            work: The coroutine of the command.
+
+        Returns:
+            What the work returned.
+
+        Raises:
+            LinkLost: If the watch found the link gone before the work ended.
+        """
+        task = asyncio.ensure_future(work)
+        down = asyncio.ensure_future(self._down.wait())
+        try:
+            await asyncio.wait({task, down}, return_when=asyncio.FIRST_COMPLETED)
+        except BaseException:
+            # The caller cancelled the command. The work is a task of its own, so the
+            # cancellation does not reach it unless this method sends it on.
+            await link_watch.cancel_and_wait(task)
+            raise
+        finally:
+            await link_watch.cancel_and_wait(down)
+        if task.done():
+            return task.result()
+        await link_watch.cancel_and_wait(task)
+        await self._let_go()
+        raise LinkLost(_LINK_LOST)
+
+    async def _let_go(self) -> None:
+        """Let go of a connection that is dead, and end each open stream.
+
+        The context closes what is left of the link and stops the services on it. It
+        keeps a note of what was running, so that :meth:`reconnect` starts it again. Each
+        open stream gives the records that it holds, and then raises :class:`LinkLost`.
+        """
+        try:
+            if self._ctx is not None:
+                await self._ctx.release_link()
+        finally:
+            for heard in tuple(self._streams):
+                heard.end(lost=True)
+            self._down.clear()
+
+    # -- the streams ----------------------------------------------------------------------
+
+    async def _heard(
+        self,
+        ctx: AppContext,
+        kind: EventKind,
+        record: Callable[[MeshEvent], dict[str, Any] | None],
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Give the records of one kind of event, from now until the stream ends.
+
+        Args:
+            ctx: The context of the session.
+            kind: The kind of event to take from the event hub.
+            record: Makes the record of one event, or ``None`` for an event to leave out.
+
+        Yields:
+            Each record, in the order of arrival.
+        """
+        heard = _Heard()
+
+        def keep(event: MeshEvent) -> None:
+            item = record(event)
+            if item is not None:
+                heard.add(item)
+
+        # The stream takes its place on the hub before the session starts to listen. Thus
+        # it gets the first thing that the device gives, which can arrive in the same
+        # moment as the start.
+        stop = ctx.events.subscribe(keep, kind)
+        self._streams.add(heard)
+        try:
+            async with self._turn():
+                await self._start_to_listen(ctx)
+            while (item := await heard.next()) is not None:
+                yield item
+        finally:
+            stop()
+            self._streams.discard(heard)
+
+    async def _start_to_listen(self, ctx: AppContext) -> None:
+        """Store what the device hears, from now until the session closes.
+
+        The two services are those of the menu. The monitor service stores each packet,
+        and the chat service stores each message. Both start, whichever stream asked:
+        when the event hub runs, it takes the waiting messages from the device, and a
+        message that nothing stores is gone.
+
+        The caller holds the turn, because the start reads the channels from the device.
+
+        Raises:
+            NoDevice: If MeshTerm found no device to connect to.
+            LinkLost: If the connection dropped during the start.
+            DeviceError: If the device cannot give its events.
+        """
+        try:
+            # The monitor service first. It takes its place on the hub and touches no
+            # device, so it is there when the hub starts and the first packets arrive.
+            await ctx.monitor.start()
+            await ctx.chat.start()
+        except Exception as exc:
+            if not self._listening:
+                await ctx.monitor.stop()
+            if isinstance(exc, DeviceSelectionError):
+                raise NoDevice(str(exc)) from exc
+            if is_connection_lost(exc):
+                await self._let_go()
+                raise LinkLost(_LINK_LOST) from exc
+            if isinstance(exc, DeviceCommandError):
+                raise DeviceError(str(exc)) from exc
+            raise
+        self._listening = True
+
+    async def _keep_listening(self, ctx: AppContext) -> None:
+        """Start the storage again after a command that stopped it.
+
+        ``monitor`` closes its capture when its window ends, and that stops the monitor
+        service of the whole session. A command that opened a new connection after a
+        drop finds the two services stopped. In both cases, a session that listens must
+        continue to listen. A failure here goes to the log, because the command that
+        just ran has an answer of its own to give.
+        """
+        if not (self._listening and ctx.is_connected):
+            return
+        try:
+            await ctx.monitor.start()
+            await ctx.chat.start()
+        except Exception as exc:  # noqa: BLE001 - never replace the result of the command
+            ctx.log.warning("session: could not continue to listen: %s", exc)
+
+
+class _Turn:
+    """The turn of one caller on the command channel of the device.
+
+    A device answers one command at a time. Each thing that a session does with its
+    device takes the turn first: a command, the start of a stream, a reconnect, and the
+    watch when it lets go of a dead link. The turn gives the context, and it refuses a
+    session that closed while the caller waited.
+    """
+
+    def __init__(self, session: Session, lock: asyncio.Lock) -> None:
+        """Keep the session and its lock."""
+        self._session = session
+        self._lock = lock
+
+    async def __aenter__(self) -> AppContext:
+        """Wait for the turn, and return the context of the session."""
+        await self._lock.acquire()
+        ctx = self._session._ctx
+        if ctx is None:
+            self._lock.release()
+            raise RuntimeError("the session is closed")
+        return ctx
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        """Give the turn to the next caller."""
+        self._lock.release()
 
 
 def _keep_the_log_off_the_terminal() -> None:

@@ -10,12 +10,16 @@ Each command runs two times against the simulator, each time in a directory of i
 one time as ``meshterm --mock --json <command>``, and one time through
 :meth:`meshterm.api.Session.run`. A command that needs arguments fails with a usage error
 on both faces, and that is also a result to compare.
+
+A stream is held in the same way: a record of :meth:`meshterm.api.Session.packets` against
+a line of ``meshterm monitor --json``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any
 
@@ -111,3 +115,32 @@ def test_the_sweep_runs_commands_that_answer_and_commands_that_refuse() -> None:
     swept = set(_session_commands())
     for answers in (("contacts",), ("info",), ("config",), ("chat", "list"), ("about",)):
         assert answers in swept, " ".join(answers)
+
+
+async def _first_packet(home: Path) -> dict[str, Any]:
+    """Open a session of its own, and return the first record of its packet stream."""
+    async with api.Session(mock=True, home=home) as mesh:
+        async with aclosing(mesh.packets()) as packets:
+            return await asyncio.wait_for(anext(packets), timeout=5.0)
+
+
+def test_the_packet_stream_of_a_session_is_the_stream_of_the_json_face(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record of ``Session.packets`` has the shape of a line of ``monitor --json``.
+
+    The guide to the command line describes the record of a packet one time. The guide to
+    the Python interface points there, and this test is what lets it. The simulator starts
+    each capture with the same node, so the two first records have the same fields filled.
+    """
+    from meshterm.cli import app
+
+    monkeypatch.setenv("MESHTERM_HOME", str(tmp_path / "command-line"))
+    printed = CliRunner().invoke(app, ["--mock", "--json", "monitor", "--seconds", "1"])
+    assert printed.exit_code == exitcodes.OK
+    line = json.loads(printed.stdout.splitlines()[0])
+
+    record = asyncio.run(_first_packet(tmp_path / "session"))
+
+    assert _shape(record) == _shape(line)
+    assert record["node"]["key"] == line["node"]["key"]

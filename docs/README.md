@@ -32,7 +32,7 @@ how to start a first session. This folder has the other documents, in five parts
 
 | Read | For |
 | --- | --- |
-| **[The Python interface](api/README.md)** | The guide to `meshterm.api`: one session that runs the commands of the command line and keeps the connection open, what it answers, the four errors, and what the first version does not do. |
+| **[The Python interface](api/README.md)** | The guide to `meshterm.api`: one session that runs the commands of the command line and keeps the connection open, what it answers, the four errors, how it listens for messages and packets, what it does when the connection drops, and what the first version does not do. |
 
 ## Running it on a handheld
 

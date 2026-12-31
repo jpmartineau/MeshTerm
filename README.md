@@ -365,6 +365,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+A session can also listen. `async for message in mesh.messages()` gives each message when
+it arrives, and the session tells the program when the device is gone.
+
 **[The Python interface](docs/api/README.md)** is the guide. The interface is new, and it
 can still change.
 

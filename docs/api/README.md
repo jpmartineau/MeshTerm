@@ -23,6 +23,9 @@ The answer is the document that `--json` prints, as Python lists and dictionarie
 [The manual of the command line](../cli/README.md) describes each command and each
 document, and what it says is true here.
 
+A session can also [listen](#listening). It gives your program each message and each
+packet when it arrives, and it tells your program when the connection to the device drops.
+
 > **The interface is provisional.** It is new, and it can change in a later release. The
 > changelog will name each change. The command line and its `--json` documents keep the
 > promise that they made at version 1.0.0.
@@ -34,6 +37,8 @@ document, and what it says is true here.
 - [Running a command](#running-a-command)
 - [The answer](#the-answer)
 - [When a command fails](#when-a-command-fails)
+- [Listening](#listening)
+- [When the connection drops](#when-the-connection-drops)
 - [What a session does in your program](#what-a-session-does-in-your-program)
 - [Transmitting](#transmitting)
 - [What the first version does not do](#what-the-first-version-does-not-do)
@@ -235,9 +240,9 @@ A command that fails raises an error. There are four, and each one answers the q
 | `DeviceError` | `4` | MeshTerm reached the device, and the operation failed: a command that the device refused, or an answer that did not come in time. | Yes. |
 | `Failure` | `1` | The command could not do its work: a setting or a preference that does not exist, a file that cannot be read, a directory that another MeshTerm holds. | No. Change what you asked for. |
 
-`LinkLost` is a `DeviceError` for one case: the connection to the device dropped while a
-command ran. The session lets go of the dead connection, and the next command opens a new
-one. The command that was running did not finish.
+`LinkLost` is a `DeviceError` for one case: the connection to the device dropped. The
+command that was running did not finish.
+[When the connection drops](#when-the-connection-drops) tells what to do next.
 
 All of them are an `Error`, and each has the `exit_code` of the same failure on the
 command line.
@@ -274,6 +279,159 @@ A few commands fail and still have a document. An example is a sweep that could 
 none of the contacts that it selected. For these, the error has the answer in its
 `answer` attribute. In each other case that attribute is `None`.
 
+## Listening
+
+A session can give your program what the device hears, at the moment that the device hears
+it. There are two streams, and you read each one with an `async for` loop:
+
+```python
+async with Session() as mesh:
+    async for message in mesh.messages():
+        print(message["received_at"], message["text"])
+```
+
+The loop waits for the next message. It has no end of its own. Leave it with `break`, or
+stop the task that runs it.
+
+| Stream | What it gives |
+| --- | --- |
+| `mesh.messages()` | Each message that the device receives: a direct message, a channel message, and a post of a room. |
+| `mesh.packets()` | Each packet that the device hears: an advert, a telemetry reading, and each packet of the packet log, if the firmware of the device has one. |
+
+A stream transmits nothing. It gives what arrives after the loop starts, and nothing from
+the history. For the history, run `chat history`.
+
+You can run a command inside the loop. The records that arrive in that time wait for the
+loop to come back.
+
+### A message
+
+```python
+{
+    "received_at": "2026-09-08T08:30:44Z",
+    "node": {"name": None, "key": None, "hash": "d4e5f6a7c8b9", "type": None, "place": None, "self": False},
+    "channel": None,
+    "author": None,
+    "snr_db": 3.9,
+    "text": "are you there?",
+    "direction": "in",
+    "acked": None,
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `received_at` | timestamp | When the device gave the message to MeshTerm. |
+| `node` | object \| null | The sender of a direct message, or the room that sent a post. It is the `node` shape, and only `hash` has a value: a key prefix of the sender. `null` for a channel message. |
+| `channel` | object \| null | The channel of a channel message. `slot` is the number of the channel on the device, and `name` is `#` and that number. `null` for each other message. |
+| `author` | object \| null | The writer of a post in a room, as a `node` shape with a key prefix in `hash`. `null` for each other message. |
+| `snr_db` | number \| null | The signal-to-noise ratio of the reception. |
+| `text` | string | The body of the message. A channel message starts with the name of its sender, as in `Alice: are you there?`, because MeshCore sends it that way. |
+| `direction` | string | Always `"in"`. |
+| `acked` | null | Always `null`. |
+
+A record says only what the message carries, so it has a key prefix and not a name. To
+answer a direct message, give the key prefix to `--to`. To find the name, look for the key
+prefix in the document of `contacts`.
+
+```python
+async for message in mesh.messages():
+    direct = message["node"] is not None and message["author"] is None
+    if direct and message["text"] == "ping":
+        await mesh.run("chat", "send", "pong", to=message["node"]["hash"])
+```
+
+### A packet
+
+A record of `mesh.packets()` is one line of `meshterm monitor --json`.
+[The manual of the command line](../cli/README.md#meshterm-monitor) describes each field.
+
+```python
+async for packet in mesh.packets():
+    print(packet["node"]["name"], packet["kind"], packet["snr_db"])
+```
+
+### A session that listens also stores
+
+**From the first stream until the session closes, MeshTerm stores each message and each
+packet in its database, as the menu does.** It must do this. A device keeps a message
+until a program takes it, and it gives the message one time only. If a session took a
+message and did not store it, the menu would never show it.
+
+Thus these things are true for a session that opened a stream:
+
+- `chat history` has each message that a stream gave.
+- A message that arrives after you leave the loop is stored and not lost. A later loop
+  does not give it. `chat history` does.
+- If `mesh.messages()` is the first stream of the session, it also gives the messages
+  that the device kept while nothing was connected to it. In each other case, those
+  messages are stored, and `chat history` has them.
+- Both types are stored, whichever stream you read.
+
+A session that only runs commands stores nothing of what the device hears, and it takes no
+message from the device.
+
+A stream keeps the records that your loop did not read yet, to a limit of 10,000. Past
+that limit, it drops the oldest record. The database still has it.
+
+## When the connection drops
+
+A cable comes out, a battery is empty, a Bluetooth device goes out of range. A session
+that stays open for days must know about it.
+
+**A session checks its connection every two seconds.** When the connection is gone, these
+things occur in a few seconds:
+
+- A command that is running stops, and `run` raises `LinkLost`.
+- Each stream gives the records that it holds, and then raises `LinkLost`.
+- The session lets go of the dead connection.
+
+**`await mesh.reconnect()` waits for the device and opens a new connection.** It waits for
+as long as the device is away. For a serial device, it waits for the port to come back.
+For a Bluetooth device, it listens for the device to advertise again. If the session was
+listening, it listens again. A stream that raised `LinkLost` stays over, so start a new
+loop.
+
+A program that must not stop looks like this:
+
+```python
+import asyncio
+
+from meshterm.api import LinkLost, Session
+
+
+async def main() -> None:
+    async with Session() as mesh:
+        while True:
+            try:
+                async for message in mesh.messages():
+                    print(message["text"])
+            except LinkLost:
+                print("the device is gone, waiting for it")
+                await mesh.reconnect()
+
+
+asyncio.run(main())
+```
+
+To put a limit on the wait, give `timeout` in seconds. When the time ends,
+`reconnect` raises `NoDevice`:
+
+```python
+await mesh.reconnect(timeout=60)
+```
+
+Two more facts:
+
+- **Without `reconnect`, the next `run` tries one time to open a new connection.** If the
+  device is still away, it raises `NoDevice`.
+- **A command that restarts the device** (`config reboot`) answers as usual. Then the
+  session lets go of the connection, and each open stream raises `LinkLost`. Call
+  `reconnect`, which waits for the board to start again.
+
+`LinkLost` does not tell you how much of the command that was running reached the mesh. A
+message that you sent may have gone out.
+
 ## What a session does in your program
 
 A library that changes the program around it is a bad guest. A session keeps to these
@@ -284,18 +442,23 @@ limits:
   `meshterm`. To see them, configure logging as you do for each other library, for example
   with `logging.basicConfig(level=logging.INFO)`. A session does not write the
   `meshterm.log` file of the menu.
-- **It does nothing between two commands.** It does not record what the device hears, it
-  does not send the queued messages of the courier, and it sets no clock. Those are the
-  work of the menu.
+- **It listens only when you ask.** A session that only runs commands hears nothing
+  between them. After the first stream, it stores what the device hears (refer to
+  [Listening](#a-session-that-listens-also-stores)).
+- **It plays no sound.** In the menu, a message that arrives plays a sound. A session
+  plays none.
+- **It does not do the other work of the menu.** It does not send the queued messages of
+  the courier, it sends no scheduled advert, and it sets no clock.
 - **It runs one command at a time.** A device has one command channel. If two tasks call
   `run` at the same moment, the second call waits for the first. Use a session from one
   event loop.
-- **It puts things back.** When the block ends, the connection is closed and the directory
-  is free again.
+- **It puts things back.** When the block ends, the connection is closed, each stream
+  ends, and the directory is free again.
 
-One thing grows. Each command adds a line to the history of runs in the database, as it
-does on the command line, and MeshTerm does not remove old lines. A program that runs a
-command each second adds 86,400 lines in a day.
+The database grows. Each command adds a line to the history of runs, as it does on the
+command line, and MeshTerm does not remove old lines. A program that runs a command each
+second adds 86,400 lines in a day. A session that listens also stores each packet and
+each message, as the menu does.
 
 ## Transmitting
 
@@ -315,14 +478,15 @@ mesh.
 
 ## What the first version does not do
 
-- **It does not listen.** A session cannot wait for a message or for a packet. `monitor`
-  with `seconds=` records what the device hears for that time into the database, and it
-  returns no document, because its records are a stream on the command line. Streams of
-  packets and of messages are planned.
-- **It does not watch the connection.** A session finds a lost connection only when a
-  command fails on it.
 - **It has no method for each command, and no typed result.** The documents are lists
   and dictionaries.
+- **It does not do the background work of the menu.** The courier delivers its queue only
+  while the menu runs. The same is true for the scheduled adverts and for the Watchtower.
+- **It does not tell you when a sent message is acknowledged later.** `chat send` waits
+  for the acknowledgement and reports it in `acked`. No stream gives an acknowledgement
+  that comes after that wait.
+- **`run("monitor", seconds=...)` returns no document.** On the command line, the records
+  of `monitor` are a stream. In a session, that stream is `mesh.packets()`.
 - **It has no synchronous form.** Use `asyncio.run`.
 
 ## What is stable
@@ -332,9 +496,11 @@ changelog:
 
 - The names that `meshterm.api` exports: `Session`, `Answer`, `Error`, `UsageError`,
   `NoDevice`, `DeviceError`, `LinkLost`, and `Failure`.
+- The methods of a session: `run`, `messages`, `packets`, and `reconnect`.
 - The rules of `run` on this page.
 - The link between each error and its exit status.
-- The documents, which are the documents of `--json`.
+- The documents, which are the documents of `--json`, and the record of a message on this
+  page.
 
 These things are not the interface:
 

@@ -22,9 +22,14 @@ version.
   connects one time, which is what a bot or a bridge needs. A command that fails raises
   one of four errors, which match the exit statuses 1 to 4. A session prints nothing and
   never asks a question. It also waits between two transmissions, as the menu does, so a
-  loop of commands cannot become a burst on the mesh. The interface is **provisional**: it
-  is new, it can change in a later release, and the promise of version 1.0.0 does not
-  cover it yet. It cannot wait for a message or for a packet yet.
+  loop of commands cannot become a burst on the mesh. A session can also listen:
+  `async for message in mesh.messages()` gives each message when it arrives, and
+  `mesh.packets()` gives each packet that the device hears. A session that listens stores
+  what it hears, as the menu does, so a message that a program took is not lost for the
+  menu. A session checks its connection. When the device is gone, the command that runs
+  and each stream raise `LinkLost`, and `await mesh.reconnect()` waits for the device to
+  come back. The interface is **provisional**: it is new, it can change in a later
+  release, and the promise of version 1.0.0 does not cover it yet.
   [The Python interface](docs/api/README.md) is the guide.
 - **Homebrew installs MeshTerm**, on a Mac with Apple silicon and on Linux:
   `brew install jpmartineau/meshterm/meshterm`. Homebrew installs Python and the libraries

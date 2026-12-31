@@ -795,11 +795,18 @@ the CLI's own subcommand (positional words are the command and its arguments, ke
 long options), so a new command, option or check is in the API the day it is in the CLI,
 and **nothing is ever added to `api.py` per command**. The answer is `renderers.as_data`,
 the `--json` document read back from its own text, never built a second time; a failure is
-one of four errors carrying exit statuses 1 to 4. A session prints nothing, asks nothing
-(`QuietUi`), holds the instance lock, and waits its turn to transmit
-(`transmit_gate.paced`). `tests/test_api_contract.py` runs every registered command on
-both and compares status and document. The rules are in the standard, under **The
-session**.
+one of four errors carrying exit statuses 1 to 4. A session prints nothing, asks nothing,
+plays nothing (`QuietUi`, whose `audible = False` the sound service asks), holds the
+instance lock, and waits its turn to transmit (`transmit_gate.paced`). Its two streams,
+`packets()` and `messages()`, are the CLI's two streams: one record builder each
+(`tools.monitor.packet_record`, `tools.chat.message_record`), read back through
+`renderers.record_as_data`. **A session that listens stores** (chat and monitor services
+both, from the first stream to the close), because the hub's message pump empties the
+companion's queue and a message nothing stored is gone for the menu too. The link watch
+is `services/link_watch.py`, shared with the menu and never copied: a drop is `LinkLost`
+from the running command and from every open stream, and `reconnect()` waits for the
+device. `tests/test_api_contract.py` runs every registered command on both and compares
+status and document. The rules are in the standard, under **The session**.
 
 ### Platforms
 

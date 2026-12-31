@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the Python interface: one session that runs the commands of the command line.
 
-A session promises four things to the program that uses it. It answers with the document
+A session promises six things to the program that uses it. It answers with the document
 of ``--json``. It checks a command with the code of the command line. It prints nothing
-and configures nothing in the process. It gives the process back as it found it. Each test
-here holds one of them, against the simulator, in a directory of its own.
+and configures nothing in the process. It gives the process back as it found it. It gives
+what the device hears, one record at a time, and it stores what it gives. It knows when the
+connection drops, and it says so. Each test here holds one of them, against the simulator,
+in a directory of its own.
 
 The sweep that compares a session with ``--json`` for each registered command is in
 :mod:`tests.test_api_contract`.
@@ -13,9 +15,12 @@ The sweep that compares a session with ``--json`` for each registered command is
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import subprocess
 import sys
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,10 +35,14 @@ from meshterm.core.connection import DeviceCommandError
 from meshterm.core.device_config import DeviceConfigError
 from meshterm.core.instancelock import hold_instance_lock
 from meshterm.core.selection import DeviceSelectionError
+from meshterm.services import link_watch
 from meshterm.tools.base import Tool, ToolResult
+from meshterm.tools.chat import live_messages
+from meshterm.tools.monitor import live_packets
 from meshterm.ui import fields
 from meshterm.ui.report import Listing
 from meshterm.ui.surface import PromptRefused
+from tests.conftest import wait_until
 
 
 @pytest.fixture()
@@ -62,6 +71,64 @@ class _Scripted(Tool):
 def _script(monkeypatch: pytest.MonkeyPatch, outcome: BaseException | ToolResult) -> None:
     """Make the next command of a session a tool with a known outcome."""
     monkeypatch.setattr(api, "_parse", lambda words, options: (_Scripted(outcome), {}))
+
+
+class _Acting(Tool):
+    """A tool whose work is a function of the test, which gets the context of the session."""
+
+    name = "acting"
+
+    def __init__(self, work: Any) -> None:
+        """Keep the function that :meth:`run` awaits."""
+        self.work = work
+
+    async def run(self, ctx: Any, params: dict[str, Any]) -> ToolResult:
+        """Do the work of the test, then answer with nothing."""
+        await self.work(ctx)
+        return ToolResult()
+
+
+def _act(monkeypatch: pytest.MonkeyPatch, work: Any) -> None:
+    """Make the next command of a session do the work that the test gives."""
+    monkeypatch.setattr(api, "_parse", lambda words, options: (_Acting(work), {}))
+
+
+@pytest.fixture()
+async def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN201 - a generator
+    """An open session whose watch asks the connection many times each second.
+
+    The watch reads its period each time it waits. The period changes before the session
+    opens, because the first wait starts when the session opens.
+    """
+    monkeypatch.setattr(link_watch, "LIVENESS_POLL_S", 0.01)
+    monkeypatch.setattr(link_watch, "LIVENESS_CONFIRM_S", 0.0)
+    async with Session(mock=True, home=tmp_path / "home") as session:
+        yield session
+
+
+async def _take(stream: AsyncIterator[dict[str, Any]], count: int = 1) -> list[dict[str, Any]]:
+    """Read the first records of a stream, and close it. A stream that gives none fails."""
+
+    async def read() -> list[dict[str, Any]]:
+        taken: list[dict[str, Any]] = []
+        async with aclosing(stream):
+            async for record in stream:
+                taken.append(record)
+                if len(taken) == count:
+                    break
+        return taken
+
+    return await asyncio.wait_for(read(), timeout=5.0)
+
+
+async def _unplug(session: Session) -> None:
+    """Make the open connection of a session answer that its link is gone."""
+    device = await session._ctx.device()
+
+    async def gone() -> bool:
+        return False
+
+    device.link_present = gone
 
 
 def _wrapped_loss() -> DeviceCommandError:
@@ -591,3 +658,296 @@ async def test_a_session_waits_its_turn_to_transmit(
 
     await mesh.run("trace", target="Alice")
     assert [round(delay) for delay in waits] == [round(mesh._ctx.preferences.trace_cooldown_s)]
+
+
+# -- the streams -----------------------------------------------------------------------
+
+
+def _json_keys(listing: Listing) -> list[str]:
+    """The keys of one record of a live listing on the JSON face, in their order."""
+    return [column.key for column in listing.columns if column.json is not None]
+
+
+async def test_a_packet_stream_gives_the_records_of_the_json_stream(mesh: Session) -> None:
+    """A record of :meth:`Session.packets` is one line of ``monitor --json``.
+
+    The keys and their order are those of the listing that the command streams. The values
+    are plain values that ``json`` can write again, with no object of MeshTerm in them.
+    """
+    first, second = await _take(mesh.packets(), 2)
+    assert list(first) == _json_keys(live_packets())
+    assert list(second) == list(first)
+    assert first["node"]["name"] == "Yagi-Repeater"
+    assert json.loads(json.dumps(first)) == first
+
+
+async def test_a_message_stream_gives_each_message_that_arrives(mesh: Session) -> None:
+    """A record of :meth:`Session.messages` has the shape of the live message stream."""
+    (message,) = await _take(mesh.messages())
+    assert list(message) == _json_keys(live_messages())
+    assert message["text"].startswith("hello from ")
+    assert message["direction"] == "in"
+    assert message["channel"] is None  # the simulator sends a direct message
+    assert message["node"]["hash"]
+    assert json.loads(json.dumps(message)) == message
+
+
+async def test_a_session_hears_nothing_until_a_stream_asks(mesh: Session) -> None:
+    """A program that only runs commands does not take the messages from the device."""
+    await mesh.run("info")
+    ctx = mesh._ctx
+    assert not ctx.events.active
+    assert not ctx.chat.active
+    assert not ctx.monitor.active
+
+
+async def test_a_session_that_listens_stores_what_it_gives(mesh: Session) -> None:
+    """The message that a stream gave is in the history, where the menu finds it.
+
+    A device gives a waiting message one time only. If a session took it and did not store
+    it, no later run of MeshTerm would show it.
+    """
+    (message,) = await _take(mesh.messages())
+    await mesh._ctx.chat._queue.join()  # the worker of the chat service files it
+    contacts = (await mesh.run("contacts")).data
+    sender = next(c for c in contacts if c["node"]["key"].startswith(message["node"]["hash"]))
+    history = (await mesh.run("chat", "history", to=sender["node"]["name"])).data
+    assert message["text"] in [row["text"] for row in history]
+
+
+async def test_a_packet_stream_also_makes_the_session_store_the_messages(mesh: Session) -> None:
+    """Each stream starts both kinds of storage, whichever kind it reads.
+
+    When the session listens, it takes the waiting messages from the device, also when the
+    program asked only for packets. Thus the message storage must run too.
+    """
+    await _take(mesh.packets())
+    assert mesh._ctx.monitor.active
+    assert mesh._ctx.chat.active
+
+
+async def test_a_command_does_not_stop_a_session_from_listening(
+    mesh: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``monitor`` stops the packet storage when its window ends. The session starts it again."""
+    await _take(mesh.packets())
+
+    async def stop_the_storage(ctx: Any) -> None:
+        await ctx.monitor.stop()
+
+    _act(monkeypatch, stop_the_storage)
+    await mesh.run("acting")
+    assert mesh._ctx.monitor.active
+
+
+async def test_two_streams_each_get_every_record(mesh: Session) -> None:
+    """A stream does not take a record away from another stream."""
+    first, second = await asyncio.gather(_take(mesh.packets(), 3), _take(mesh.packets(), 3))
+    assert [record["node"]["hash"] for record in first] == [r["node"]["hash"] for r in second]
+
+
+async def test_a_stream_ends_when_the_session_closes(tmp_path: Path) -> None:
+    """A task that reads a stream does not wait for a session that is gone."""
+    seen: list[dict[str, Any]] = []
+
+    async def read(session: Session) -> None:
+        async for record in session.messages():
+            seen.append(record)
+
+    async with Session(mock=True, home=tmp_path / "home") as session:
+        reader = asyncio.ensure_future(read(session))
+        await wait_until(lambda: seen)
+    await asyncio.wait_for(reader, timeout=5.0)  # it ended, and with no error
+
+
+async def test_a_stream_that_nobody_reads_drops_its_oldest_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A program that keeps a stream and stops its loop does not fill its own memory."""
+    monkeypatch.setattr(api, "_STREAM_BACKLOG", 3)
+    heard = api._Heard()
+    for number in range(5):
+        heard.add({"n": number})
+    assert heard.dropped == 2
+    assert [(await heard.next())["n"] for _ in range(3)] == [2, 3, 4]
+    heard.end()
+    assert await heard.next() is None
+
+
+async def test_a_session_that_listens_plays_no_sound(
+    mesh: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chat service plays a sound for a message. In a program, it must play none.
+
+    The second half is the control. The same message plays where a person is there to hear
+    it. Thus the silence of the first half is the work of the backend of the session, and
+    not of a rule that turns the sound off for this message.
+    """
+    from meshterm.core.events import MeshEvent
+    from meshterm.core.models import Message
+    from meshterm.services import sound
+
+    played: list[object] = []
+    monkeypatch.setattr(sound.Player, "play", lambda self, path: played.append(path) or True)
+    await _take(mesh.packets())  # the session listens from here
+    ctx = mesh._ctx
+
+    async def arrive(text: str) -> None:
+        # A direct message from Alice, a contact that the user can write to.
+        ctx.events.publish(MeshEvent.message_event(Message(text=text, sender="d4e5f6a7")))
+        await ctx.chat._queue.join()
+
+    await arrive("one")
+    assert not ctx.sound.available
+    assert played == []
+
+    monkeypatch.setattr(ctx.ui, "audible", True)
+    await arrive("two")
+    assert len(played) == 1
+
+
+# -- the connection --------------------------------------------------------------------
+
+
+async def test_a_stream_raises_link_lost_when_the_connection_drops(watched: Session) -> None:
+    """A program that only waits for a message learns that it waits on a dead link.
+
+    No command fails, because none runs. The watch of the session finds the drop.
+    """
+    stream = watched.messages()
+    async with aclosing(stream):
+        await asyncio.wait_for(anext(stream), timeout=5.0)
+        await _unplug(watched)
+        with pytest.raises(api.LinkLost, match="connection to the device was lost"):
+            async for _ in stream:
+                pass
+    assert not watched._ctx.is_connected
+    assert not watched._streams
+
+
+async def test_a_command_that_runs_stops_when_the_connection_drops(
+    watched: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A command on a dead link does not run to its own timeout and blame a node."""
+    stopped: list[bool] = []
+
+    async def wait_on_a_dead_link(ctx: Any) -> None:
+        await _unplug(watched)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.append(True)
+
+    _act(monkeypatch, wait_on_a_dead_link)
+    with pytest.raises(api.LinkLost):
+        await asyncio.wait_for(watched.run("acting"), timeout=5.0)
+    assert stopped == [True]
+    assert not watched._ctx.is_connected
+
+
+async def test_an_idle_session_lets_go_of_a_connection_that_dropped(watched: Session) -> None:
+    """With no command and no stream, the next command still opens a new connection."""
+    await watched.run("info")
+    await _unplug(watched)
+    await wait_until(lambda: not watched._ctx.is_connected)
+    assert (await watched.run("info")).data["name"]
+
+
+async def test_a_caller_that_cancels_a_command_stops_its_work(
+    mesh: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The work of a command is a task of its own, and a cancellation must reach it."""
+    stopped: list[bool] = []
+
+    async def wait_for_nothing(ctx: Any) -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.append(True)
+
+    _act(monkeypatch, wait_for_nothing)
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(mesh.run("acting"), timeout=0.05)
+    assert stopped == [True]
+    monkeypatch.undo()
+    assert (await mesh.run("info")).data["name"]  # the turn is free again
+
+
+async def test_reconnect_opens_a_new_connection_and_listens_again(watched: Session) -> None:
+    """After a drop, one call brings back the connection and the storage."""
+    stream = watched.packets()
+    async with aclosing(stream):
+        await asyncio.wait_for(anext(stream), timeout=5.0)
+        await _unplug(watched)
+        with pytest.raises(api.LinkLost):
+            async for _ in stream:
+                pass
+    await watched.reconnect(timeout=5.0)
+    ctx = watched._ctx
+    assert ctx.is_connected
+    assert ctx.events.active and ctx.monitor.active and ctx.chat.active
+    assert await _take(watched.packets())  # a new stream gives records again
+
+
+async def test_reconnect_stops_after_its_timeout_and_says_why(
+    watched: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A program can put a limit on the wait, and it gets the last reason."""
+
+    async def refuse(self: Any, *, ble_device: object | None = None) -> None:
+        raise DeviceSelectionError("could not open COM7: nothing is there")
+
+    await watched.run("info")
+    monkeypatch.setattr(context.AppContext, "reconnect", refuse)
+    with pytest.raises(api.NoDevice, match=r"did not come back in 0\.2 s: could not open COM7"):
+        await watched.reconnect(timeout=0.2)
+    assert not watched._ctx.is_connected
+
+
+async def test_reconnect_keeps_the_streams_of_a_connection_that_was_alive(mesh: Session) -> None:
+    """A program can ask for a new connection at any time, and its loops continue."""
+    stream = mesh.packets()
+    async with aclosing(stream):
+        await asyncio.wait_for(anext(stream), timeout=5.0)
+        first = await mesh._ctx.device()
+        await mesh.reconnect(timeout=5.0)
+        assert await mesh._ctx.device() is not first
+        assert await asyncio.wait_for(anext(stream), timeout=5.0)
+
+
+async def test_a_command_that_restarts_the_device_lets_go_of_the_connection(
+    mesh: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command answers, and the session does not keep a link to a board that goes down.
+
+    The next reconnect waits a moment first. A serial port can stay in the list through a
+    restart, and a connection that opens at once talks to the board before it goes down.
+    """
+    settles: list[float] = []
+
+    async def restart(ctx: Any) -> None:
+        await ctx.device()
+        ctx.announce_reboot()
+
+    async def record(ctx: Any, *, settle_s: float = 0.0, **_: Any) -> None:
+        settles.append(settle_s)
+
+    _act(monkeypatch, restart)
+    answer = await mesh.run("acting")
+    assert answer.exit_code == exitcodes.OK
+    assert not mesh._ctx.is_connected
+    assert mesh._ctx.take_reboot() is False  # the session used the announcement
+
+    monkeypatch.setattr(link_watch, "reconnect_when_present", record)
+    await mesh.reconnect()
+    await mesh.reconnect()
+    assert settles == [link_watch.REBOOT_SETTLE_S, 0.0]
+
+
+async def test_the_watch_ends_with_the_session(tmp_path: Path) -> None:
+    """A closed session leaves no task that asks a connection that is gone."""
+    async with Session(mock=True, home=tmp_path / "home") as session:
+        watch = session._watcher
+        assert watch is not None and not watch.done()
+    assert watch.done()
+    assert session._watcher is None

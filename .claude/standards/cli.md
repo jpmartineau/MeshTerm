@@ -154,10 +154,11 @@ line, held open**, and every rule below exists so the two cannot drift.
   lock, the installed preferences, `transmit_gate.paced`. A tool that writes to
   `sys.stdout`/`sys.stderr` directly, rather than through `ctx.console` or `ctx.ui`,
   breaks this for every caller — `test_a_session_prints_nothing` is the gate.
-- **One per process, one command at a time, nothing in the background.** Preferences, the
-  platform and the transmit clock are process globals, so a second open session is
-  refused; `run` is serialized by a lock; no service is started, so a session does not
-  record what the radio hears between commands and does not deliver the courier's queue.
+- **One per process, one caller at a time.** Preferences, the platform and the transmit
+  clock are process globals, so a second open session is refused. Everything a session
+  does with its device takes the same turn (`Session._turn`, one `asyncio.Lock`): a
+  command, the start of a stream, a reconnect, and the watch when it lets go of a dead
+  link. No courier, no advert schedule, no Watchtower: those stay the menu's.
 - **It holds the directory like the menu does** (`hold_instance_lock`), because it is
   long-lived and the JSON stores are rewritten whole. One-shot CLI commands still do not.
 - **It paces itself.** With `paced` on, every send method waits out the cooldown in
@@ -166,10 +167,41 @@ line, held open**, and every rule below exists so the two cannot drift.
 - **Commands the CLI module defines itself are refused** (`emulate`, `platform`,
   `specimen`): they are about a terminal, state no report, and read `cli._state`. The
   session finds them by rule (the callback's module), and `test_api` pins the three.
-- **Not built yet:** streams (`monitor`'s records go to the null console, and nothing
-  receives a message while no command runs) and a link watch. Both are designed as methods
-  of `Session`, not as commands.
+- **The two streams are the CLI's two streams, as methods.** `packets()` is `monitor`'s
+  record and `messages()` is `chat listen`'s, each an async generator of plain dicts.
+  The row is built by the tool's own function (`tools.monitor.packet_record`,
+  `tools.chat.message_record`) against the tool's own `Listing` (`live_packets`,
+  `live_messages`) and read back through `renderers.record_as_data`, which is `as_data`
+  for the stream seam. A third stream is a third `Listing` and a record builder in its
+  tool, never a dict assembled in `api.py`. A stream subscribes to the hub **before** the
+  session starts to listen, so it gets what arrives with the start.
+- **A session that listens stores, and it listens until it closes.** The first stream
+  starts `ctx.monitor` and `ctx.chat` (which starts the hub) — both, whichever stream
+  asked. The reason is the message pump: once the hub runs, it drains the companion's
+  queue, and the companion gives a message once. A message a session took and did not
+  store would be gone for the menu. For the same reason the services are not stopped when
+  the last stream closes, and `run` re-asserts them after every command
+  (`_keep_listening`: `monitor` stops the monitor service when its window ends). A session
+  that never opened a stream starts no service and takes no message.
+- **A stream's backlog is bounded** (`_STREAM_BACKLOG`, drop-oldest, one log warning): the
+  database has every record, so the bound loses nothing, and an abandoned generator
+  cannot grow without limit.
+- **A session never plays a sound.** `QuietUi.audible` is `False`, and
+  `SoundService.available` asks the context's backend before the platform's answer counts.
+  The chat service runs unchanged; the backend is what says nobody is there to hear.
+- **The link watch is `services/link_watch.py`, shared with the menu.** The session runs
+  `poll_for_disconnect` for its whole life. On a drop: a running command is cancelled and
+  raises `LinkLost` (`_watched` races the tool against the drop, and forwards a caller's
+  cancellation to the tool's task), every open stream delivers what it holds and then
+  raises `LinkLost`, and the context releases the link. `reconnect(timeout=None)` is
+  `link_watch.reconnect_when_present` — the presence wait per transport, the fresh BLE
+  handle, the retries — and ends with the listening restored; a timeout is `NoDevice`
+  with the last refusal. A reboot a command announced (`ctx.announce_reboot`) is consumed
+  in `run`: the command answers, the link is released, and the next reconnect settles
+  first. **Never write a second poll or a second reconnect loop**: the menu's dialog and
+  the session differ only in the two callbacks they pass.
 
 `tests/test_api.py` holds each promise; `tests/test_api_contract.py` is the derived sweep:
 every registered one-shot command, once as `--mock --json` and once through a session,
-same status and same document shape. `docs/api/README.md` is the reader's guide.
+same status and same document shape, and the packet stream against a line of
+`monitor --json`. `docs/api/README.md` is the reader's guide.
