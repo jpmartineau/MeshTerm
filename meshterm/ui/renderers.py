@@ -29,6 +29,11 @@ document of its block. A **multi-block** report is one object. Each :class:`List
 under its own key. Each :class:`Facts` is merged in at the top level, because a facts block
 is the set of facts about the one thing that the command answered. Thus it is the
 document, and not a compartment in it.
+
+A **session** (:mod:`meshterm.api`) is a third reader, and it adds no renderer. A program
+in the same process gets the document of the JSON face as Python values (:func:`as_data`).
+The function reads the values back from the text that :func:`encoded` writes for the
+renderer. Thus the document of a session and the document of ``--json`` are always the same.
 """
 
 from __future__ import annotations
@@ -294,31 +299,30 @@ class JsonRenderer(Renderer):
 
     def render(self, report: Report | None) -> None:
         """Print the report as one document, or nothing when there is no report."""
-        if report is None:
-            return
-        blocks = [block for block in report if not block.plain_only]
-        if not blocks:
-            return
-        self._write(self._document(blocks))
+        line = encoded(report)
+        if line is not None:
+            self._emit(line)
 
-    def _document(self, blocks: Sequence[Block]) -> Any:
+    @classmethod
+    def _document(cls, blocks: Sequence[Block]) -> Any:
         """Fold the blocks into the one value with which this command answers."""
         if len(blocks) == 1:
-            return self._value(blocks[0])
+            return cls._value(blocks[0])
         document: dict[str, Any] = {}
         for block in blocks:
             if isinstance(block, Facts):
-                document.update(self._facts(block))
+                document.update(cls._facts(block))
             else:
-                document[block.key] = self._value(block)
+                document[block.key] = cls._value(block)
         return document
 
-    def _value(self, block: Block) -> Any:
+    @classmethod
+    def _value(cls, block: Block) -> Any:
         """The document of one block: an array for a listing, an object for a set of facts."""
         if isinstance(block, Listing):
-            return [self._row(block, row) for row in block.rows]
+            return [cls._row(block, row) for row in block.rows]
         if isinstance(block, Facts):
-            return self._facts(block)
+            return cls._facts(block)
         raise TypeError(f"unrenderable block: {block!r}")  # pragma: no cover - closed set
 
     @staticmethod
@@ -346,19 +350,8 @@ class JsonRenderer(Renderer):
             if column.json is not None
         }
 
-    def _write(self, document: Any) -> None:
-        """Write one compact document and end it with a newline."""
-        line = json.dumps(
-            document,
-            # A node name in Cyrillic is a node name, and not a run of `\uXXXX`. The
-            # scripted console already sets stdout to UTF-8 for this class of character.
-            ensure_ascii=False,
-            # Compact and on one line, so that a program reads a stream and a one-shot
-            # answer in the same way, and `jq .` can indent it for a person at no cost.
-            # Nothing can change a document that is pretty-printed across four hundred
-            # lines into a stream.
-            separators=(",", ":"),
-        )
+    def _emit(self, line: str) -> None:
+        """Write one encoded document and end it with a newline."""
         self.console.file.write(line + "\n")
         self.console.file.flush()
 
@@ -375,9 +368,65 @@ class JsonRenderer(Renderer):
         """
 
         def row(record: Mapping[str, Any]) -> None:
-            self._write(self._row(listing, record))
+            self._emit(_encode(self._row(listing, record)))
 
         yield row
+
+
+def _encode(document: Any) -> str:
+    """Write one document as compact text on one line."""
+    return json.dumps(
+        document,
+        # A node name in Cyrillic is a node name, and not a run of `\uXXXX`. The
+        # scripted console already sets stdout to UTF-8 for this class of character.
+        ensure_ascii=False,
+        # Compact and on one line, so that a program reads a stream and a one-shot
+        # answer in the same way, and `jq .` can indent it for a person at no cost.
+        # Nothing can change a document that is pretty-printed across four hundred
+        # lines into a stream.
+        separators=(",", ":"),
+    )
+
+
+def encoded(report: Report | None) -> str | None:
+    """The line that the JSON face prints for a report.
+
+    This function is the one place that decides what a program gets from a report: which
+    blocks, folded into which document, written in which way. The renderer prints its
+    result, and :func:`as_data` reads its result back.
+
+    Args:
+        report: The report of a tool, or ``None`` when the tool stated no report.
+
+    Returns:
+        The document as text, without a newline at its end. ``None`` when the report has
+        nothing for a program (no report, or only blocks that are ``plain_only``).
+    """
+    if report is None:
+        return None
+    blocks = [block for block in report if not block.plain_only]
+    if not blocks:
+        return None
+    return _encode(JsonRenderer._document(blocks))
+
+
+def as_data(report: Report | None) -> Any:
+    """The document of a report as Python values, for a caller in the same process.
+
+    A session of :mod:`meshterm.api` gives this value to its caller. The function does not
+    build a second document. It reads back the text that the JSON face prints. Thus the
+    value is exactly what ``json.loads`` gives a program that reads the output of the same
+    command with ``--json``, and the two faces cannot be different.
+
+    Args:
+        report: The report of a tool, or ``None`` when the tool stated no report.
+
+    Returns:
+        A ``list`` or a ``dict``. ``None`` when the report has nothing for a program, which
+        is the case where ``--json`` prints nothing.
+    """
+    line = encoded(report)
+    return None if line is None else json.loads(line)
 
 
 def for_format(output: OutputFormat, console: Console) -> Renderer:

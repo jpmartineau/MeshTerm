@@ -17,7 +17,13 @@ from datetime import datetime, timezone
 import pytest
 
 from meshterm.ui import fields, script
-from meshterm.ui.renderers import JsonRenderer, OutputFormat, PlainRenderer, for_format
+from meshterm.ui.renderers import (
+    JsonRenderer,
+    OutputFormat,
+    PlainRenderer,
+    as_data,
+    for_format,
+)
 from meshterm.ui.report import BARE, SILENT, Column, Facts, Lane, Listing
 
 _WHEN = datetime(2026, 9, 7, 22, 22, 41, tzinfo=timezone.utc)
@@ -425,6 +431,37 @@ def test_a_tool_with_no_scripted_face_renders_nothing_at_all() -> None:
     buffer = io.StringIO()
     JsonRenderer(script.console(buffer)).render(None)
     assert buffer.getvalue() == ""
+
+
+def test_a_caller_in_the_same_process_gets_the_printed_document_as_values() -> None:
+    """A session of ``meshterm.api`` returns the document, and it is the one ``--json`` prints.
+
+    The value is read back from the printed text and is not built a second time. Thus a
+    program that changes from ``meshterm --json`` to a session gets the same lists, the same
+    keys, and the same times as text. A second builder would let the two drift apart.
+    """
+    facts = Facts(
+        key="trace", fields=(fields.flag("success", "success"),), values={"success": True}
+    )
+    edges = Listing(key="edges", columns=(fields.integer("index", "HOP"),), rows=[{"index": 0}])
+    listing = _contacts([_ALICE])
+
+    assert as_data((listing,)) == _json(listing)
+    assert as_data((facts, edges)) == _json(facts, edges)
+    assert as_data((listing,))[0]["heard_at"] == "2026-09-07T22:22:41Z"  # text, as printed
+
+
+def test_a_report_with_nothing_for_a_program_is_no_document() -> None:
+    """Where ``--json`` prints nothing, a session gets ``None`` and not an empty value."""
+    summary = Listing(
+        key="heard",
+        columns=(fields.integer("packets", "PKTS"),),
+        rows=[{"packets": 2}],
+        plain_only=True,
+    )
+    assert as_data(None) is None
+    assert as_data(()) is None
+    assert as_data((summary,)) is None
 
 
 def test_a_lane_and_a_column_are_separable_so_a_third_format_needs_neither() -> None:

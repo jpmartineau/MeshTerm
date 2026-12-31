@@ -13,6 +13,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -168,6 +171,11 @@ def _print_version(value: bool) -> None:
 
 # The context that the callback builds and the subcommands use in one process.
 _state: AppContext | None = None
+
+# Where :func:`run_tool_command` puts a command that it must not run. The value is ``None``
+# on the command line, where the function runs each command. Refer to
+# :func:`parsed_commands`.
+_parsed: ContextVar[list[tuple[Tool, dict]] | None] = ContextVar("meshterm_parsed", default=None)
 
 # The platform resolution that the callback made. The ``platform`` diagnostic subcommand
 # reports it (refer to :func:`platform_command`) and does not derive it again by itself.
@@ -1059,16 +1067,48 @@ def emulate_command(
         raise typer.Exit(status)
 
 
+@contextmanager
+def parsed_commands() -> Iterator[list[tuple[Tool, dict]]]:
+    """Take each command that a subcommand hands to :func:`run_tool_command`, and run none.
+
+    A session of :mod:`meshterm.api` uses this function. The session gives its words to the
+    same subcommand that the command line calls. Thus the same code checks each option and
+    builds the parameters, and the two cannot disagree about what a command accepts. But
+    the session has its own event loop, its own context, and a connection that stays open.
+    Thus, inside this block, :func:`run_tool_command` only records the tool and its
+    parameters, and the session runs them itself.
+
+    The record is in a context variable. Thus a second thread or a second task that parses
+    at the same time gets its own record.
+
+    Yields:
+        The list that receives one ``(tool, params)`` pair for each command that was parsed.
+    """
+    taken: list[tuple[Tool, dict]] = []
+    token = _parsed.set(taken)
+    try:
+        yield taken
+    finally:
+        _parsed.reset(token)
+
+
 def run_tool_command(tool: Tool, params: dict) -> None:
     """Run a tool from a CLI subcommand and render its result.
 
     The function builds the device connection and takes it down again in one event loop.
     Thus the ``meshcore`` client is never used across loops.
 
+    Inside :func:`parsed_commands`, the function runs nothing. It records the command for
+    the session that asked, and returns.
+
     Args:
         tool: The tool to run.
         params: The parameters that MeshTerm parsed from the options of the subcommand.
     """
+    taken = _parsed.get()
+    if taken is not None:
+        taken.append((tool, params))
+        return
     assert _state is not None  # the callback sets it before any subcommand runs
     try:
         result = asyncio.run(_drive(_execute_and_render(tool, params, _state), _state))

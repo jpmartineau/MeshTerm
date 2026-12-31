@@ -717,7 +717,7 @@ class PromptRefused(RuntimeError):
     """Raised when a tool asks a question on a surface that has nobody to answer it."""
 
 
-def _plain(markup: str) -> str:
+def plain_text(markup: str) -> str:
     """The text of a markup line, with its style tags resolved and removed.
 
     Malformed markup is what a *name* that has a square bracket looks like. It is not an
@@ -762,11 +762,11 @@ class QuietUi(PlainUi):
 
     def note(self, markup: str) -> None:
         """Keep the line, as plain text, for the caller of the session."""
-        self._said.append(_plain(markup))
+        self._said.append(plain_text(markup))
 
     def ack(self, markup: str) -> None:
         """Keep the acknowledgement, as plain text, for the caller of the session."""
-        self._said.append(_plain(markup))
+        self._said.append(plain_text(markup))
 
     def take(self) -> list[str]:
         """Return the lines that the tools said since the last call, and forget them."""
