@@ -231,4 +231,11 @@ line, held open**, and every rule below exists so the two cannot drift.
 `tests/test_api.py` holds each promise; `tests/test_api_contract.py` is the derived sweep:
 every registered one-shot command, once as `--mock --json` and once through a session,
 same status and same document shape, and each stream against a line of its command
-(`monitor --json`, `chat listen --json`). `docs/api/README.md` is the reader's guide.
+(`monitor --json`, `chat listen --json`). `docs/api/README.md` is the reader's guide, and
+`docs/api/cookbook.md` its complete programs. **A complete program in the cookbook is a
+file in `examples/`**, shown verbatim less its SPDX line, and `tests/test_api_examples.py`
+runs each one on the simulator (its `Session()` is swapped for a mock session, nothing
+else) and fails a file the cookbook does not show as it is, or one no test runs. A
+fragment in the guide is checked by hand on the simulator before it goes in: a draft
+said `contacts` took `--type` and that an over-long message was a usage error, and
+neither was true.

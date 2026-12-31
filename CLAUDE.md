@@ -806,7 +806,9 @@ companion's queue and a message nothing stored is gone for the menu too. The lin
 is `services/link_watch.py`, shared with the menu and never copied: a drop is `LinkLost`
 from the running command and from every open stream, and `reconnect()` waits for the
 device. `tests/test_api_contract.py` runs every registered command on both and compares
-status and document. The rules are in the standard, under **The session**.
+status and document. The cookbook's complete programs are the files of `examples/`, which
+`tests/test_api_examples.py` runs on the simulator. The rules are in the standard, under
+**The session**.
 
 ### Platforms
 

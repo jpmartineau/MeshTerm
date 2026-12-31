@@ -368,8 +368,10 @@ asyncio.run(main())
 A session can also listen. `async for message in mesh.messages()` gives each message when
 it arrives, and the session tells the program when the device is gone.
 
-**[The Python interface](docs/api/README.md)** is the guide. The interface is new, and it
-can still change.
+**[The Python interface](docs/api/README.md)** is the guide, and
+**[the Python cookbook](docs/api/cookbook.md)** has complete programs that you can run: a
+bot that answers, and a program that stays connected for days. The interface is new, and
+it can still change.
 
 ## How this project is run
 

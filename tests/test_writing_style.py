@@ -25,7 +25,7 @@ from tests.conftest import not_ignored
 ROOT = Path(__file__).resolve().parent.parent
 
 #: The folders whose Python files are examined.
-PYTHON_DIRS = ("meshterm", "tests", "scripts", "packaging")
+PYTHON_DIRS = ("meshterm", "tests", "scripts", "packaging", "examples")
 
 #: Python files without the ``.py`` suffix.
 PYTHON_EXTRA = ("scripts/uconsole/meshterm-spi-bridge", "packaging/meshterm.spec")

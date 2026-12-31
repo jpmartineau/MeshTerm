@@ -8,7 +8,7 @@ how to start a first session. This folder has the other documents, in five parts
 | --- | --- |
 | [`guide/`](#using-meshterm) | How to use MeshTerm: what each screen does, how to configure it, how to connect a companion, and terminals. |
 | [`cli/`](#the-command-line) | The manual of the command line, and a cookbook of one-line commands. |
-| [`api/`](#the-python-interface) | The guide to `meshterm.api`, for a program in Python that stays connected to the device. |
+| [`api/`](#the-python-interface) | The guide to `meshterm.api`, for a program in Python that stays connected to the device, and a cookbook of complete programs. |
 | [`devices/`](#running-it-on-a-handheld) | How to run MeshTerm on a handheld's own screen, with one manual for each device. |
 | [`development/`](#reading-the-code) | How the code is laid out, how we write, and a historical survey. |
 
@@ -32,7 +32,8 @@ how to start a first session. This folder has the other documents, in five parts
 
 | Read | For |
 | --- | --- |
-| **[The Python interface](api/README.md)** | The guide to `meshterm.api`: one session that runs the commands of the command line and keeps the connection open, what it answers, the four errors, how it listens for messages and packets, what it does when the connection drops, and what the first version does not do. |
+| **[The Python interface](api/README.md)** | The guide to `meshterm.api`: one session that runs the commands of the command line and keeps the connection open, how to connect, what each main command answers, the four errors, how it listens for messages and packets, what it does when the connection drops, how to test a program with the simulator, and a reference. |
+| [The Python cookbook](api/cookbook.md) | Five complete programs, each with what it prints: a bot that answers, a program that runs for days, and three shorter ones. Each of them is a file in `examples/`, and each runs on the simulator. |
 
 ## Running it on a handheld
 

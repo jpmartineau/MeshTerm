@@ -30,7 +30,9 @@ version.
   and each stream raise `LinkLost`, and `await mesh.reconnect()` waits for the device to
   come back. The interface is **provisional**: it is new, it can change in a later
   release, and the promise of version 1.0.0 does not cover it yet.
-  [The Python interface](docs/api/README.md) is the guide.
+  [The Python interface](docs/api/README.md) is the guide, and
+  [the Python cookbook](docs/api/cookbook.md) has five complete programs, which are also
+  files in `examples/`.
 - **Homebrew installs MeshTerm**, on a Mac with Apple silicon and on Linux:
   `brew install jpmartineau/meshterm/meshterm`. Homebrew installs Python and the libraries
   for you, and macOS shows no warning, because you do not download a binary. After that,

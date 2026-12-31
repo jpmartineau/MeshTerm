@@ -19,7 +19,13 @@ def test_spdx_headers():
     python_files = []
 
     # Collect all the Python files from the necessary directories
-    for directory in ["meshterm", "tests", "packaging", "scripts/picocalc-lyra/xiao-radio"]:
+    for directory in [
+        "meshterm",
+        "tests",
+        "packaging",
+        "examples",
+        "scripts/picocalc-lyra/xiao-radio",
+    ]:
         dir_path = repo_root / directory
         if dir_path.exists():
             if directory == "packaging":
