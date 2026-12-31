@@ -35,7 +35,7 @@ from meshterm.services.message_paths import (
     collapse,
     message_scope,
 )
-from meshterm.tools.monitor import _live_packets
+from meshterm.tools.monitor import live_packets
 from meshterm.ui import script
 from meshterm.ui.livefeed_screen import LiveFeedScreen
 from meshterm.ui.message_paths_screen import MessagePathsScreen
@@ -381,7 +381,7 @@ def test_the_paths_dialog_states_the_scope_once_in_its_title() -> None:
 
 def _capture(renderer_cls, rows: list[dict]) -> str:  # noqa: ANN001
     buffer = io.StringIO()
-    with renderer_cls(script.console(buffer)).stream(_live_packets()) as emit:
+    with renderer_cls(script.console(buffer)).stream(live_packets()) as emit:
         for row in rows:
             emit(row)
     return buffer.getvalue()

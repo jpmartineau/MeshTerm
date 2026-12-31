@@ -101,28 +101,9 @@ class MonitorTool(Tool):
             if obs is None:
                 return
             seen.append(obs)
-            emit(
-                {
-                    "observed_at": obs.observed_at,
-                    "node": NodeRef(
-                        name=obs.name,
-                        key=(obs.public_key or "").lower() or None,
-                        hash=obs.node,
-                        type=NODE_TYPE_LABELS.get(obs.node_type),
-                    ),
-                    "kind": obs.kind,
-                    "snr_db": obs.snr,
-                    "rssi_dbm": obs.rssi,
-                    "position": _position(obs.lat, obs.lon),
-                    # The region that a flood was sent into, found from the region names
-                    # that are known now. A direct packet (or a class with no route) has
-                    # no region.
-                    "scope": ctx.region_store.scope_of(obs.raw),
-                    "path": _relays(obs.path),
-                }
-            )
+            emit(packet_record(ctx, obs))
 
-        with renderers.stream(ctx, _live_packets()) as emit:
+        with renderers.stream(ctx, live_packets()) as emit:
             unsubscribe = ctx.events.subscribe(on_observation, EventKind.OBSERVATION)
             try:
                 if seconds:
@@ -192,7 +173,39 @@ def _relays(path: str | None) -> list[str] | None:
     return [hop for hop in path.split(",") if hop]
 
 
-def _live_packets() -> Listing:
+def packet_record(ctx: AppContext, obs: Observation) -> dict[str, Any]:
+    """One heard packet as a row of :func:`live_packets`.
+
+    The capture of this tool and :meth:`meshterm.api.Session.packets` both build their
+    records here. Thus a packet has one shape, whichever of the two a program reads.
+
+    Args:
+        ctx: The shared application context, for the names of the regions.
+        obs: The packet.
+
+    Returns:
+        The typed row. A renderer writes it as a line or as a document.
+    """
+    return {
+        "observed_at": obs.observed_at,
+        "node": NodeRef(
+            name=obs.name,
+            key=(obs.public_key or "").lower() or None,
+            hash=obs.node,
+            type=NODE_TYPE_LABELS.get(obs.node_type),
+        ),
+        "kind": obs.kind,
+        "snr_db": obs.snr,
+        "rssi_dbm": obs.rssi,
+        "position": _position(obs.lat, obs.lon),
+        # The region that a flood was sent into, found from the region names that are
+        # known now. A direct packet (or a class with no route) has no region.
+        "scope": ctx.region_store.scope_of(obs.raw),
+        "path": _relays(obs.path),
+    }
+
+
+def live_packets() -> Listing:
     """The shape that the live capture streams: one record for each packet, when it arrives.
 
     ``TIME`` is an absolute time, but the times of a listing are usually ages. The reason

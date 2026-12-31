@@ -368,7 +368,7 @@ class JsonRenderer(Renderer):
         """
 
         def row(record: Mapping[str, Any]) -> None:
-            self._emit(_encode(self._row(listing, record)))
+            self._emit(encoded_record(listing, record))
 
         yield row
 
@@ -427,6 +427,36 @@ def as_data(report: Report | None) -> Any:
     """
     line = encoded(report)
     return None if line is None else json.loads(line)
+
+
+def encoded_record(listing: Listing, record: Mapping[str, Any]) -> str:
+    """The line that the JSON face prints for one record of a live listing.
+
+    Args:
+        listing: The shape of the stream (refer to :meth:`Renderer.stream`).
+        record: One typed row.
+
+    Returns:
+        The document of the record as text, without a newline at its end.
+    """
+    return _encode(JsonRenderer._row(listing, record))
+
+
+def record_as_data(listing: Listing, record: Mapping[str, Any]) -> dict[str, Any]:
+    """One record of a live listing as Python values, for a caller in the same process.
+
+    This is :func:`as_data` for the second seam. A stream of a session of
+    :mod:`meshterm.api` gives this value to its caller. It is read back from the line that
+    the JSON face prints, so the two cannot be different.
+
+    Args:
+        listing: The shape of the stream.
+        record: One typed row.
+
+    Returns:
+        The document of the record.
+    """
+    return json.loads(encoded_record(listing, record))
 
 
 def for_format(output: OutputFormat, console: Console) -> Renderer:

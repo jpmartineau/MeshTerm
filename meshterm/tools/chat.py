@@ -47,6 +47,7 @@ from ..core.models import (
     ChatMessage,
     Contact,
     Conversation,
+    Message,
     NodeResolver,
     clock_tolerance_s,
     is_direct_messageable,
@@ -502,26 +503,9 @@ class ChatTool(Tool):
             if message is None:
                 return
             seen += 1
-            channel = (
-                _channel_ref(message.channel, f"#{message.channel}", None)
-                if message.is_channel
-                else None
-            )
-            emit(
-                {
-                    "received_at": message.received_at,
-                    "conversation": channel.name if channel else (message.sender or None),
-                    "direction": "in",
-                    "node": None if message.is_channel else NodeRef(hash=message.sender),
-                    "channel": channel,
-                    "author": NodeRef(hash=message.author) if message.author else None,
-                    "snr_db": message.snr,
-                    "text": message.text,
-                    "acked": None,
-                }
-            )
+            emit(message_record(message))
 
-        with renderers.stream(ctx, _live_messages()) as emit:
+        with renderers.stream(ctx, live_messages()) as emit:
             unsubscribe = ctx.events.subscribe(on_message, EventKind.MESSAGE)
             try:
                 if seconds:
@@ -1560,7 +1544,39 @@ def _heard_cell(verdict: HeardBy | None) -> str:
     return {UNHEARD: "none", WAITING: "wait"}.get(verdict.state, script.NONE)
 
 
-def _live_messages() -> Listing:
+def message_record(message: Message) -> dict[str, Any]:
+    """One received message as a row of :func:`live_messages`.
+
+    The live tail of this tool and :meth:`meshterm.api.Session.messages` both build their
+    records here. Thus a message has one shape, whichever of the two a program reads.
+
+    The record says only what the message itself carries. A channel is its slot, because
+    the name of the channel is on the device and not in the message. A sender is a key
+    prefix, because nothing finds the contact at reception time.
+
+    Args:
+        message: The message, as the device gave it.
+
+    Returns:
+        The typed row. A renderer writes it as a line or as a document.
+    """
+    channel = (
+        _channel_ref(message.channel, f"#{message.channel}", None) if message.is_channel else None
+    )
+    return {
+        "received_at": message.received_at,
+        "conversation": channel.name if channel else (message.sender or None),
+        "direction": "in",
+        "node": None if message.is_channel else NodeRef(hash=message.sender),
+        "channel": channel,
+        "author": NodeRef(hash=message.author) if message.author else None,
+        "snr_db": message.snr,
+        "text": message.text,
+        "acked": None,
+    }
+
+
+def live_messages() -> Listing:
     """The shape that ``chat listen`` streams: what arrived, when it arrived.
 
     Here ``TIME`` is absolute, but in the transcript it is an age. The reason is the base
