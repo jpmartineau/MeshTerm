@@ -31,6 +31,7 @@ from ..core import links, mcoimg, preferences, reactions
 from ..core.channels import MENTION, split_channel_sender
 from ..core.connection import ContactNotOnDeviceError
 from ..core.events import EventKind, MeshEvent
+from ..core.message_limits import CHANNEL_BYTE_LIMIT, DM_BYTE_LIMIT
 from ..core.models import (
     NODE_TYPE_CHAT,
     ChatMessage,
@@ -51,11 +52,7 @@ from .pathline import PATH_INK, PathHop
 from .qr import QrScreen, qr_strip
 from .termfont import powerline_enabled
 from .theme import snr_style
-from .tui.prompt import (
-    CHANNEL_BYTE_LIMIT,
-    DM_BYTE_LIMIT,
-    byte_counter,
-)
+from .tui.prompt import byte_counter
 from .tui.render import render_hanging, render_lines, right_aligned_tail
 from .tui.screen import CANCEL, Screen, Typed
 from .tui.spinner import Spinner, spinner_interval

@@ -618,6 +618,45 @@ def test_a_failure_says_so_on_stderr_and_never_on_stdout(run) -> None:  # noqa: 
 
 
 @pytest.mark.parametrize(
+    "send,stored",
+    [
+        (("chat", "send", "x" * 131, "--channel", "0"), ("chat", "history", "--channel", "0")),
+        (("chat", "send", "x" * 151, "--to", "Alice"), ("chat", "history", "--to", "Alice")),
+        (("courier", "queue", "Alice", "x" * 100, "x" * 50), ("courier", "list")),
+    ],
+    ids=["channel", "direct", "courier"],
+)
+def test_a_message_that_is_too_long_is_refused_and_nothing_is_sent(run, send, stored) -> None:  # noqa: ANN001
+    """A message past the limit of its packet is a bad argument, on the two faces.
+
+    The companion accepts a message of each length, discards one that is too long, and
+    gives no error. ``chat send`` did not count the bytes, so it answered ``sent`` and exit
+    0 for a message that nobody received. The menu always blocked the same message. The
+    courier sends its entry later as a direct message, so it refuses at the queue.
+    """
+    for face in ((), ("--json",)):
+        result = run(*face, *send)
+        assert result.exit_code == exitcodes.USAGE
+        assert result.stdout == ""
+        assert " bytes long, and a " in result.stderr
+    assert run(*stored).exit_code == exitcodes.NO_RESULT  # nothing was sent or queued
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        ("chat", "send", "x" * 130, "--channel", "0"),
+        ("chat", "send", "é" * 75, "--to", "Alice"),
+        ("courier", "queue", "Alice", "x" * 99, "x" * 50),
+    ],
+    ids=["channel", "direct", "courier"],
+)
+def test_a_message_at_the_limit_goes_out(run, send) -> None:  # noqa: ANN001
+    """The limit is the last length that fits: 130 bytes on a channel, 150 to a contact."""
+    assert run(*send).exit_code == exitcodes.OK
+
+
+@pytest.mark.parametrize(
     "args",
     [
         ("config", "reboot"),

@@ -393,7 +393,7 @@ The people who read it are on the mesh, and many of them do not use MeshTerm yet
 message also has a hard limit. So its rules are not those of the Discord text:
 
 - **One message of 130 UTF-8 bytes at most** (`CHANNEL_BYTE_LIMIT` in
-  `meshterm/ui/tui/prompt.py`). Past that limit, the companion drops the packet and gives
+  `meshterm/core/message_limits.py`). Past that limit, the companion drops the packet and gives
   no error. Count the bytes with Python, never by eye, and tell JP the count.
 - ASCII only. An emoji costs four bytes and an accented letter costs two, and not each
   client draws them.

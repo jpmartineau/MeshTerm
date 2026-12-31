@@ -27,11 +27,10 @@ Public API:
 
 from __future__ import annotations
 
+from ...core.message_limits import CHANNEL_BYTE_LIMIT, DM_BYTE_LIMIT
 from .overlay import BusyOverlay
 from .progress import ProgressScreen
 from .prompt import (
-    CHANNEL_BYTE_LIMIT,
-    DM_BYTE_LIMIT,
     AutocompleteScreen,
     ConfirmScreen,
     ReconnectDialog,

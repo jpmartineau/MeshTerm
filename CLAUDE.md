@@ -756,6 +756,13 @@ the colophon, and the live `{version}` placeholders are in
   inside it. A direct send skips that window without an error and the message floods
   everywhere; a refused scope raises `FloodScopeError` and sends nothing, never a quiet
   unscoped send. Any new command that can transmit a flood holds `transmitting()` too.
+- **A message is counted before it is sent**, in UTF-8 bytes: 150 for a direct message or a
+  room post, 130 on a channel (`core/message_limits.py`). Past that the companion discards
+  the packet and gives no error, so a send that skips the count reports success for a
+  message nobody got. The compose bars block (`byte_limit=`); `chat send` and
+  `courier queue` refuse at parse time, exit 2, before a device opens
+  (`message_limits.refusal`, the one sentence both faces and a session print). A new way
+  to write a message calls it too.
 
 ### The command line — one answer, two faces
 

@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 import typer
 
 from ..context import AppContext
-from ..core import exitcodes
+from ..core import exitcodes, message_limits
 from .base import Tool, ToolResult, register
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -234,10 +234,17 @@ class CourierTool(Tool):
                 None, "--at", help="Hold until this local time (HH:MM, next occurrence)"
             ),
         ) -> None:
+            body = " ".join(text)
+            # The courier sends the entry later as a direct message, and the companion
+            # discards a message that is too long with no error. The entry of the menu
+            # blocks the same text. A bad argument is a usage error: nothing is queued.
+            problem = message_limits.refusal(body, channel=False)
+            if problem is not None:
+                raise typer.BadParameter(problem)
             tool_params: dict[str, Any] = {
                 "cli_action": "queue",
                 "contact": contact,
-                "text": " ".join(text),
+                "text": body,
             }
             if at is not None:
                 tool_params["at"] = at

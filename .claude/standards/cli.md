@@ -237,5 +237,5 @@ file in `examples/`**, shown verbatim less its SPDX line, and `tests/test_api_ex
 runs each one on the simulator (its `Session()` is swapped for a mock session, nothing
 else) and fails a file the cookbook does not show as it is, or one no test runs. A
 fragment in the guide is checked by hand on the simulator before it goes in: a draft
-said `contacts` took `--type` and that an over-long message was a usage error, and
-neither was true.
+said `contacts` took `--type`, which it never did, and that `chat send` refused an
+over-long message, which it did not do yet.

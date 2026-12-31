@@ -536,13 +536,16 @@ sent = await mesh.run("chat", "send", "hello", channel=0)
 }
 ```
 
-**Count the bytes before you send.** A direct message holds 150 bytes of UTF-8, and a
-channel message holds 130. The command does not count them. A device discards a longer
-message and gives no error, so `sent` is `True` for a message that nobody received:
+**A message has a limit of length.** A direct message holds 150 bytes of UTF-8, and a
+channel message holds 130. A device discards a longer message and gives no error. Thus
+`chat send` refuses a longer message with a `UsageError`, and nothing is transmitted. The
+count is in bytes: an accented letter is two bytes, and an emoji is four. A program that
+sends text which it did not write, for example a bot, must make the text fit first:
 
 ```python
-if len(text.encode("utf-8")) > 130:
-    text = text.encode("utf-8")[:130].decode("utf-8", errors="ignore")
+def fit(text: str, limit: int = 130) -> str:
+    """Cut a text at the limit, and never in the middle of a character."""
+    return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
 ```
 
 [`meshterm chat`](../cli/README.md#meshterm-chat) describes each field.
@@ -1104,6 +1107,7 @@ await mesh.run("preferences", "set", "trace_cooldown_s", "0.1")
 | `NoDevice` from the first command | No device is attached, or several are attached and MeshTerm cannot choose. For Bluetooth: the device does not advertise, or the pairing failed. | Run `meshterm devices`, then name the device in `Session(...)`. Make sure that no other program is connected to it. |
 | `UsageError`: the command has no option with that name | A keyword of `run` is not an option of the command. | Read the options with `meshterm <command> --help`. |
 | `UsageError`: no contact matches the name | The name is not a contact of the device. A device can send only to a contact that it has. | Read the document of `contacts`. |
+| `UsageError`: the message is too long | A direct message holds 150 bytes of UTF-8, and a channel message holds 130. | Make the text shorter. Count its bytes, not its characters. |
 | A `run` takes 5 seconds | The command transmits, and the session waited for its turn. | Nothing. Refer to [Transmitting](#transmitting). |
 | The loop of a stream prints nothing | No record arrived yet. A stream gives only what arrives after the loop starts. | Wait, or try the program on the simulator, which always has traffic. |
 | The program prints nothing at all, and it shows no error | A session prints nothing and configures no logging. | Add `logging.basicConfig(level=logging.INFO)` to see the log of MeshTerm. |

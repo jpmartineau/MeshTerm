@@ -28,13 +28,10 @@ if TYPE_CHECKING:
 #: message to show.
 Validator = Callable[[str], "bool | str"]
 
-#: The LoRa payload of MeshCore limits a direct message to 150 UTF-8 bytes, and an
-#: (unscoped) channel broadcast to 130 bytes. Past the limit, the companion discards the
-#: packet and gives no error. Each compose bar that feeds one of those sends (the chat input,
-#: the message entry of the courier) counts bytes against these limits. Over the limit, it
-#: blocks the send, instead of a lost packet.
-DM_BYTE_LIMIT = 150
-CHANNEL_BYTE_LIMIT = 130
+# The byte limits of a message (``DM_BYTE_LIMIT``, ``CHANNEL_BYTE_LIMIT``) are in
+# :mod:`meshterm.core.message_limits`, so that a command can read them and not load the TUI.
+# Each compose bar that feeds a send (the chat input, the message entry of the courier)
+# counts bytes against them. Over the limit, it blocks the send, instead of a lost packet.
 
 #: The thresholds of the byte counter (in bytes that remain) at which its colour goes up one
 #: step, and the two colours of the middle band. The theme's ``warn`` and ``err`` are too close

@@ -350,6 +350,27 @@ async def test_text_from_the_mesh_is_never_read_as_an_option(mesh: Session) -> N
         await mesh.run("chat", "send", "hi", to="--channel=0")
 
 
+async def test_a_message_that_is_too_long_is_a_usage_error_of_a_session(mesh: Session) -> None:
+    """A bot that repeats a long text learns that the text did not go out.
+
+    The subcommand of the command line counts the bytes, and a session runs that
+    subcommand. Thus the refusal comes before the session opens a connection, and nothing
+    is transmitted.
+    """
+    with pytest.raises(api.UsageError, match="131 bytes long, and a channel message holds 130"):
+        await mesh.run("chat", "send", "x" * 131, channel=0)
+    with pytest.raises(api.UsageError, match="151 bytes long, and a direct message holds 150"):
+        await mesh.run("chat", "send", "x" * 151, to="Alice")
+    with pytest.raises(api.UsageError, match="a direct message holds 150"):
+        await mesh.run("courier", "queue", "Alice", "x" * 151)
+    assert not mesh._ctx.is_connected
+
+    sent = await mesh.run("chat", "send", "x" * 130, channel=0)
+    assert sent.data["sent"] is True
+    device = await mesh._ctx.device()
+    assert [text for _slot, text, _scope in device.sent_channel] == ["x" * 130]
+
+
 @pytest.mark.parametrize(
     ("words", "options", "why"),
     [

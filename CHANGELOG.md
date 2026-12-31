@@ -53,6 +53,13 @@ version.
   capture listened, and it stored the packets but not the messages. Thus a message that
   arrived during a capture was in no history, and the menu never showed it. A capture now
   stores each message, and `chat history` has it.
+- **`meshterm chat send` refuses a message that is too long.** A direct message holds 150
+  bytes of UTF-8, and a channel message holds 130. A device discards a longer message and
+  gives no error. The menu always stopped such a message, but the command did not count
+  the bytes. It answered that the message was sent, with exit status `0`, and nobody
+  received it. The command now refuses the message before it connects, as a usage error
+  with exit status `2`, and it tells you the length and the limit. `meshterm courier queue`
+  does the same, because the courier sends its entry as a direct message.
 - **`meshterm chat listen` is a command again.** It prints each message when it arrives,
   and `--json` gives one record for each message. The command left the command line by
   accident in an earlier version, although the manual still described it.

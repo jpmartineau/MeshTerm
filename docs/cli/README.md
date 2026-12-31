@@ -1277,6 +1277,20 @@ with `2`. The live transcript is a menu screen. On the command line, select a su
 
 `send` and `history` need exactly one of `--to` and `--channel`.
 
+**A message has a limit of length, in bytes of UTF-8: 150 for a direct message or a post,
+and 130 on a channel.** The count is in bytes and not in characters. An accented letter is
+two bytes, and an emoji is four. A device discards a longer message and gives no error.
+Thus `send` refuses a longer message before it connects. This is a usage error, with exit
+status `2`, and nothing is transmitted:
+
+```console
+$ meshterm chat send "$(printf 'x%.0s' {1..131})" --channel 0
+Usage: meshterm chat send [OPTIONS] {text}
+Try 'meshterm chat send --help' for help.
+
+Error: Invalid value: the message is 131 bytes long, and a channel message holds 130
+```
+
 ```console
 $ meshterm chat send "on my way" --to Alice
 acked  yes
@@ -1738,6 +1752,10 @@ ID  STATE    NODE   SCHEDULED                  FINISHED  TEXT
 `queue` prints the entry's **id**. This is the one fact that you must keep, because
 `send` and `cancel` take it. An entry with no `SCHEDULED` time goes when MeshTerm hears
 the contact.
+
+The courier sends an entry as a direct message. Thus `queue` refuses a text of more than
+150 bytes of UTF-8, as [`chat send`](#meshterm-chat) does. This is a usage error, and
+nothing is queued.
 
 `SCHEDULED` and `FINISHED` stay **absolute, also without `--absolute`**. An appointment is
 one of the places where the instant is the fact. "18:30" is what you asked for and what

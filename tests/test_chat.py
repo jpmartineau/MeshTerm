@@ -919,12 +919,32 @@ def test_byte_style_escalates_as_budget_runs_out() -> None:
 
 def test_channel_byte_limit_is_lower_than_direct() -> None:
     """A channel broadcast has a smaller byte budget than a direct message."""
-    from meshterm.ui.tui.prompt import CHANNEL_BYTE_LIMIT, DM_BYTE_LIMIT
+    from meshterm.core.message_limits import CHANNEL_BYTE_LIMIT, DM_BYTE_LIMIT
 
     direct = _screen(_StubSession(), send=None)
     channel = _channel_screen([])
     assert direct._byte_limit() == DM_BYTE_LIMIT == 150
     assert channel._byte_limit() == CHANNEL_BYTE_LIMIT == 130
+
+
+def test_the_refusal_of_a_long_message_counts_bytes_and_names_both_numbers() -> None:
+    """One sentence refuses a message on each face, and it fits at the limit exactly.
+
+    The limit is on the packet, so the count is in bytes. A text of 66 accented letters is
+    short in characters and too long for a channel.
+    """
+    from meshterm.core.message_limits import CHANNEL_BYTE_LIMIT, DM_BYTE_LIMIT, refusal
+
+    assert refusal("x" * CHANNEL_BYTE_LIMIT, channel=True) is None
+    assert refusal("x" * DM_BYTE_LIMIT, channel=False) is None
+    assert refusal("x" * (CHANNEL_BYTE_LIMIT + 1), channel=False) is None  # a direct one fits
+
+    assert refusal("é" * 66, channel=True) == (
+        "the message is 132 bytes long, and a channel message holds 130"
+    )
+    assert refusal("x" * 151, channel=False) == (
+        "the message is 151 bytes long, and a direct message holds 150"
+    )
 
 
 def test_overflow_counts_multibyte_characters_by_byte() -> None:

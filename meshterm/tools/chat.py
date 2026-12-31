@@ -27,7 +27,7 @@ from rich.cells import cell_len
 from rich.text import Text
 
 from ..context import AppContext
-from ..core import exitcodes, mcoimg, reactions
+from ..core import exitcodes, mcoimg, message_limits, reactions
 from ..core.channels import (
     CHANNEL_SLOT_PROBE_CAP,
     DEFAULT_PUBLIC_SECRET,
@@ -567,6 +567,7 @@ class ChatTool(Tool):
         ) -> None:
             if (to is None) == (channel is None):
                 raise typer.BadParameter("Pass exactly one of --to / --channel.")
+            _cli_text(text, channel=channel is not None)
             if scope is not None:
                 scope = _cli_scope(scope, channel)
             run_tool_command(
@@ -608,6 +609,27 @@ class ChatTool(Tool):
 
 
 # -- helpers ------------------------------------------------------------------
+
+
+def _cli_text(text: str, *, channel: bool) -> None:
+    """Refuse a message that is too long for one packet, before anything is sent.
+
+    The companion accepts a message of each length. It discards one that is past the limit
+    and gives no error. Without this check, the command reported ``sent`` for a message
+    that nobody received. The compose bar of the chat screen blocks the same message.
+
+    A bad argument is a usage error (exit 2). Nothing opened, and nothing was transmitted.
+
+    Args:
+        text: The body of the message.
+        channel: Whether the message goes to a channel.
+
+    Raises:
+        typer.BadParameter: If the message has more bytes than one packet holds.
+    """
+    problem = message_limits.refusal(text, channel=channel)
+    if problem is not None:
+        raise typer.BadParameter(problem)
 
 
 def _cli_scope(scope: str, channel: int | None) -> str:
