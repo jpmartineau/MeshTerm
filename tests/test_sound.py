@@ -218,6 +218,21 @@ def test_the_picocalc_is_silent_and_flashes(tmp_path: Path) -> None:
     assert flashes == [1]
 
 
+def test_a_backend_with_nobody_to_hear_is_silent(tmp_path: Path) -> None:
+    """A session of the Python interface runs in the program of another person.
+
+    Its UI backend says that nobody is there to hear a sound. Then the service plays
+    nothing, the preview included, and it prepares no file to play.
+    """
+    service, player, _clock, _flashes, _bells = _service(tmp_path, sound_volume=5)
+    service._ctx.ui = SimpleNamespace(audible=False)
+    assert not service.available
+    assert not service.notify(SoundEvent.CHANNEL_MESSAGE)
+    assert not service.preview()
+    assert player.played == []
+    assert not (tmp_path / "sound-cache").exists()
+
+
 def test_the_preview_plays_also_when_muted(tmp_path: Path) -> None:
     """The preview plays the channel message sound also when the sounds are muted."""
     service, player, _, flashes, _ = _service(tmp_path, sound_muted=True)

@@ -140,6 +140,10 @@ class Ui:
     The backends are :class:`PlainUi`, :class:`TuiUi`, and :class:`QuietUi`.
     """
 
+    #: Whether a person is at this backend to hear a sound. The sound service asks before
+    #: it plays one (refer to :attr:`~meshterm.services.sound.SoundService.available`).
+    audible = True
+
     def show(self, *renderables: RenderableType) -> None:
         """Show one or more Rich renderables (tables, panels, text)."""
         raise NotImplementedError
@@ -742,6 +746,10 @@ class QuietUi(PlainUi):
     * A note and an acknowledgement go into a list, as plain text. The session takes the
       list after each command (:meth:`take`) and gives it to the caller with the answer.
     * A progress bar is switched off.
+    * No sound plays (:attr:`audible`). A session that listens stores the messages that
+      arrive, through the same service as the menu, and that service plays a sound for a
+      message. In the menu, the user hears it. In a program, a sound from a library is a
+      fault.
     * A question is refused with :class:`PromptRefused`. This includes :meth:`text`, which
       :class:`PlainUi` asks on the terminal. A program that waits on the keyboard of a
       machine that nobody watches does not fail. It stops, and that is the worse result.
@@ -749,6 +757,8 @@ class QuietUi(PlainUi):
     The answer itself never comes through here. A tool returns it as a report (refer to
     :mod:`meshterm.ui.report`), the same as on the command line.
     """
+
+    audible = False
 
     def __init__(self, console: Console) -> None:
         """Connect the backend to a console, which the session gives a stream to nowhere.

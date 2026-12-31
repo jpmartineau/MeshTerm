@@ -367,8 +367,16 @@ class SoundService:
 
     @property
     def available(self) -> bool:
-        """Whether this platform can play a sound."""
-        return get_platform().sound
+        """Whether a sound can play here.
+
+        The platform must be able to play one, and a person must be there to hear it. The
+        second fact comes from the UI backend of the context (refer to
+        :attr:`~meshterm.ui.surface.Ui.audible`). A session of :mod:`meshterm.api` runs
+        in the program of another person, and its backend says no. Thus the chat service
+        can run in a session, and it plays nothing there.
+        """
+        backend = getattr(self._ctx, "ui", None)
+        return get_platform().sound and getattr(backend, "audible", True)
 
     @property
     def enabled(self) -> bool:
