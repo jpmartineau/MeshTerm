@@ -19,6 +19,11 @@ Only `--json` promises that a program can read the output. The plain face does n
 this promise. If you split the output on whitespace to feed a script, stop. Use `--json`
 instead, because the plain face can change between releases.
 
+A program in Python that runs many commands has one more way.
+[The Python interface](../api/README.md) runs the commands of this manual in one session,
+and it keeps the connection to the device open between them. Each answer there is the
+document of the JSON face.
+
 - [Running it](#running-it)
 - [Where MeshTerm keeps its state](#where-meshterm-keeps-its-state)
 - [About the examples](#about-the-examples)

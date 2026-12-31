@@ -9,6 +9,7 @@ MeshTerm is divided into layers. Thus a new feature is one file in `meshterm/too
 
 ```
 cli.py        Typer app; no subcommand -> interactive menu
+api.py        The Python interface: one session that runs the same subcommands
 context.py    AppContext (console, config, repository, device) dependency container
 core/         Domain: models, preferences + device profiles, connection abstraction (+ mock)
 tools/        Pluggable "menu options"; each self-registers and gets logging for free
@@ -18,5 +19,6 @@ ui/           Rich theme/widgets + the full-screen TUI (screens, dialogs, map, c
 ```
 
 To add a feature, make a subclass of `Tool`, add the `@register` decorator to it, and
-write the `run()` method. The same registry builds the CLI and the menu. The base class
-automatically writes a logged `runs` row for each execution.
+write the `run()` method. The same registry builds the CLI and the menu. The Python
+interface (`meshterm.api`) runs the subcommands of the CLI, so the feature is there too.
+The base class automatically writes a logged `runs` row for each execution.

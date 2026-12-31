@@ -64,6 +64,17 @@ def _script(monkeypatch: pytest.MonkeyPatch, outcome: BaseException | ToolResult
     monkeypatch.setattr(api, "_parse", lambda words, options: (_Scripted(outcome), {}))
 
 
+def _wrapped_loss() -> DeviceCommandError:
+    """A failed command whose cause is a dropped link, as a send method reports it."""
+    try:
+        try:
+            raise ConnectionResetError("the port is gone")
+        except ConnectionResetError as cause:
+            raise DeviceCommandError("the send failed") from cause
+    except DeviceCommandError as error:
+        return error
+
+
 def _words(*words: Any, **options: Any) -> list[str]:
     """The words that a call gives to the parser of the command line."""
     command, name, arguments = api._command(words)
@@ -338,6 +349,7 @@ async def test_a_command_about_the_terminal_is_not_a_command_of_a_session(
         (typer.Exit(exitcodes.DEVICE), api.DeviceError),
         (typer.Abort(), api.Failure),
         (ConnectionResetError("the port is gone"), api.LinkLost),
+        (_wrapped_loss(), api.LinkLost),
     ],
     ids=lambda value: getattr(value, "__name__", type(value).__name__),
 )
@@ -562,9 +574,9 @@ async def test_a_session_waits_its_turn_to_transmit(
 ) -> None:
     """A loop of commands cannot become a burst on the mesh.
 
-    The command line refuses a trace that comes too soon after another. A session has
-    nobody to tell, so it waits for the remaining time and then sends. The test replaces
-    the wait, so it records the delay and takes no time.
+    In the menu, a countdown makes the user wait between two transmissions. A session has
+    no user to show a countdown to, so it does the wait itself and then sends. The test
+    replaces the wait, so it records the delay and takes no time.
     """
     waits: list[float] = []
 

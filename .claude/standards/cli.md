@@ -33,7 +33,8 @@ the whole answer in a dialect nobody else could reuse.
   `monitor` capture into it would be the price of one field fewer.
 - **`ui/surface.py` is untouched by all of this.** `PlainUi`/`TuiUi` is the *menu-vs-terminal*
   split and stays exactly what it is; a report is **returned**, not shown, so `ctx.ui` never
-  grows a `report()` method and `TuiUi` never sees one.
+  grows a `report()` method and `TuiUi` never sees one. (`QuietUi` is the third surface,
+  for a session: see **The session** at the end.)
 - **Streaming is a second, narrower seam** and deliberately not the general path:
   `monitor` and `chat listen` run until a window closes, so their answer cannot be a value
   handed back at the end. They open `renderers.stream(...)` and emit one typed row per
@@ -111,3 +112,64 @@ splitting safe has gone, because splitting is the machine face's job now.
   So is `--json` with no subcommand. The map, the dashboard, the live feed, the watchtower
   and the mesh walk have no subcommand to refuse from, and that stays the honest answer
   rather than a degraded one.
+
+#### The session — a third reader, no third vocabulary
+
+`meshterm/api.py` is for a program in the same process that stays connected: a bot, a
+bridge. It is deliberately not a second API beside the command line. **It is the command
+line, held open**, and every rule below exists so the two cannot drift.
+
+- **`Session.run(*words, **options)` takes the CLI's own words.** Positional words are the
+  command path and its arguments; a keyword is a long option (`dry_run=True` →
+  `--dry-run`, a trailing `_` for a Python keyword, `False` → the `--no-…` form where one
+  exists, a list for a repeatable option, `None` omitted). The words go to **the
+  subcommand's own Click command** (`typer.main.get_command(cli.app)`, walked to the leaf,
+  `main(standalone_mode=False)`), inside `cli.parsed_commands()`, where
+  `run_tool_command` records `(tool, params)` instead of running them. So the option
+  checks, the defaults and the "pass exactly one of" refusals are the CLI's, by
+  construction. **Never add a method, a wrapper or a table to `api.py` for one command**:
+  a command that is awkward to call from Python is a command whose CLI is awkward.
+- **Remote text can never become an option.** Options are emitted first and joined to
+  their value (`--to=value`), then `--`, then the arguments. A bot repeats what the mesh
+  said; `run("chat", "send", "--help", channel=0)` sends `--help`. `test_api` pins three
+  inventory facts that keep this true — every option has a long name, takes one value,
+  and a switch that is on by default has an off form. A new option that breaks one fails
+  there, before a caller finds it.
+- **The answer is `renderers.as_data(report)`**: the document `--json` prints, read back
+  with `json.loads` from the text `renderers.encoded` wrote — not built a second time, so
+  times are the same strings and absent is the same `None`. `Answer` adds `exit_code` (0
+  or 5; `nothing_to_report`), the closing `message`, and the `notes` a tool said through
+  `ctx.ui`, all plain text and all for people. Typed results (a `datetime`, a dataclass
+  per command) are deliberately out: they would be a second contract to keep.
+- **A failure is one of four errors** — `Failure` 1, `UsageError` 2, `NoDevice` 3,
+  `DeviceError` 4 — mapped exactly as `run_tool_command` maps them, and "nothing to
+  report" is an answer, never an error. `LinkLost` is a `DeviceError`; the session calls
+  `ctx.release_link()` on it so the next `run` reconnects instead of talking to a dead
+  device. A tool that *returns* a failing status with a document (the sweep) raises with
+  `error.answer` set. Anything else propagates untouched: a bug must look like a bug.
+- **A session is a guest in somebody else's process.** It prints nothing (`QuietUi` keeps
+  notes, disables progress, and raises `PromptRefused` for any question; the context's
+  console writes to nowhere), never calls `configure_logging` (a `NullHandler` on the
+  `meshterm` logger and nothing else), and undoes what it set at close: the instance
+  lock, the installed preferences, `transmit_gate.paced`. A tool that writes to
+  `sys.stdout`/`sys.stderr` directly, rather than through `ctx.console` or `ctx.ui`,
+  breaks this for every caller — `test_a_session_prints_nothing` is the gate.
+- **One per process, one command at a time, nothing in the background.** Preferences, the
+  platform and the transmit clock are process globals, so a second open session is
+  refused; `run` is serialized by a lock; no service is started, so a session does not
+  record what the radio hears between commands and does not deliver the courier's queue.
+- **It holds the directory like the menu does** (`hold_instance_lock`), because it is
+  long-lived and the JSON stores are rewritten whole. One-shot CLI commands still do not.
+- **It paces itself.** With `paced` on, every send method waits out the cooldown in
+  `transmit_gate.turn()` before it transmits, where the menu shows a countdown. A loop of
+  ten sends takes forty-five seconds on purpose.
+- **Commands the CLI module defines itself are refused** (`emulate`, `platform`,
+  `specimen`): they are about a terminal, state no report, and read `cli._state`. The
+  session finds them by rule (the callback's module), and `test_api` pins the three.
+- **Not built yet:** streams (`monitor`'s records go to the null console, and nothing
+  receives a message while no command runs) and a link watch. Both are designed as methods
+  of `Session`, not as commands.
+
+`tests/test_api.py` holds each promise; `tests/test_api_contract.py` is the derived sweep:
+every registered one-shot command, once as `--mock --json` and once through a session,
+same status and same document shape. `docs/api/README.md` is the reader's guide.

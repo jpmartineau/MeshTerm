@@ -246,6 +246,7 @@ code survey, which we keep as a historical record. This table is a short version
 | **[The command line](docs/cli/README.md)** | Each subcommand and option, what each prints on the plain face and on the JSON face, the exit statuses, and recipes. |
 | **[What MeshTerm does](docs/guide/features.md)** | Each screen that the menu has, and the command that does the same job without the menu. |
 | [The CLI cookbook](docs/cli/cookbook.md) | Common one-line commands, in groups by the task that you want to do. |
+| [The Python interface](docs/api/README.md) | `meshterm.api`, for a program in Python that stays connected to the device: one session that runs the commands of the command line. |
 | [Configuring MeshTerm](docs/guide/configuration.md) | The preferences, the device profiles, and all the files that MeshTerm keeps in `~/.meshterm`. |
 | [When a companion does not connect](docs/guide/connecting.md) | Bluetooth pairing on each system, how to find the PIN, USB permissions, and each connection error, with the action to take. |
 | [MeshTerm on hardware](docs/devices/README.md) | Which handheld manual is the correct one for you: the [PicoCalc](docs/devices/picocalc-lyra.md) build, the [uConsole](docs/devices/uconsole.md), whose LoRa chip MeshTerm can control directly, or the [Cardputer Zero](docs/devices/cardputer-zero.md), which gets MeshTerm from M5Stack's app store. |
@@ -341,6 +342,31 @@ meshterm monitor --seconds 60
 **[The command line](docs/cli/README.md)** is the manual. It shows each command and option,
 what each prints on both faces, and the exit statuses.
 **[The CLI cookbook](docs/cli/cookbook.md)** has more one-line commands like these.
+
+### From Python
+
+A program in Python that runs many commands can keep one connection to the device open. It
+runs the same commands, and each answer is the document that `--json` prints:
+
+```python
+import asyncio
+
+from meshterm.api import Session
+
+
+async def main() -> None:
+    async with Session() as mesh:
+        contacts = await mesh.run("contacts", sort="heard")
+        for contact in contacts.data:
+            print(contact["node"]["name"])
+        await mesh.run("chat", "send", "net in 5", channel=0)
+
+
+asyncio.run(main())
+```
+
+**[The Python interface](docs/api/README.md)** is the guide. The interface is new, and it
+can still change.
 
 ## How this project is run
 

@@ -290,6 +290,7 @@ and in quoted text.
 | return | A function gives its result to the caller | hand back, give back |
 | run | Start and do a tool, a command, a test, or a process. As a noun, one execution of a command or of MeshTerm | invocation |
 | select | The user chooses a row, a value, or an action | pick |
+| session | One open `meshterm.api.Session`: a program in Python that runs the commands of the command line on one connection. Older text also says "the interactive session" for the full-screen front end. Write **the menu** for that | |
 | start, stop | Begin or end a process, a service, or a task | launch, kick off, halt |
 | open, close | Begin or end a screen, a dialog, a file, or a connection | |
 | leave | The user goes from a screen back to the screen below it. Also, the user leaves a room: MeshTerm forgets it, because a member cannot resign | |

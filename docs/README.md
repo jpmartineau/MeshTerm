@@ -2,12 +2,13 @@
 
 This folder has everything that does not belong on the front page. The
 [README](../README.md) is the front door. It says what MeshTerm is, how to install it, and
-how to start a first session. This folder has the other documents, in four parts:
+how to start a first session. This folder has the other documents, in five parts:
 
 | Folder | What is in it |
 | --- | --- |
 | [`guide/`](#using-meshterm) | How to use MeshTerm: what each screen does, how to configure it, how to connect a companion, and terminals. |
 | [`cli/`](#the-command-line) | The manual of the command line, and a cookbook of one-line commands. |
+| [`api/`](#the-python-interface) | The guide to `meshterm.api`, for a program in Python that stays connected to the device. |
 | [`devices/`](#running-it-on-a-handheld) | How to run MeshTerm on a handheld's own screen, with one manual for each device. |
 | [`development/`](#reading-the-code) | How the code is laid out, how we write, and a historical survey. |
 
@@ -26,6 +27,12 @@ how to start a first session. This folder has the other documents, in four parts
 | --- | --- |
 | **[The command line](cli/README.md)** | The manual. Each subcommand and option, what each prints on the plain face and on the JSON face, the exit statuses, and recipes that use `jq`. |
 | [The CLI cookbook](cli/cookbook.md) | Common one-line commands, in groups by task. Use it when you want the form of a command and not its specification. |
+
+## The Python interface
+
+| Read | For |
+| --- | --- |
+| **[The Python interface](api/README.md)** | The guide to `meshterm.api`: one session that runs the commands of the command line and keeps the connection open, what it answers, the four errors, and what the first version does not do. |
 
 ## Running it on a handheld
 

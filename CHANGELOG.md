@@ -13,6 +13,19 @@ version.
 
 ### Added
 
+- **A program in Python can keep one connection to the device open, and run the commands
+  of the command line on it.** `meshterm.api` is a new module. Its `Session` runs the same
+  commands as `meshterm`, with the same options, and it answers with the document that
+  `--json` prints: `await mesh.run("chat", "send", "on my way", to="Alice")` is
+  `meshterm chat send "on my way" --to Alice`. Each run of the command line opens the
+  connection and closes it again, and over Bluetooth that takes seconds. A session
+  connects one time, which is what a bot or a bridge needs. A command that fails raises
+  one of four errors, which match the exit statuses 1 to 4. A session prints nothing and
+  never asks a question. It also waits between two transmissions, as the menu does, so a
+  loop of commands cannot become a burst on the mesh. The interface is **provisional**: it
+  is new, it can change in a later release, and the promise of version 1.0.0 does not
+  cover it yet. It cannot wait for a message or for a packet yet.
+  [The Python interface](docs/api/README.md) is the guide.
 - **Homebrew installs MeshTerm**, on a Mac with Apple silicon and on Linux:
   `brew install jpmartineau/meshterm/meshterm`. Homebrew installs Python and the libraries
   for you, and macOS shows no warning, because you do not download a binary. After that,

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Python interface of MeshTerm: one session that runs the commands of the command line.
 
-This module is for a program that does more than one thing with a radio: a bot, a bridge
+This module is for a program that does more than one thing with a device: a bot, a bridge
 to another network, a job that sends a message and then reads the answers. Such a program
 can call ``meshterm --json`` for each step. But each call opens the connection to the
 device and closes it again, and over Bluetooth that takes seconds. A session opens the
@@ -51,10 +51,10 @@ A session is different from a run of the command line in four ways:
 * It holds its directory, as the menu does. A second MeshTerm that uses the same
   directory at the same time writes over the files of the first. Thus a session refuses
   to open when another session or a menu holds the directory.
-* It waits its turn to transmit. A radio that sends two traces with no pause between them
-  disturbs the mesh for each other node. The command line refuses a command that comes
-  too soon. A session waits for the remaining time and then sends, so a loop of commands
-  cannot become a burst.
+* It waits its turn to transmit. Each transmission of a node uses air time that each
+  other node in range waits for. In the menu, a countdown makes the user wait between two
+  transmissions. A session has no user to show a countdown to, so it does the wait itself
+  and then sends. Thus a loop of commands cannot become a burst.
 """
 
 from __future__ import annotations
@@ -469,6 +469,13 @@ class Session:
             except DeviceSelectionError as exc:
                 raise NoDevice(str(exc)) from exc
             except DeviceCommandError as exc:
+                if is_connection_lost(exc):
+                    # A send method reports a failed command in its own words, also when the
+                    # cause under it is a link that dropped. For one run of the command line
+                    # the difference does not matter. A session must know it, because it
+                    # keeps the connection for the next command.
+                    await ctx.release_link()
+                    raise LinkLost(_LINK_LOST) from exc
                 raise DeviceError(str(exc)) from exc
             except (DeviceConfigError, PreferenceError) as exc:
                 raise Failure(str(exc)) from exc

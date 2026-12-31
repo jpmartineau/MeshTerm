@@ -786,6 +786,21 @@ for the plain vocabulary, and `tests/test_cli_contract.py` for the commands — 
 derived sweep that runs **every** registered command twice, once plain and once under
 `--json`, and pins that the two agree about the exit status.
 
+#### Python is a third reader, not a third vocabulary
+
+`meshterm/api.py` (JP, 2026-12-30) is **the whole public Python surface**, labelled
+provisional: `async with Session(...) as mesh: await mesh.run("chat", "send", text,
+channel=0)`. A session adds no command and no renderer. `run` hands the CLI's own words to
+the CLI's own subcommand (positional words are the command and its arguments, keywords the
+long options), so a new command, option or check is in the API the day it is in the CLI,
+and **nothing is ever added to `api.py` per command**. The answer is `renderers.as_data`,
+the `--json` document read back from its own text, never built a second time; a failure is
+one of four errors carrying exit statuses 1 to 4. A session prints nothing, asks nothing
+(`QuietUi`), holds the instance lock, and waits its turn to transmit
+(`transmit_gate.paced`). `tests/test_api_contract.py` runs every registered command on
+both and compares status and document. The rules are in the standard, under **The
+session**.
+
 ### Platforms
 
 One codebase, three flavours: **regular** (desktop/ssh, 72 cols, truecolor, emoji),
