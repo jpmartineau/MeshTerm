@@ -2413,6 +2413,9 @@ class MeshCoreDevice(Device):
         # silently gets the channel of the other caller. This lock keeps a maximum of one
         # channel read in progress, so the response is certainly ours.
         self._channel_read_lock = asyncio.Lock()
+        # This lock keeps an app-start command away from a contacts read that is in
+        # progress (refer to _keep_app_start_off_the_contacts_stream).
+        self._contacts_stream_lock = asyncio.Lock()
         #: Set after we log a device that has the standard BLE Battery Service. Thus the
         #: "using its charging flag" log occurs one time in each session, not at each poll.
         self._logged_bas = False
@@ -2512,6 +2515,45 @@ class MeshCoreDevice(Device):
             default = getattr(commands, "DEFAULT_TIMEOUT", None)
             if commands is not None and default is not None:
                 commands.default_timeout = default
+        self._keep_app_start_off_the_contacts_stream()
+
+    def _keep_app_start_off_the_contacts_stream(self) -> None:
+        """Make each app-start command wait for a contacts read that is in progress.
+
+        The companion sends its contacts as a stream, one record for each pass of its main
+        loop. An app-start command stops that stream: ``CMD_APP_START`` in the firmware has
+        the line ``_iter_started = false``, with the comment "stop any left-over
+        ContactsIterator" (``examples/companion_radio/MyMesh.cpp``). The firmware sends no
+        last frame then. Thus the reader sees silence, waits :data:`_CONTACTS_IDLE_S`, and
+        reads the whole table again.
+
+        The app-start command is also how MeshTerm reads the self-info
+        (:meth:`get_self_info`). So a read of our own node that started during a contacts
+        read cost six seconds. On hardware, ``info`` directly after a reconnect took 6.7 s
+        each time, because the chat service read the contacts in the background at that
+        moment. Each other command is safe during the stream: the firmware answers it and
+        continues with the next record.
+
+        The helpers of the library that change one setting (``set_manual_add_contacts``,
+        ``set_multi_acks``, and others) send an app-start command of their own. Thus the
+        guard is on the command of this client, and not on our callers of it:
+        :meth:`_stream_contacts` holds the lock for the life of one stream, and the
+        app-start command of the client takes the same lock.
+        """
+        commands = getattr(self._mc, "commands", None)
+        send = getattr(commands, "send_appstart", None)
+        if send is None:
+            return
+        lock = self._contacts_stream_lock
+
+        async def send_appstart(*args: Any, **kwargs: Any) -> Any:
+            async with lock:
+                return await send(*args, **kwargs)
+
+        try:
+            commands.send_appstart = send_appstart
+        except AttributeError:  # pragma: no cover - a client that takes no attribute
+            _log.debug("could not guard the contacts stream against an app-start command")
 
     async def _create_ble(self, mesh_core):  # type: ignore[no-untyped-def]
         """Open the BLE companion connection, and on Windows, pair with a PIN first.
@@ -3624,20 +3666,23 @@ class MeshCoreDevice(Device):
             mc.subscribe(EventType.ERROR, on_error),
         ]
         try:
-            await mc.commands.get_contacts_async()
-            while not finished.done():
-                arrived.clear()
-                ticking = asyncio.ensure_future(arrived.wait())
-                try:
-                    await asyncio.wait(
-                        {finished, ticking},
-                        timeout=idle,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                finally:
-                    ticking.cancel()
-                if not finished.done() and not arrived.is_set():
-                    break
+            # An app-start command stops the stream in the firmware, so it waits until the
+            # stream ends (refer to _keep_app_start_off_the_contacts_stream).
+            async with self._contacts_stream_lock:
+                await mc.commands.get_contacts_async()
+                while not finished.done():
+                    arrived.clear()
+                    ticking = asyncio.ensure_future(arrived.wait())
+                    try:
+                        await asyncio.wait(
+                            {finished, ticking},
+                            timeout=idle,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                    finally:
+                        ticking.cancel()
+                    if not finished.done() and not arrived.is_set():
+                        break
         finally:
             for subscription in subscriptions:
                 subscription.unsubscribe()

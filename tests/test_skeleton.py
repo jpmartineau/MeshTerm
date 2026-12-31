@@ -992,6 +992,93 @@ async def test_contacts_payload_ignores_an_error_meant_for_another_command() -> 
     assert mc.requests == 1
 
 
+class _FirmwareMeshCore(_FakeMeshCore):
+    """A companion that stops its contacts stream at an app-start command, as the firmware does.
+
+    ``CMD_APP_START`` in the companion firmware has the line ``_iter_started = false``,
+    "stop any left-over ContactsIterator". The stream then ends with no last frame.
+    """
+
+    def __init__(self) -> None:
+        """Start with no stream, and keep the order of what the companion did."""
+        from types import SimpleNamespace
+
+        super().__init__()
+        self.streaming = False
+        self.cut = 0
+        self.did: list[str] = []
+        self.commands = SimpleNamespace(
+            get_contacts_async=self._request, send_appstart=self._app_start
+        )
+
+    def _emit(self, event_type, payload) -> None:  # noqa: ANN001
+        from meshcore.events import Event
+
+        for callback in list(self._bus.get(event_type, [])):
+            callback(Event(event_type, payload))
+
+    async def _request(self, lastmod: int = 0) -> None:
+        """Start the stream. Its frames arrive after the command returned."""
+        self.requests += 1
+        self.streaming = True
+        self._stream = asyncio.ensure_future(self._records())
+
+    async def _records(self) -> None:
+        from meshcore import EventType
+
+        table = {}
+        for index in range(4):
+            await asyncio.sleep(0.01)
+            if not self.streaming:
+                return  # an app-start stopped the iterator: no more records, no last frame
+            record = {"adv_name": f"Node{index}", "public_key": f"{index:02x}" + "00" * 31}
+            table[record["adv_name"]] = record
+            self._emit(EventType.NEXT_CONTACT, record)
+        self.streaming = False
+        self.did.append("contacts end")
+        self._emit(EventType.CONTACTS, table)
+
+    async def _app_start(self, timeout: float | None = None):  # noqa: ANN202
+        from meshcore import EventType
+        from meshcore.events import Event
+
+        self.cut += self.streaming
+        self.streaming = False
+        self.did.append("app-start")
+        return Event(EventType.SELF_INFO, {"name": "node"})
+
+
+@pytest.mark.parametrize("through", ["our own read", "a helper of the library"])
+async def test_an_app_start_waits_for_the_contacts_read_in_progress(through: str) -> None:
+    """A read of our own node does not cut off a contacts read that runs at the same time.
+
+    The firmware stops its contacts stream when an app-start command arrives, and sends no
+    last frame. The reader then waited six seconds of silence and read the table again.
+    The hardware check of ``meshterm.api`` found it on 2026-12-30: ``info`` took 6.7 s
+    directly after a reconnect, each time, because a service read the contacts in the
+    background at that moment.
+
+    The helpers of the library that change one setting send an app-start command of their
+    own, so the guard is on the command of the client, and not on our callers of it.
+    """
+    from meshterm.core.connection import MeshCoreDevice
+
+    mc = _FirmwareMeshCore()
+    device = MeshCoreDevice(port="COM-test")
+    device._mc = mc
+    device._keep_app_start_off_the_contacts_stream()  # the last step of connect()
+    contacts = asyncio.ensure_future(device._contacts_payload(mc, retries=0, delay=0, idle=0.5))
+    await asyncio.sleep(0.015)  # the stream is in progress
+    assert mc.streaming
+    if through == "our own read":
+        assert (await device.get_self_info())["name"] == "node"
+    else:
+        await mc.commands.send_appstart()  # as ``set_manual_add_contacts`` of the library does
+    assert len(await contacts) == 4
+    assert (mc.requests, mc.cut) == (1, 0)
+    assert mc.did == ["contacts end", "app-start"]
+
+
 async def test_contacts_payload_raises_clean_error_after_retries() -> None:
     """A companion that says nothing causes a clear error that the user can act on."""
     from meshterm.core.connection import DeviceCommandError, MeshCoreDevice
